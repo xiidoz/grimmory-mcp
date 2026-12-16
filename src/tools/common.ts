@@ -5,7 +5,7 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { ToolAnnotations } from '@modelcontextprotocol/sdk/types.js';
 import { ENABLE_TOOLS_ENV } from '../constants.js';
-import type { ApiResponse, GrimmoryClient } from '../services/grimmory-client.js';
+import type { ApiResponse, GrimmoryClient, SseResult } from '../services/grimmory-client.js';
 import type { FormattedResponse, ResponseFormatter } from '../services/response-formatter.js';
 import type { AppSettingsSubset, Book } from '../types.js';
 import { logInfo } from '../utils.js';
@@ -139,10 +139,21 @@ export function failure(
   hints: { notFound?: string; forbidden?: string; badRequest?: string } = {},
 ): FormattedResponse {
   let message = result.error;
-  if (result.status === 404 && hints.notFound) message = `${hints.notFound} (${result.error})`;
-  if (result.status === 403 && hints.forbidden) message = `${hints.forbidden} (${result.error})`;
-  if (result.status === 400 && hints.badRequest) message = `${hints.badRequest} (${result.error})`;
+  // Only Grimmory's answer to the request itself; a refused sign-in has a status too.
+  if (result.kind === 'http') {
+    if (result.status === 404 && hints.notFound) message = `${hints.notFound} (${result.error})`;
+    if (result.status === 403 && hints.forbidden) message = `${hints.forbidden} (${result.error})`;
+    if (result.status === 400 && hints.badRequest) message = `${hints.badRequest} (${result.error})`;
+  }
   return formatter.formatError(message);
+}
+
+/** A note for an event stream that ended early, or undefined when it ended normally. */
+export function cutShortNote(result: SseResult<unknown>, what: string): string | undefined {
+  if (result.complete) return undefined;
+  if (result.endedBy === 'error') return `The connection to Grimmory broke off; these are the ${what} received so far.`;
+  if (result.endedBy === 'aborted') return `The request was cancelled; these are the ${what} received so far.`;
+  return `The search was cut short by the time limit; these are the ${what} received so far.`;
 }
 
 /** Format a list of items: `null` or a missing body means an empty list. */

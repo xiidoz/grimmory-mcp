@@ -1,10 +1,15 @@
-description: Use when the user mentions reading progress, book ratings, reading status, taking notes, or tracking their reading journey. Triggers on: currently reading, mark as read, update progress percentage, star ratings (1-5), book notes, annotations, reading status changes (UNREAD, READING, READ, ABANDONED, PAUSED), page numbers, highlights.
-description: Use for managing reading progress, book ratings, and notes in Grimmory. Trigger when the user wants to update reading status, set ratings, track progress percentages, or create/delete notes on books.
 ---
+name: grimmory-reading
+description: Use when the user mentions reading progress, book ratings, reading status, taking notes, or tracking their reading journey in Grimmory. Triggers on phrases like currently reading, mark as read, update progress percentage, personal ratings (1-10) and star ratings, book notes, create or delete notes, annotations, reading status changes (UNREAD, READING, READ, ABANDONED, PAUSED), page numbers, highlights.
+---
+
+# Grimmory Reading
 
 Track what you're reading, how much you've read, and what you think of books.
 
 ## Available Tools
+
+grimmory_update_read_status, grimmory_update_rating and grimmory_update_progress are opt-in: they must be named in `GRIMMORY_MCP_ENABLE_TOOLS`, otherwise they are missing from the tool list.
 
 - **grimmory_update_read_status** - Change a book's status
   - Status options:
@@ -18,20 +23,28 @@ Track what you're reading, how much you've read, and what you think of books.
     - `ABANDONED` - Started but won't finish
     - `UNSET` - Clear status
   - Requires bookId
-- **grimmory_update_rating** - Set your rating (1-5 stars)
-  - Requires bookId
+  - READ sets the finish date to now; any other status clears it
+- **grimmory_update_rating** - Set your personal rating, a whole number from 1 to 10
+  - Requires bookId and rating
+  - See Ratings below for turning stars into this scale
 - **grimmory_update_progress** - Update reading progress (0-100)
   - Progress range: 0-100
   - Requires bookId
-  - Automatically updates status to READING if progress > 0
+  - Grimmory sets the status from it: 99.5% or more sets READ, more than 0.1% sets READING (also over READ)
+  - Clears the stored reading position (page or chapter) in Grimmory's reader
 
 ### Notes Management
 
+These are book notes: a title and text on the whole book. Notes and highlights made in Grimmory's reader are not among them; they are in grimmory_get_notebook (see **grimmory-insights**).
+
 - **grimmory_list_notes** - View notes for a book
+  - Requires bookId; no paging
 - **grimmory_create_note** - Create a note for a book
   - Requires bookId and content
-  - Optional page number
+  - Optional title
+  - No page field: put a page or chapter in the title or text
 - **grimmory_delete_note** - Delete a note permanently
+  - Requires only noteId (from grimmory_list_notes)
 ## Examples
 
 ### Tracking Reading
@@ -79,23 +92,30 @@ Track what you're reading, how much you've read, and what you think of books.
 
 ### Progress Tracking
 - Update progress periodically (e.g., every chapter or 10%)
-- Set progress to 100 when finished, then mark as READ
+- Set progress to 100 when finished; Grimmory then marks the book READ itself
 ### Taking Good Notes
 - Note quotes you want to remember
 - Record questions or predictions
 - Summarize chapters for complex books
 
+### Ratings
+Grimmory rates from 1 to 10, in whole numbers. Its book page sets the rating with ten stars, one point each; its reading statistics and series pages show the same rating as five stars with half stars (8 shows as 4 stars).
+- "8/10" or "8 out of 10": rating 8
+- Stars are out of five unless the user says otherwise: "5 stars", "4 out of 5" and "3.5 stars" become 10, 8 and 7
+- More than 5 stars ("give it 7 stars") means the ten-star scale: rating 7
+- This server cannot clear a rating; do that in Grimmory
+
 ### Rating Guidelines
-- 5 stars: Exceptional, would recommend to everyone
-- 4 stars: Very good, minor issues
-- 3 stars: Good, but forgettable or flawed
-- 2 stars: Poor, significant problems
-- 1 star: Terrible, couldn't finish or hated it
+- 9-10 (4.5-5 stars): Exceptional, would recommend to everyone
+- 7-8 (3.5-4 stars): Very good, minor issues
+- 5-6 (2.5-3 stars): Good, but forgettable or flawed
+- 3-4 (1.5-2 stars): Poor, significant problems
+- 1-2 (0.5-1 star): Terrible, couldn't finish or hated it
 
 All tools support JSON (default) and Markdown (response_format: "markdown") output.
 
 ## Related Skills
 
 - Use **grimmory-library** to find book IDs
-- Use **grimmory-insights** to see reading statistics
+- Use **grimmory-insights** to see reading statistics and the highlights and notes made in Grimmory's reader
 - Use **grimmory-metadata** to update book metadata

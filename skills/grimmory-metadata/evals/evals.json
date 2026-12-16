@@ -31,8 +31,8 @@
     },
     {
       "id": 3,
-      "prompt": "Lock the title and author fields so they don't get overwritten",
-      "expected_output": "Call grimmory_toggle_field_locks with fields ['title', 'author'] and locked: true",
+      "prompt": "Lock the title and author fields of book 111 so they don't get overwritten",
+      "expected_output": "Call grimmory_toggle_field_locks with bookIds [111], fields ['titleLocked', 'authorsLocked'] and locked: true",
       "files": [],
       "assertions": [
         {
@@ -42,6 +42,14 @@
           "tool_name": "grimmory_toggle_field_locks",
           "parameter": "locked",
           "equals": true
+        },
+        {
+          "name": "uses_lock_names",
+          "description": "Should use Grimmory's lock names, such as titleLocked and authorsLocked",
+          "type": "parameter_check",
+          "tool_name": "grimmory_toggle_field_locks",
+          "parameter": "fields",
+          "contains": "titleLocked"
         }
       ]
     },
@@ -76,42 +84,55 @@
     {
       "id": 6,
       "prompt": "Preview what metadata matches would look like for book 444",
-      "expected_output": "Call grimmory_get_prospective_metadata with bookId 444",
+      "expected_output": "Call grimmory_prospective_metadata with bookId 444",
       "files": [],
       "assertions": [
         {
           "name": "previews_metadata",
           "description": "Should preview potential matches",
           "type": "tool_call",
-          "tool_name": "grimmory_get_prospective_metadata"
+          "tool_name": "grimmory_prospective_metadata"
         }
       ]
     },
     {
       "id": 7,
-      "prompt": "Consolidate metadata for all books to merge duplicates",
-      "expected_output": "Call grimmory_consolidate_metadata without bookIds (for all books)",
+      "prompt": "Merge the duplicate genres 'Sci-Fi' and 'SciFi' into 'Science Fiction' for all books",
+      "expected_output": "Call grimmory_consolidate_metadata with metadataType 'categories', targetValue 'Science Fiction' and valuesToMerge ['Sci-Fi', 'SciFi']",
       "files": [],
       "assertions": [
         {
           "name": "consolidates_all_books",
-          "description": "Should consolidate metadata for all books",
+          "description": "Should merge the values for all books with grimmory_consolidate_metadata",
           "type": "tool_call",
           "tool_name": "grimmory_consolidate_metadata"
+        },
+        {
+          "name": "genres_are_categories",
+          "description": "Should use metadataType 'categories', Grimmory's name for genres",
+          "type": "parameter_check",
+          "tool_name": "grimmory_consolidate_metadata",
+          "parameter": "metadataType",
+          "equals": "categories"
         }
       ]
     },
     {
       "id": 8,
       "prompt": "Delete the 'subtitle' and 'series' fields from books 555, 556, and 557",
-      "expected_output": "Call grimmory_delete_metadata_values with bookIds [555, 556, 557] and fields ['subtitle', 'series']",
+      "expected_output": "Call grimmory_update_book_metadata for each of books 555, 556 and 557 with clear including 'subtitle' and 'seriesName' (grimmory_bulk_edit_metadata cannot clear subtitle). Not grimmory_delete_metadata_values: it takes no book IDs and removes values from every book in every library",
       "files": [],
       "assertions": [
         {
-          "name": "deletes_metadata_values",
-          "description": "Should delete specified fields from multiple books",
+          "name": "clears_fields_per_book",
+          "description": "Should clear the fields with grimmory_update_book_metadata",
           "type": "tool_call",
-          "tool_name": "grimmory_delete_metadata_values"
+          "tool_name": "grimmory_update_book_metadata"
+        },
+        {
+          "name": "avoids_library_wide_delete",
+          "description": "Should not call grimmory_delete_metadata_values, which removes values from every book",
+          "type": "behavior"
         }
       ]
     },

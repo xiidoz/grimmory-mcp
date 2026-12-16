@@ -18,12 +18,18 @@
     {
       "id": 2,
       "prompt": "List all shelves in my main library",
-      "expected_output": "Ask for library ID or search for 'main' library, then call grimmory_list_shelves with libraryId",
+      "expected_output": "Call grimmory_list_shelves, which takes no library filter, and explain that Grimmory shelves belong to the account, not to one library",
       "files": [],
       "assertions": [
         {
-          "name": "identifies_library_first",
-          "description": "Should either ask for clarification or search for library",
+          "name": "calls_list_shelves",
+          "description": "Should call grimmory_list_shelves",
+          "type": "tool_call",
+          "tool_name": "grimmory_list_shelves"
+        },
+        {
+          "name": "no_library_filter",
+          "description": "Should not pass libraryId to grimmory_list_shelves, which has no such input",
           "type": "behavior"
         }
       ]
@@ -31,13 +37,14 @@
     {
       "id": 3,
       "prompt": "What books are in my 'Favorites' shelf?",
-      "expected_output": "Find shelf ID for 'Favorites', then call grimmory_get_shelf_books",
+      "expected_output": "Find the ID of the 'Favorites' shelf with grimmory_list_shelves, then call grimmory_get_shelf_books",
       "files": [],
       "assertions": [
         {
           "name": "finds_shelf_then_books",
           "description": "Should find shelf ID before getting books",
-          "type": "sequence"
+          "type": "sequence",
+          "tools": ["grimmory_list_shelves", "grimmory_get_shelf_books"]
         }
       ]
     },
@@ -68,7 +75,7 @@
           "description": "Should call grimmory_get_book with correct ID",
           "type": "tool_call",
           "tool_name": "grimmory_get_book",
-          "expected_params": {"bookId": "12345"}
+          "expected_params": {"bookId": 12345}
         }
       ]
     },

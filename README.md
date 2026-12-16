@@ -1,307 +1,286 @@
 # Grimmory MCP Server
 
-A [Model Context Protocol (MCP)](https://modelcontextprotocol.io) server for the [Grimmory](https://github.com/grimmory-tools/grimmory) book management application. This server enables AI assistants like Claude to interact with your Grimmory library through 53 specialized tools.
+A [Model Context Protocol (MCP)](https://modelcontextprotocol.io) server for [Grimmory](https://github.com/grimmory-tools/grimmory), the self-hosted book library. It lets AI assistants such as Claude read and manage a Grimmory library through 52 tools.
 
 [![GitHub](https://img.shields.io/badge/GitHub-bannert1337%2Fgrimmory--mcp-blue)](https://github.com/bannert1337/grimmory-mcp)
 
+Tested with **Grimmory v3.6.0**.
+
 ## Features
 
-- **53 MCP Tools** for comprehensive book library management
-- **JWT Authentication** with automatic token refresh
-- **Dual Response Formats** - JSON for data, Markdown for readability
-- **Stdio Transport** - Full MCP compatibility with Claude Desktop and other clients
-- **SSE Support** - Streaming endpoints for long-running operations
-- **Type-Safe** - Built with TypeScript for reliability
+- **52 tools** for books, libraries, shelves, authors, reading status, notes, reviews, metadata, sidecar files and statistics
+- **Write tools are marked as such**, so clients that honour MCP tool annotations can ask before each change; 14 of them stay off until you enable them
+- **Signs in with username and password** and refreshes the session on its own
+- **JSON or Markdown** output, kept within a size limit
+- **Stdio transport**, for Claude Code, Claude Desktop and other MCP clients
+
+## Requirements
+
+- Node.js 22 or later (20.19 or later also works)
+- A Grimmory account with a username and password. Use an account made for the assistant, with only the permissions it needs (see [Permissions](#permissions)).
 
 ## Installation
 
-### Prerequisites
-
-- [Bun](https://bun.sh) runtime (recommended) or Node.js 18+
-- A running Grimmory instance (v2.3.0+)
-- GitHub CLI (`gh`) - optional, for repository operations
-
-### Setup
-
 ```bash
-# Clone the repository
 git clone https://github.com/bannert1337/grimmory-mcp.git
 cd grimmory-mcp
-
-# Install dependencies
-bun install
-
-# Build the project
-bun run build
+npm install
+npm run build
 ```
+
+This creates `dist/index.js`, which your MCP client starts.
 
 ## Configuration
 
-Set the following environment variables:
+The server reads its settings from environment variables, which you set in your MCP client's configuration.
+
+| Variable | Required | Meaning |
+|---|---|---|
+| `GRIMMORY_URL` | yes | Address of your Grimmory, for example `https://books.example.org`. A trailing `/api/v1` is ignored. |
+| `GRIMMORY_USERNAME` | yes | Your Grimmory **username**. Grimmory does not sign in with the e-mail address. |
+| `GRIMMORY_PASSWORD` | yes | The account's password. |
+| `GRIMMORY_EMAIL` | no | Old name of `GRIMMORY_USERNAME`; still read, but set it to the username. |
+| `GRIMMORY_TIMEOUT_MS` | no | How long to wait for Grimmory, in milliseconds. Default `30000`. |
+| `GRIMMORY_LONG_TIMEOUT_MS` | no | Limit for slow calls such as provider searches and library-wide jobs. Default `50000`. |
+| `GRIMMORY_MCP_ENABLE_TOOLS` | no | Opt-in tools to turn on, separated by commas, for example `update_rating,update_read_status`. The `grimmory_` prefix is optional. See [Opt-in tools](#opt-in-tools). |
+
+Your MCP client keeps these values in its configuration file, the password included. Keep that file private.
+
+### Claude Code
 
 ```bash
-export GRIMMORY_URL="https://your-grimmory-instance.com"
-export GRIMMORY_EMAIL="your-email@example.com"
-export GRIMMORY_PASSWORD="your-password"
+claude mcp add --transport stdio --scope user \
+  --env GRIMMORY_URL=https://books.example.org \
+  --env GRIMMORY_USERNAME=reader \
+  --env GRIMMORY_PASSWORD='your password' \
+  grimmory -- node /absolute/path/to/grimmory-mcp/dist/index.js
 ```
 
-You can also create a `.env` file in the project root:
+In PowerShell, put it on one line, or end each line with a backtick (`` ` ``) instead of a backslash.
 
-```env
-GRIMMORY_URL=https://your-grimmory-instance.com
-GRIMMORY_EMAIL=your-email@example.com
-GRIMMORY_PASSWORD=your-password
-```
+To turn on opt-in tools, add for example `--env GRIMMORY_MCP_ENABLE_TOOLS=update_rating,update_read_status`. Check the server with `claude mcp list`, or with `/mcp` in a session.
 
-## Usage
+### Claude Desktop and other MCP clients
 
-### With Claude Desktop
-
-Add the following to your `claude_desktop_config.json`:
+Clients that read a JSON configuration take an entry like this one. For Claude Desktop, the file is `claude_desktop_config.json` (macOS: `~/Library/Application Support/Claude/`, Windows: `%APPDATA%\Claude\`).
 
 ```json
 {
   "mcpServers": {
     "grimmory": {
-      "command": "bun",
-      "args": ["run", "start"],
+      "command": "node",
+      "args": ["/absolute/path/to/grimmory-mcp/dist/index.js"],
       "env": {
-        "GRIMMORY_URL": "https://your-grimmory-instance.com",
-        "GRIMMORY_EMAIL": "your-email@example.com",
-        "GRIMMORY_PASSWORD": "your-password"
+        "GRIMMORY_URL": "https://books.example.org",
+        "GRIMMORY_USERNAME": "reader",
+        "GRIMMORY_PASSWORD": "your password"
       }
     }
   }
 }
 ```
 
-**Location:**
-- macOS: `~/Library/Application Support/Claude/claude_desktop_config.json`
-- Windows: `%APPDATA%/Claude/claude_desktop_config.json`
+On Windows, write the path with forward slashes or doubled backslashes, for example `C:/tools/grimmory-mcp/dist/index.js`.
 
-### With Other MCP Clients
+The server signs in to Grimmory when it starts, and exits with a message on stderr if it cannot.
 
-The server uses stdio transport, making it compatible with any MCP client:
+## Permissions
 
-```bash
-bun run start
+What an account may do is set in Grimmory under user management. The server can only do what the account is allowed to do; Grimmory refuses the rest, and the tool says which permission is missing. Admins have every permission.
+
+| Grimmory permission | Tools it unlocks |
+|---|---|
+| none (any account) | Every reading tool for books, libraries, shelves, authors, notes, reviews, the notebook, similar books, file metadata, ComicInfo, lock names and sidecar files; your own read status, rating and progress; your own notes |
+| Edit Single Metadata | `update_author`, `search_author_metadata`, `match_author`, `quick_match_author`, `unmatch_authors`, `auto_match_authors`, `search_author_photos`, `set_author_photo_url`, `refresh_reviews`, `delete_review`, `delete_all_book_reviews`, `update_book_metadata`, `toggle_field_locks`, `prospective_metadata`, `export_sidecar`, `import_sidecar`, `bulk_export_sidecar`, `bulk_import_sidecar` |
+| Access Bulk Metadata Editor | `bulk_edit_metadata`, `consolidate_metadata`, `delete_metadata_values` |
+| Bulk Lock/Unlock Metadata | `toggle_all_locks` |
+| Manage Library | `lookup_isbn`, `batch_isbn_lookup` |
+| Delete Books | `delete_authors` |
+| View User Reading Statistics | `get_stats` |
+| Full Administrator Access | `recalculate_match_scores` |
+
+All tool names start with `grimmory_`, left out here. Accounts that are not admins see only the libraries assigned to them.
+
+## Opt-in tools
+
+These 14 write tools change or delete data in bulk, reach outside services, or were repaired for Grimmory v3.6.0. They are not listed to the assistant until you name them in `GRIMMORY_MCP_ENABLE_TOOLS`:
+
+`update_read_status`, `update_rating`, `update_progress`, `match_author`, `unmatch_authors`, `set_author_photo_url`, `delete_authors`, `auto_match_authors`, `update_book_metadata`, `bulk_edit_metadata`, `toggle_all_locks`, `toggle_field_locks`, `consolidate_metadata`, `delete_metadata_values`
+
+The other write tools are always on: `update_author`, `quick_match_author`, `create_note`, `delete_note`, `refresh_reviews`, `delete_review`, `delete_all_book_reviews`, `recalculate_match_scores`, and the four sidecar export and import tools.
+
+## Safety
+
+- **Moving files.** When Grimmory's setting "Auto-Move Files on Metadata Update" is on, Grimmory v3.6.0 moves a book's file after a metadata change and can overwrite another file at the new path. While the setting is on, these tools refuse to run and change nothing: `update_book_metadata`, `bulk_edit_metadata`, `consolidate_metadata`, `delete_metadata_values`, `import_sidecar`, `bulk_import_sidecar`. If the server cannot read the setting, they refuse as well.
+- **Locked fields.** Grimmory changes locked metadata fields when they are edited through its API. `update_book_metadata` and `bulk_edit_metadata` therefore check the locks first and refuse locked fields. `consolidate_metadata` and `delete_metadata_values` act on every book and ignore locks.
+- **Book files.** Depending on Grimmory's settings, a metadata change is also written into the book file and a sidecar file.
+- **Deleting.** `delete_authors`, `delete_note`, `delete_review`, `delete_all_book_reviews` and `delete_metadata_values` cannot be undone.
+- **Timeouts.** A change that times out or is cancelled may still have been made in Grimmory. The tool says so; read the item again before trying again.
+
+## Tools
+
+"Opt-in" marks tools that are off until enabled.
+
+### Books
+
+| Tool | Description |
+|---|---|
+| `grimmory_list_books` | List books, with paging, sorting, a library filter and a text search |
+| `grimmory_get_book` | One book in full, with its description |
+
+### Libraries
+
+| Tool | Description |
+|---|---|
+| `grimmory_list_libraries` | The libraries this account can see |
+| `grimmory_get_library` | One library and its folders |
+
+### Shelves
+
+| Tool | Description |
+|---|---|
+| `grimmory_list_shelves` | Your shelves and public shelves |
+| `grimmory_get_shelf_books` | The books on a shelf, with paging and sorting |
+
+### Authors
+
+| Tool | Description |
+|---|---|
+| `grimmory_list_authors` | List authors, with paging, sorting and a search |
+| `grimmory_get_author` | One author in full |
+| `grimmory_find_author_by_name` | Find an author by exact name |
+| `grimmory_get_book_authors` | The authors of a book |
+| `grimmory_update_author` | Change an author's name, description or ASIN |
+| `grimmory_search_author_metadata` | Search Audible for an author's data |
+| `grimmory_match_author` | Opt-in. Link an author to an Audible entry by ASIN |
+| `grimmory_quick_match_author` | Link an author to the best Audible match |
+| `grimmory_unmatch_authors` | Opt-in. Remove the matched Audible data from authors |
+| `grimmory_auto_match_authors` | Opt-in. Match up to 25 authors at once |
+| `grimmory_search_author_photos` | Search for author photos |
+| `grimmory_set_author_photo_url` | Opt-in. Set an author's photo from a URL |
+| `grimmory_delete_authors` | Opt-in. Delete authors |
+
+### Reading
+
+| Tool | Description |
+|---|---|
+| `grimmory_update_read_status` | Opt-in. Set a book's read status (UNREAD, READING, READ, ABANDONED and others) |
+| `grimmory_update_rating` | Opt-in. Set your personal rating, 1 to 10 |
+| `grimmory_update_progress` | Opt-in. Set reading progress in percent |
+
+### Notes
+
+| Tool | Description |
+|---|---|
+| `grimmory_list_notes` | The notes on a book |
+| `grimmory_create_note` | Add a note to a book |
+| `grimmory_delete_note` | Delete a note |
+
+### Reviews
+
+| Tool | Description |
+|---|---|
+| `grimmory_list_reviews` | The stored reviews of a book |
+| `grimmory_refresh_reviews` | Download a book's reviews again from the providers |
+| `grimmory_delete_review` | Delete one review |
+| `grimmory_delete_all_book_reviews` | Delete all reviews of a book |
+
+### Metadata
+
+| Tool | Description |
+|---|---|
+| `grimmory_lookup_isbn` | Look up metadata by ISBN |
+| `grimmory_batch_isbn_lookup` | Look up up to 10 ISBNs |
+| `grimmory_prospective_metadata` | Ask the metadata providers about a book without changing it |
+| `grimmory_update_book_metadata` | Opt-in. Change or clear a book's metadata fields |
+| `grimmory_bulk_edit_metadata` | Opt-in. Set or clear fields on up to 50 books |
+| `grimmory_get_file_metadata` | The metadata inside the book file |
+| `grimmory_get_comic_info` | The ComicInfo of a comic book archive |
+| `grimmory_get_lock_fields` | The names of the metadata locks |
+| `grimmory_toggle_all_locks` | Opt-in. Lock or unlock all fields of books |
+| `grimmory_toggle_field_locks` | Opt-in. Lock or unlock chosen fields of books |
+| `grimmory_consolidate_metadata` | Opt-in. Merge values such as tags or genres across the library |
+| `grimmory_delete_metadata_values` | Opt-in. Delete values such as a tag from every book |
+| `grimmory_recalculate_match_scores` | Recalculate every book's metadata match score |
+
+### Sidecar files
+
+| Tool | Description |
+|---|---|
+| `grimmory_get_sidecar` | A book's sidecar file |
+| `grimmory_get_sidecar_status` | Whether the sidecar file matches Grimmory |
+| `grimmory_export_sidecar` | Write a book's sidecar file |
+| `grimmory_import_sidecar` | Read a book's sidecar file into Grimmory |
+| `grimmory_bulk_export_sidecar` | Write the sidecar files of a library |
+| `grimmory_bulk_import_sidecar` | Read the sidecar files of a library into Grimmory |
+
+### Statistics and discovery
+
+| Tool | Description |
+|---|---|
+| `grimmory_get_stats` | Your reading statistics: books by status, by rating, and where you stopped |
+| `grimmory_get_similar_books` | Books similar to a given book |
+| `grimmory_get_recommendations` | Old name of `grimmory_get_similar_books`; will be removed |
+| `grimmory_get_notebook` | Your highlights, notes and bookmarks from Grimmory's reader |
+
+## Examples
+
+```
+"Which books am I reading at the moment?"
+"Show the books on my 'To read' shelf"
+"Find books like Pride and Prejudice"
+"Rate Emma 8 out of 10"              (needs update_rating enabled)
+"Add a note to book 123 about the ending"
+"How many books did I finish, by rating?"
 ```
 
-## Available Tools (53 Total)
+## Troubleshooting
 
-### Book Management (2 tools)
-
-| Tool | Description |
-|------|-------------|
-| `grimmory_list_books` | List books with pagination, library filtering, and search |
-| `grimmory_get_book` | Get detailed information about a specific book |
-
-### Library Management (2 tools)
-
-| Tool | Description |
-|------|-------------|
-| `grimmory_list_libraries` | List all libraries in the Grimmory instance |
-| `grimmory_get_library` | Get details for a specific library by UUID |
-
-### Shelf Management (3 tools)
-
-| Tool | Description |
-|------|-------------|
-| `grimmory_list_shelves` | List all shelves with optional library filter |
-| `grimmory_get_shelf` | Get details for a specific shelf |
-| `grimmory_get_shelf_books` | Get books in a specific shelf with pagination |
-
-### Author Management (13 tools)
-
-| Tool | Description |
-|------|-------------|
-| `grimmory_list_authors` | List authors with pagination and search |
-| `grimmory_get_author` | Get detailed information about an author |
-| `grimmory_find_author_by_name` | Search for an author by name |
-| `grimmory_get_book_authors` | Get all authors associated with a book |
-| `grimmory_update_author` | Update author name and description |
-| `grimmory_search_author_metadata` | Search external sources for author metadata |
-| `grimmory_match_author` | Link author to a specific metadata provider |
-| `grimmory_quick_match_author` | Automatically find best metadata match |
-| `grimmory_auto_match_authors` | Trigger auto-matching for all unmatched authors |
-| `grimmory_unmatch_authors` | Remove metadata provider associations |
-| `grimmory_search_author_photos` | Search for author photos from providers |
-| `grimmory_set_author_photo_url` | Set author photo via URL |
-| `grimmory_delete_authors` | Delete one or more authors |
-
-### Reading Progress (3 tools)
-
-| Tool | Description |
-|------|-------------|
-| `grimmory_update_read_status` | Update read status (UNREAD, READING, READ, ABANDONED, etc.) |
-| `grimmory_update_rating` | Update personal rating (1-5 stars) |
-| `grimmory_update_progress` | Update reading progress (0-100%) |
-
-### Notes (3 tools)
-
-| Tool | Description |
-|------|-------------|
-| `grimmory_list_notes` | List notes for a book with pagination |
-| `grimmory_create_note` | Create a new note for a book |
-| `grimmory_delete_note` | Delete a note from a book |
-
-### Reviews (4 tools)
-
-| Tool | Description |
-|------|-------------|
-| `grimmory_list_reviews` | List reviews for a specific book |
-| `grimmory_refresh_reviews` | Refresh reviews from external sources |
-| `grimmory_delete_review` | Delete a specific review by ID |
-| `grimmory_delete_all_book_reviews` | Delete all reviews for a book |
-
-### Metadata Management (13 tools)
-
-| Tool | Description |
-|------|-------------|
-| `grimmory_lookup_isbn` | Look up book metadata by ISBN-10 or ISBN-13 |
-| `grimmory_batch_isbn_lookup` | Look up multiple ISBNs at once |
-| `grimmory_update_book_metadata` | Update metadata fields for a book |
-| `grimmory_get_file_metadata` | Retrieve file-level metadata |
-| `grimmory_get_comic_info` | Get ComicInfo XML for CBX books |
-| `grimmory_bulk_edit_metadata` | Apply metadata changes to multiple books |
-| `grimmory_toggle_all_locks` | Lock/unlock all metadata fields globally |
-| `grimmory_toggle_field_locks` | Lock/unlock specific metadata fields |
-| `grimmory_get_metadata_lock_fields` | List fields that support locking |
-| `grimmory_recalculate_match_scores` | Recalculate metadata match scores |
-| `grimmory_consolidate_metadata` | Merge metadata from multiple providers |
-| `grimmory_delete_metadata_values` | Delete specific metadata field values |
-| `grimmory_get_prospective_metadata` | Preview potential metadata matches |
-
-### Sidecar Files (6 tools)
-
-| Tool | Description |
-|------|-------------|
-| `grimmory_get_sidecar` | Get sidecar metadata file content |
-| `grimmory_get_sidecar_status` | Check sidecar file sync status |
-| `grimmory_export_sidecar` | Export sidecar for a specific book |
-| `grimmory_import_sidecar` | Import sidecar metadata for a book |
-| `grimmory_bulk_export_sidecar` | Export sidecars for all books in a library |
-| `grimmory_bulk_import_sidecar` | Import sidecars for all books in a library |
-
-### Statistics & Insights (3 tools)
-
-| Tool | Description |
-|------|-------------|
-| `grimmory_get_stats` | Get dashboard statistics (book counts, ratings, status distribution) |
-| `grimmory_get_recommendations` | Get personalized book recommendations |
-| `grimmory_get_notebook` | Get notebook entries (books with notes/highlights) |
-
-## Example Usage with Claude
-
-Once configured, you can ask Claude to interact with your Grimmory library:
-
-```
-"Show me all books I'm currently reading"
-"List my favorite authors"
-"Update the rating for 'Dune' to 5 stars"
-"Search for books by Isaac Asimov"
-"Get statistics about my book collection"
-"Create a note for book 123 about the main character"
-"List books in my 'Favorites' shelf"
-```
+- **"Sign-in failed (401)".** Check `GRIMMORY_USERNAME`: it must be the username, not the e-mail address. After 5 failed sign-ins, Grimmory blocks the username and your address for 15 minutes.
+- **"answered with its web page".** `GRIMMORY_URL` points somewhere other than Grimmory, or your Grimmory version lacks this route. The server is tested with v3.6.0.
+- **403 or "Access denied".** The account lacks the permission the tool names, or the library is not assigned to it.
+- **Single sign-on.** The server signs in with username and password only. If your Grimmory allows only OIDC sign-in, password sign-in works only for admin accounts.
+- **A tool is missing.** It may be an opt-in tool; see [Opt-in tools](#opt-in-tools).
 
 ## Development
 
 ```bash
-# Development mode with watch
-bun run dev
-
-# Run tests
-bun test
-
-# Build for production
-bun run build
-
-# Type checking
-bun run typecheck
-
-# Linting
-bun run lint
+npm run dev        # compile on change
+npm test           # run the tests
+npm run typecheck  # type-check
+npm run build      # build dist/
 ```
 
-### Project Structure
+The tests replace `fetch` with a fake Grimmory, so they need no server. They check the method, path, query and body of every request.
 
 ```
 src/
-├── index.ts                    # Entry point
-├── constants.ts                # API endpoints and constants
-├── types.ts                    # TypeScript type definitions
-├── schemas/
-│   └── index.ts               # Zod validation schemas
+├── index.ts                   # entry point: configuration, sign-in, stdio
+├── server.ts                  # builds the MCP server and registers the tools
+├── constants.ts, enums.ts     # limits and Grimmory's enum values
+├── types.ts                   # Grimmory's request and response shapes
+├── schemas/index.ts           # tool inputs (Zod)
 ├── services/
-│   ├── grimmory-client.ts     # API client with auth
-│   └── response-formatter.ts  # Output formatting
-└── tools/
-    ├── books.ts               # Book management tools
-    ├── libraries.ts           # Library management tools
-    ├── shelves.ts             # Shelf management tools
-    ├── authors.ts             # Author management tools
-    ├── reading.ts             # Reading progress tools
-    ├── notes.ts               # Notes management tools
-    ├── reviews.ts             # Reviews management tools
-    ├── metadata.ts            # Metadata management tools
-    ├── sidecar.ts             # Sidecar file tools
-    └── stats.ts               # Statistics and insights tools
-
-tests/                         # Test suite
+│   ├── grimmory-client.ts     # HTTP client: sign-in, refresh, timeouts, event streams
+│   └── response-formatter.ts  # JSON and Markdown output
+└── tools/                     # one file per tool group; common.ts holds the opt-in gate
+tests/                         # Vitest tests against a fake Grimmory
 ```
-
-## API Compatibility
-
-This MCP server is compatible with **Grimmory v2.3.0+** and uses the following API endpoints:
-
-- `/api/v1/auth/*` - Authentication
-- `/api/v1/books/*` - Book management
-- `/api/v1/libraries/*` - Library management
-- `/api/v1/shelves/*` - Shelf management
-- `/api/v1/authors/*` - Author management
-- `/api/v1/book-notes/*` - Notes management
-- `/api/v1/reviews/*` - Reviews management
-- `/api/v1/user-stats/*` - Statistics
-- `/api/v1/notebook/*` - Notebook entries
-- `/api/v1/recommendations/*` - Recommendations
-
-## Troubleshooting
-
-### Authentication Issues
-
-If you see "Authentication failed" errors:
-1. Verify your `GRIMMORY_URL`, `GRIMMORY_EMAIL`, and `GRIMMORY_PASSWORD` are correct
-2. Ensure your Grimmory instance is accessible
-3. Check that the user account has appropriate permissions
-
-### Connection Issues
-
-If the server fails to connect:
-1. Verify the Grimmory URL includes the protocol (`https://`)
-2. Check network connectivity to your Grimmory instance
-3. Ensure no firewall rules are blocking the connection
-
-### Empty Responses
-
-Some endpoints return 204 No Content when no data exists (e.g., books without reviews). This is normal behavior.
 
 ## Contributing
 
-Contributions are welcome! Please:
+Contributions are welcome:
 
-1. Fork the repository
-2. Create a feature branch: `git checkout -b feature/my-feature`
-3. Make your changes
-4. Run tests: `bun test`
-5. Commit with semantic messages: `feat:`, `fix:`, `refactor:`, etc.
-6. Push and create a pull request
+1. Fork the repository and create a branch: `git checkout -b feature/my-feature`
+2. Make your changes and run `npm test`
+3. Commit with semantic messages: `feat:`, `fix:`, `refactor:` and so on
+4. Push and open a pull request
 
 ## License
 
-GPL-3.0 License - See [LICENSE](LICENSE) for details.
+GPL-3.0. See [LICENSE](LICENSE).
 
 ## Acknowledgments
 
-- Built for [Grimmory](https://github.com/grimmory-tools/grimmory) - A modern book management application
-- Uses the [Model Context Protocol](https://modelcontextprotocol.io) by Anthropic
+- Built for [Grimmory](https://github.com/grimmory-tools/grimmory), a self-hosted book library
+- Uses the [Model Context Protocol](https://modelcontextprotocol.io)

@@ -23,6 +23,15 @@ export const DEFAULT_TIMEOUT_MS = 30_000;
 /** Default timeout of event streams and other long requests (GRIMMORY_LONG_TIMEOUT_MS) */
 export const DEFAULT_LONG_TIMEOUT_MS = 50_000;
 
+/** The longest delay Node.js timers accept, about 24.8 days; longer ones fire at once. */
+export const MAX_TIMEOUT_MS = 2_147_483_647;
+
+/**
+ * How long the server waits after Grimmory refused a sign-in before it tries again. Grimmory locks the account
+ * and the address for 15 minutes after five failed sign-ins within 15 minutes.
+ */
+export const SIGN_IN_RETRY_MS = 15 * 60_000;
+
 /** Array caps for tool inputs */
 export const MAX_IDS_READ = 100;
 export const MAX_IDS_WRITE = 50;

@@ -6,6 +6,8 @@ import {
   API_BASE_PATH,
   DEFAULT_LONG_TIMEOUT_MS,
   DEFAULT_TIMEOUT_MS,
+  MAX_TIMEOUT_MS,
+  SIGN_IN_RETRY_MS,
   TESTED_GRIMMORY_VERSION,
 } from '../constants.js';
 import type { AuthResponse, ErrorBody } from '../types.js';
@@ -40,10 +42,10 @@ export type ApiResponse<T> =
 /** Events collected from a server-sent event stream. */
 export interface SseResult<T> {
   events: T[];
-  /** false when the stream was cut short by a timeout or a cancellation. */
+  /** false when the stream was cut short by a timeout, a cancellation or a broken connection. */
   complete: boolean;
   /** Why the stream ended early, when `complete` is false. */
-  endedBy?: 'timeout' | 'aborted';
+  endedBy?: 'timeout' | 'aborted' | 'error';
   /** `data:` payloads that were not valid JSON. */
   malformed: number;
 }
@@ -133,6 +135,9 @@ function readPositiveInt(env: NodeJS.ProcessEnv, key: string, fallback: number):
   const value = Number(raw);
   if (!Number.isInteger(value) || value <= 0) {
     throw new ConfigurationError(`${key} must be a positive whole number of milliseconds, got "${raw}"`);
+  }
+  if (value > MAX_TIMEOUT_MS) {
+    throw new ConfigurationError(`${key} must be at most ${MAX_TIMEOUT_MS} milliseconds (about 24 days), got "${raw}"`);
   }
   return value;
 }
@@ -260,6 +265,12 @@ function describeErrorBody(text: string): string {
   return text.length > 500 ? `${text.slice(0, 500)}…` : text;
 }
 
+/** Hints for a refused sign-in; the API hints do not fit it. */
+const SIGN_IN_HINTS: Record<number, string> = {
+  403: 'Grimmory may allow only OIDC sign-in, which leaves password sign-in to admins.',
+  429: 'Too many failed sign-in attempts; Grimmory blocks this account and address for 15 minutes.',
+};
+
 const STATUS_HINTS: Record<number, string> = {
   401: 'Grimmory did not accept the session.',
   403: 'The Grimmory account lacks the permission for this action, or the item is outside its libraries.',
@@ -302,6 +313,8 @@ export class GrimmoryClient {
   private refreshToken: string | null = null;
   /** Mutex: non-null while a refresh is in flight. */
   private refreshMutex: Promise<void> | null = null;
+  /** A sign-in Grimmory refused, kept so that the server does not lock the account by trying again and again. */
+  private refusedSignIn: { until: number; error: string; status: number } | null = null;
 
   constructor(config?: Partial<GrimmoryClientConfig>) {
     const base = config?.baseUrl && config.username && config.password
@@ -324,6 +337,18 @@ export class GrimmoryClient {
    * Sign in with the username and password. Stores both tokens in memory.
    */
   async authenticate(signal?: AbortSignal): Promise<ApiResponse<void>> {
+    const refused = this.refusedSignIn;
+    if (refused && Date.now() < refused.until) {
+      const minutes = Math.ceil((refused.until - Date.now()) / 60_000);
+      return {
+        success: false,
+        error: `${refused.error} This server tries to sign in again in ${minutes} minute(s) at the earliest.`,
+        isError: true,
+        kind: 'auth',
+        status: refused.status,
+      };
+    }
+
     const url = `${this.config.baseUrl}${API_BASE_PATH}/auth/login`;
     logInfo(`Signing in to Grimmory as "${this.config.username}"...`);
 
@@ -342,10 +367,18 @@ export class GrimmoryClient {
     const text = await response.text().catch(() => '');
     if (!response.ok) {
       let message = `Sign-in failed (${response.status}): ${describeErrorBody(text) || response.statusText}`;
+      if (!/[.!?]$/.test(message)) message += '.';
       if (response.status === 401 && this.config.username.includes('@')) {
         message += ' Grimmory signs in with the username, not the e-mail address: set GRIMMORY_USERNAME to the username.';
-      } else if (STATUS_HINTS[response.status] && response.status !== 404) {
-        message += ` ${STATUS_HINTS[response.status]}`;
+      } else if (SIGN_IN_HINTS[response.status]) {
+        message += ` ${SIGN_IN_HINTS[response.status]}`;
+      }
+      if (response.status === 401 || response.status === 403 || response.status === 429) {
+        // Trying again with the same password fails again and counts towards Grimmory's lockout.
+        this.refusedSignIn = { until: Date.now() + SIGN_IN_RETRY_MS, error: message, status: response.status };
+        message +=
+          ' This server waits 15 minutes before it tries again, so that Grimmory does not lock the account and this ' +
+          'address; fix the settings and restart the server to try at once.';
       }
       logError(message);
       return { success: false, error: message, isError: true, kind: 'auth', status: response.status };
@@ -370,15 +403,17 @@ export class GrimmoryClient {
     }
     this.accessToken = data.accessToken;
     this.refreshToken = data.refreshToken ?? null;
+    this.refusedSignIn = null;
     logInfo('Signed in successfully');
     return { success: true, data: undefined, status: response.status };
   }
 
   /**
    * Refresh tokens using the stored refresh token, or sign in again.
-   * Throws an AuthError when neither works.
+   * Throws an AuthError when neither works. It takes no caller's signal:
+   * other requests may be waiting for the same refresh.
    */
-  private async refreshTokens(signal?: AbortSignal): Promise<void> {
+  private async refreshTokens(): Promise<void> {
     if (this.refreshToken) {
       const url = `${this.config.baseUrl}${API_BASE_PATH}/auth/refresh`;
       logInfo('Refreshing tokens...');
@@ -387,7 +422,7 @@ export class GrimmoryClient {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
           body: JSON.stringify({ refreshToken: this.refreshToken }),
-          signal: this.withTimeout(signal),
+          signal: this.withTimeout(undefined),
         });
         if (response.ok) {
           const data = (await response.json()) as AuthResponse;
@@ -400,27 +435,26 @@ export class GrimmoryClient {
         }
         logInfo(`Token refresh failed (${response.status}), signing in again`);
       } catch (err) {
-        if (signal?.aborted) throw err;
         logError(`Token refresh error: ${err instanceof Error ? err.message : String(err)}`);
       }
       this.refreshToken = null;
     }
 
-    const result = await this.authenticate(signal);
+    const result = await this.authenticate();
     if (!result.success) {
       this.accessToken = null;
       throw new AuthError(result.error, result.status);
     }
   }
 
-  /** Run one refresh at a time; concurrent callers wait for it. */
+  /** Run one refresh at a time; concurrent callers wait for it, each until its own signal aborts. */
   private async refreshOnce(signal?: AbortSignal): Promise<void> {
     if (!this.refreshMutex) {
-      this.refreshMutex = this.refreshTokens(signal).finally(() => {
+      this.refreshMutex = this.refreshTokens().finally(() => {
         this.refreshMutex = null;
       });
     }
-    await this.refreshMutex;
+    await untilAborted(this.refreshMutex, signal);
   }
 
   /**
@@ -496,14 +530,36 @@ export class GrimmoryClient {
         kind: 'timeout',
       };
     }
-    const message = err instanceof Error ? err.message : String(err);
+    const cause = (err as { cause?: { code?: unknown } } | undefined)?.cause?.code;
+    const message = `${err instanceof Error ? err.message : String(err)}${typeof cause === 'string' ? ` (${cause})` : ''}`;
     logError(`Request ${method} ${path} failed: ${message}`);
+    // Only these mean that the request cannot have reached Grimmory.
+    const notSent = typeof cause === 'string' && ['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN'].includes(cause);
     return {
       success: false,
-      error: `Could not reach Grimmory at ${this.config.baseUrl}: ${message}`,
+      error: `Could not reach Grimmory at ${this.config.baseUrl}: ${message}.${notSent ? '' : unknownState}`,
       isError: true,
       kind: 'network',
     };
+  }
+
+  /**
+   * A 2xx answer whose body could not be read: Grimmory has answered, so a
+   * change was most likely made.
+   */
+  private brokenAnswer<T>(err: unknown, status: number, method: string, path: string, signal?: AbortSignal): ApiResponse<T> {
+    const name = err instanceof Error ? err.name : '';
+    const kind = signal?.aborted || name === 'AbortError' ? 'aborted' : name === 'TimeoutError' ? 'timeout' : 'network';
+    const reason =
+      kind === 'aborted'
+        ? 'the request was cancelled'
+        : kind === 'timeout'
+          ? 'the time ran out'
+          : `the connection broke off (${err instanceof Error ? err.message : String(err)})`;
+    const applied = method === 'GET' ? '' : ' The change was most likely made: read the item again before retrying.';
+    const error = `Grimmory answered ${method} ${path} with ${status}, but ${reason} before the answer was read.${applied}`;
+    logError(error);
+    return { success: false, error, isError: true, kind, status };
   }
 
   /** Read a non-2xx response into a failed ApiResponse. */
@@ -526,12 +582,16 @@ export class GrimmoryClient {
    */
   private async sendWithSession(url: string, init: () => RequestInit, signal?: AbortSignal): Promise<Response> {
     await this.ensureAuthenticated(signal);
+    const token = this.accessToken;
     const response = await fetch(url, init());
     if (response.status !== 401) return response;
     logInfo('Received 401, refreshing the session and retrying once');
     await response.body?.cancel().catch(() => undefined);
-    this.accessToken = null;
-    await this.refreshOnce(signal);
+    // Another request may have renewed the session meanwhile: only the token this request sent is dropped.
+    if (this.accessToken === token) {
+      this.accessToken = null;
+      await this.refreshOnce(signal);
+    }
     return fetch(url, init());
   }
 
@@ -567,7 +627,12 @@ export class GrimmoryClient {
         return this.httpFailure<T>(response, method, path);
       }
 
-      const text = await response.text();
+      let text: string;
+      try {
+        text = await response.text();
+      } catch (err) {
+        return this.brokenAnswer<T>(err, response.status, method, path, signal);
+      }
       if (response.status === 204 || text.trim() === '') {
         return { success: true, data: undefined as T, status: response.status };
       }
@@ -660,7 +725,11 @@ export class GrimmoryClient {
           status: response.status,
         };
       }
-      return { success: true, data: new Uint8Array(await response.arrayBuffer()), status: response.status };
+      try {
+        return { success: true, data: new Uint8Array(await response.arrayBuffer()), status: response.status };
+      } catch (err) {
+        return this.brokenAnswer<Uint8Array | null>(err, response.status, 'GET', path, signal);
+      }
     } catch (err) {
       return this.failure<Uint8Array | null>(err, 'GET', path, signal);
     }
@@ -700,10 +769,9 @@ export class GrimmoryClient {
 
     try {
       const url = this.buildUrl(path, params);
-      await this.ensureAuthenticated(signal);
-
-      const send = () =>
-        fetch(url, {
+      const response = await this.sendWithSession(
+        url,
+        () => ({
           method,
           headers: this.authHeaders({
             Accept: 'text/event-stream',
@@ -711,16 +779,9 @@ export class GrimmoryClient {
           }),
           ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
           signal: combined,
-        });
-
-      let response = await send();
-      if (response.status === 401) {
-        logInfo('Event stream received 401, refreshing the session and retrying once');
-        await response.body?.cancel().catch(() => undefined);
-        this.accessToken = null;
-        await this.refreshOnce(signal);
-        response = await send();
-      }
+        }),
+        signal,
+      );
 
       if (!response.ok) {
         return this.httpFailure<SseResult<T>>(response, method, path);
@@ -742,7 +803,7 @@ export class GrimmoryClient {
       }
 
       const result = await readEventStream<T>(response, combined);
-      if (!result.complete) {
+      if (!result.complete && !result.endedBy) {
         result.endedBy = signal?.aborted ? 'aborted' : 'timeout';
       }
       return { success: true, data: result, status: response.status };
@@ -750,6 +811,26 @@ export class GrimmoryClient {
       return this.failure<SseResult<T>>(err, method, path, signal);
     }
   }
+}
+
+/** Wait for `promise`, or reject with the signal's reason once `signal` aborts. */
+function untilAborted<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) return Promise.reject(signal.reason);
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason);
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      },
+      (error: unknown) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(error);
+      },
+    );
+  });
 }
 
 /**
@@ -818,10 +899,11 @@ export async function readEventStream<T>(response: Response, signal?: AbortSigna
     }
   } catch (err) {
     const name = err instanceof Error ? err.name : '';
-    if (name === 'AbortError' || name === 'TimeoutError' || signal?.aborted) {
-      result.complete = false;
-    } else {
-      throw err;
+    result.complete = false;
+    // A broken connection keeps the events received so far.
+    if (!(name === 'AbortError' || name === 'TimeoutError' || signal?.aborted)) {
+      result.endedBy = 'error';
+      logError(`Event stream broke off: ${err instanceof Error ? err.message : String(err)}`);
     }
   } finally {
     signal?.removeEventListener('abort', onAbort);

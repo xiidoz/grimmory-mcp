@@ -1,101 +1,68 @@
-/**
- * Grimmory MCP Server — Shelf Tools
- *
- * Tools for listing shelves and retrieving books on a shelf from the Grimmory API.
- */
+// ============================================================================
+// Grimmory MCP Server — Shelf Tools
+// ============================================================================
 
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import type { Page, Shelf, Book } from '../types.js';
-import { GrimmoryClient } from '../services/grimmory-client.js';
-import { ResponseFormatter } from '../services/response-formatter.js';
-import {
-  ListShelvesAllInputSchema,
-  GetShelfBooksInputSchema,
-} from '../schemas/index.js';
-import { logError } from '../utils.js';
-
-// ---------------------------------------------------------------------------
-// Registration
-// ---------------------------------------------------------------------------
+import type { GrimmoryClient } from '../services/grimmory-client.js';
+import { apiPath } from '../services/grimmory-client.js';
+import type { ResponseFormatter } from '../services/response-formatter.js';
+import { GetShelfBooksInputSchema, ListShelvesInputSchema } from '../schemas/index.js';
+import type { Book, BrowsePage, Shelf } from '../types.js';
+import { sortParam } from './books.js';
+import { asArray, failure, READ_ONLY, type ToolServer } from './common.js';
 
 /**
- * Register shelf-related tools on the MCP server.
+ * Register all shelf-related tools on the MCP server.
  */
-export function registerShelfTools(
-  server: McpServer,
-  client: GrimmoryClient,
-  formatter: ResponseFormatter,
-): void {
+export function registerShelfTools(server: ToolServer, client: GrimmoryClient, formatter: ResponseFormatter): void {
   // -- grimmory_list_shelves -------------------------------------------------
 
   server.registerTool(
     'grimmory_list_shelves',
     {
-      description: 'List all shelves with optional library filter and pagination.',
-      inputSchema: ListShelvesAllInputSchema,
-      annotations: {
-        readOnlyHint: true,
-        destructiveHint: false,
-        idempotentHint: true,
-        openWorldHint: false,
-      },
+      description: "List this account's own shelves and the public shelves of other users, with IDs and book counts.",
+      inputSchema: ListShelvesInputSchema,
+      annotations: READ_ONLY,
     },
-    async (args) => {
-      const input = ListShelvesAllInputSchema.parse(args);
-      const { response_format, libraryId, ...pagination } = input;
-
-      const params: Record<string, unknown> = {
-        page: pagination.page,
-        size: pagination.size,
-      };
-      if (pagination.sort) params.sort = pagination.sort;
-      if (pagination.dir) params.dir = pagination.dir;
-      if (libraryId) params.libraryId = libraryId;
-
-      const result = await client.get<Page<Shelf>>('shelves', params);
-
-      if (!result.success) {
-        logError(`list_shelves failed: ${result.error}`);
-        return formatter.formatError(result.error);
-      }
-
-      return formatter.format(result.data, response_format);
+    async (args, extra) => {
+      const result = await client.get<Shelf[]>('shelves', undefined, { signal: extra.signal });
+      if (!result.success) return failure(formatter, result);
+      return formatter.formatShelfList(asArray(result.data), args.response_format);
     },
   );
 
-  // -- grimmory_get_shelf_books -----------------------------------------------
+  // -- grimmory_get_shelf_books ---------------------------------------------
 
   server.registerTool(
     'grimmory_get_shelf_books',
     {
-      description: 'Get books in a specific shelf with pagination.',
+      description:
+        'List the books on a shelf, one page at a time. Only books in libraries this account can see are listed, ' +
+        'so a shared shelf may show fewer books than its count.',
       inputSchema: GetShelfBooksInputSchema,
-      annotations: {
-        readOnlyHint: true,
-        destructiveHint: false,
-        idempotentHint: true,
-        openWorldHint: false,
-      },
+      annotations: READ_ONLY,
     },
-    async (args) => {
-      const input = GetShelfBooksInputSchema.parse(args);
-      const { shelfId, response_format, ...pagination } = input;
-
-      const params: Record<string, unknown> = {
-        page: pagination.page,
-        size: pagination.size,
-      };
-      if (pagination.sort) params.sort = pagination.sort;
-      if (pagination.dir) params.dir = pagination.dir;
-
-      const result = await client.get<Page<Book>>(`shelves/${shelfId}/books`, params);
-
-      if (!result.success) {
-        logError(`get_shelf_books failed: ${result.error}`);
-        return formatter.formatError(result.error);
+    async (args, extra) => {
+      // Reading the shelf first checks that it exists and is visible, and gives its name.
+      const shelf = await client.get<Shelf>(apiPath`shelves/${args.shelfId}`, undefined, { signal: extra.signal });
+      if (!shelf.success) {
+        return failure(formatter, shelf, {
+          notFound: `No shelf with ID ${args.shelfId}`,
+          forbidden: `Shelf ${args.shelfId} does not exist or belongs to another user and is not public`,
+        });
       }
-
-      return formatter.formatBookList(result.data, response_format);
+      const result = await client.get<BrowsePage<Book>>(
+        'books/page',
+        {
+          page: args.page,
+          size: args.size,
+          sort: sortParam(args.sort, args.dir),
+          facet: [`shelf:${args.shelfId}`],
+        },
+        { signal: extra.signal },
+      );
+      if (!result.success) return failure(formatter, result);
+      const name = shelf.data?.name ?? `Shelf ${args.shelfId}`;
+      return formatter.formatBookPage(result.data, args.response_format, `Books on "${name}"`);
     },
   );
 }

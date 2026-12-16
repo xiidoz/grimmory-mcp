@@ -2,26 +2,208 @@
 // Grimmory MCP Server — API Client with JWT Authentication
 // ============================================================================
 
-import { API_BASE_PATH } from '../constants.js';
-import type { AuthResponse } from '../types.js';
+import {
+  API_BASE_PATH,
+  DEFAULT_LONG_TIMEOUT_MS,
+  DEFAULT_TIMEOUT_MS,
+  TESTED_GRIMMORY_VERSION,
+} from '../constants.js';
+import type { AuthResponse, ErrorBody } from '../types.js';
 import { logError, logInfo } from '../utils.js';
 
 // ---------------------------------------------------------------------------
 // Response Types
 // ---------------------------------------------------------------------------
 
+/** Why a request failed, so callers can word their message. */
+export type ApiErrorKind =
+  | 'http' // Grimmory answered with a non-2xx status
+  | 'auth' // signing in or refreshing the session failed
+  | 'html' // Grimmory answered with its web page: the route does not exist
+  | 'parse' // the body was not the JSON or event stream we expected
+  | 'timeout' // our own time limit ended the request
+  | 'aborted' // the MCP client cancelled the call
+  | 'network'; // fetch itself failed
+
 /** Discriminated union for type-safe API responses. */
 export type ApiResponse<T> =
-  | { success: true; data: T }
-  | { success: false; error: string; isError: true };
+  | { success: true; data: T; status: number }
+  | {
+      success: false;
+      error: string;
+      isError: true;
+      kind: ApiErrorKind;
+      /** HTTP status, when Grimmory answered. */
+      status?: number;
+    };
+
+/** Events collected from a server-sent event stream. */
+export interface SseResult<T> {
+  events: T[];
+  /** false when the stream was cut short by a timeout or a cancellation. */
+  complete: boolean;
+  /** Why the stream ended early, when `complete` is false. */
+  endedBy?: 'timeout' | 'aborted';
+  /** `data:` payloads that were not valid JSON. */
+  malformed: number;
+}
+
+/** A query parameter value; arrays are sent as repeated keys. */
+export type QueryValue =
+  | string
+  | number
+  | boolean
+  | null
+  | undefined
+  | ReadonlyArray<string | number | boolean>;
+
+export type QueryParams = Record<string, QueryValue>;
+
+/** Per-call options. */
+export interface RequestOptions {
+  /** Query parameters for POST, PUT and DELETE (GET takes them positionally). */
+  params?: QueryParams;
+  /** Abort signal of the MCP request; aborts the HTTP request too. */
+  signal?: AbortSignal;
+  /** Overrides the configured timeout for this call. */
+  timeoutMs?: number;
+}
 
 // ---------------------------------------------------------------------------
-// Environment Variable Keys
+// Configuration
 // ---------------------------------------------------------------------------
 
 const ENV_URL = 'GRIMMORY_URL';
+const ENV_USERNAME = 'GRIMMORY_USERNAME';
 const ENV_EMAIL = 'GRIMMORY_EMAIL';
 const ENV_PASSWORD = 'GRIMMORY_PASSWORD';
+const ENV_TIMEOUT = 'GRIMMORY_TIMEOUT_MS';
+const ENV_LONG_TIMEOUT = 'GRIMMORY_LONG_TIMEOUT_MS';
+
+export interface GrimmoryClientConfig {
+  /** Base URL of Grimmory, without `/api/v1`. */
+  baseUrl: string;
+  /** Grimmory username (not the e-mail address). */
+  username: string;
+  password: string;
+  /** Timeout of one ordinary request in milliseconds. */
+  timeoutMs: number;
+  /** Timeout of event streams and other long requests in milliseconds. */
+  longTimeoutMs: number;
+}
+
+/** Thrown for configuration errors the server cannot recover from. */
+export class ConfigurationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ConfigurationError';
+  }
+}
+
+/**
+ * Strip trailing slashes and a trailing `/api/v1`, so both
+ * `https://books.example.org` and `https://books.example.org/api/v1/` work.
+ */
+export function normaliseBaseUrl(raw: string): string {
+  const trimmed = raw.trim();
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new ConfigurationError(
+      `${ENV_URL} is not a valid URL: "${trimmed}". Example: https://books.example.org`,
+    );
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new ConfigurationError(`${ENV_URL} must start with http:// or https://`);
+  }
+  if (parsed.search || parsed.hash) {
+    throw new ConfigurationError(`${ENV_URL} must not contain a query string or fragment`);
+  }
+  let base = trimmed.replace(/\/+$/, '');
+  if (base.toLowerCase().endsWith(API_BASE_PATH)) {
+    base = base.slice(0, -API_BASE_PATH.length).replace(/\/+$/, '');
+  }
+  return base;
+}
+
+function readPositiveInt(env: NodeJS.ProcessEnv, key: string, fallback: number): number {
+  const raw = env[key];
+  if (raw === undefined || raw.trim() === '') return fallback;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value <= 0) {
+    throw new ConfigurationError(`${key} must be a positive whole number of milliseconds, got "${raw}"`);
+  }
+  return value;
+}
+
+/**
+ * Read the client configuration from environment variables.
+ *
+ * `GRIMMORY_USERNAME` is the Grimmory username. `GRIMMORY_EMAIL` is accepted
+ * as a deprecated alias: Grimmory signs in by username only.
+ */
+export function readClientConfig(env: NodeJS.ProcessEnv = process.env): GrimmoryClientConfig {
+  const url = env[ENV_URL];
+  const username = env[ENV_USERNAME]?.trim() || undefined;
+  const email = env[ENV_EMAIL]?.trim() || undefined;
+  const password = env[ENV_PASSWORD];
+
+  const missing: string[] = [];
+  if (!url) missing.push(ENV_URL);
+  if (!username && !email) missing.push(ENV_USERNAME);
+  if (!password) missing.push(ENV_PASSWORD);
+  if (missing.length > 0) {
+    throw new ConfigurationError(
+      `Missing required environment variables: ${missing.join(', ')}. ` +
+        `Set ${ENV_URL}, ${ENV_USERNAME} (your Grimmory username, not your e-mail address) and ${ENV_PASSWORD}.`,
+    );
+  }
+
+  if (!username && email) {
+    logInfo(
+      `${ENV_EMAIL} is deprecated: Grimmory signs in with the username. ` +
+        `Rename it to ${ENV_USERNAME} and set it to your Grimmory username.`,
+    );
+  } else if (username && email && username !== email) {
+    logInfo(`Both ${ENV_USERNAME} and ${ENV_EMAIL} are set; using ${ENV_USERNAME} and ignoring ${ENV_EMAIL}.`);
+  }
+
+  return {
+    baseUrl: normaliseBaseUrl(url!),
+    username: (username ?? email)!,
+    password: password!,
+    timeoutMs: readPositiveInt(env, ENV_TIMEOUT, DEFAULT_TIMEOUT_MS),
+    longTimeoutMs: readPositiveInt(env, ENV_LONG_TIMEOUT, DEFAULT_LONG_TIMEOUT_MS),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Path helper
+// ---------------------------------------------------------------------------
+
+const DOT_SEGMENT = /^(?:\.|%2e){1,2}$/i;
+
+/**
+ * Build an API path from a template, encoding every interpolated value as one
+ * path segment:
+ *
+ *   apiPath`books/${bookId}/metadata`
+ *
+ * Values that the URL parser would treat as `.` or `..` are refused, because
+ * percent-encoding does not stop them from being resolved.
+ */
+export function apiPath(strings: TemplateStringsArray, ...values: Array<string | number>): string {
+  let result = strings[0] ?? '';
+  values.forEach((value, index) => {
+    const text = String(value);
+    if (text === '' || DOT_SEGMENT.test(text)) {
+      throw new Error(`Refusing to build an API path with the segment "${text}"`);
+    }
+    result += encodeURIComponent(text) + (strings[index + 1] ?? '');
+  });
+  return result;
+}
 
 // ---------------------------------------------------------------------------
 // JWT Helpers
@@ -40,15 +222,7 @@ function decodeJWTPayload(token: string): DecodedToken | null {
   try {
     const parts = token.split('.');
     if (parts.length !== 3) return null;
-    const payload = parts[1]!;
-    // Base64url decode
-    const base64 = payload.replace(/-/g, '+').replace(/_/g, '/');
-    const json = decodeURIComponent(
-      atob(base64)
-        .split('')
-        .map((c) => '%' + ('00' + c.charCodeAt(0).toString(16)).slice(-2))
-        .join(''),
-    );
+    const json = Buffer.from(parts[1]!, 'base64url').toString('utf8');
     return JSON.parse(json) as DecodedToken;
   } catch {
     return null;
@@ -68,45 +242,78 @@ function isTokenExpired(token: string | null, bufferSeconds: number = 30): boole
 }
 
 // ---------------------------------------------------------------------------
+// Error helpers
+// ---------------------------------------------------------------------------
+
+/** Turn Grimmory's error body into one readable line. */
+function describeErrorBody(text: string): string {
+  if (!text) return '';
+  try {
+    const body = JSON.parse(text) as Partial<ErrorBody>;
+    if (body && typeof body.message === 'string') {
+      const details = Array.isArray(body.details) && body.details.length > 0 ? ` (${body.details.join('; ')})` : '';
+      return body.message + details;
+    }
+  } catch {
+    // not JSON
+  }
+  return text.length > 500 ? `${text.slice(0, 500)}…` : text;
+}
+
+const STATUS_HINTS: Record<number, string> = {
+  401: 'Grimmory did not accept the session.',
+  403: 'The Grimmory account lacks the permission for this action, or the item is outside its libraries.',
+  404: 'Not found.',
+  429: 'Too many failed sign-in attempts; Grimmory blocks this account and address for 15 minutes.',
+};
+
+function isHtml(contentType: string | null, text: string): boolean {
+  if (contentType?.toLowerCase().includes('text/html')) return true;
+  return /^\s*<(!doctype html|html)/i.test(text);
+}
+
+function isCancelledBody(data: unknown): boolean {
+  // Grimmory answers an interrupted request with 200 and an error body.
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return false;
+  const body = data as Record<string, unknown>;
+  return body.status === 200 && body.message === 'Request was cancelled.' && Object.keys(body).every((k) => ['status', 'message', 'timestamp', 'details'].includes(k));
+}
+
+class AuthError extends Error {
+  constructor(message: string, readonly status?: number) {
+    super(message);
+    this.name = 'AuthError';
+  }
+}
+
+// ---------------------------------------------------------------------------
 // GrimmoryClient
 // ---------------------------------------------------------------------------
 
 /**
- * HTTP client for the Grimmory (Booklore) API with automatic JWT
- * authentication and transparent token refresh protected by a mutex
- * to prevent concurrent refresh races.
+ * HTTP client for the Grimmory API with automatic JWT authentication and
+ * transparent token refresh protected by a mutex to prevent concurrent
+ * refresh races.
  */
 export class GrimmoryClient {
-  private readonly baseUrl: string;
-  private readonly email: string;
-  private readonly password: string;
+  readonly config: GrimmoryClientConfig;
 
   private accessToken: string | null = null;
   private refreshToken: string | null = null;
   /** Mutex: non-null while a refresh is in flight. */
   private refreshMutex: Promise<void> | null = null;
 
-  constructor() {
-    const url = process.env[ENV_URL];
-    const email = process.env[ENV_EMAIL];
-    const password = process.env[ENV_PASSWORD];
-
-    if (!url || !email || !password) {
-      const missing = [ENV_URL, ENV_EMAIL, ENV_PASSWORD]
-        .filter((k) => !process.env[k])
-        .join(', ');
-      throw new Error(
-        `Missing required environment variables: ${missing}. ` +
-          'Set GRIMMORY_URL, GRIMMORY_EMAIL, and GRIMMORY_PASSWORD.',
-      );
-    }
-
-    // Normalise: strip trailing slash
-    this.baseUrl = url.replace(/\/+$/, '');
-    this.email = email;
-    this.password = password;
-
-    logInfo(`Client configured for ${this.baseUrl}`);
+  constructor(config?: Partial<GrimmoryClientConfig>) {
+    const base = config?.baseUrl && config.username && config.password
+      ? {
+          timeoutMs: DEFAULT_TIMEOUT_MS,
+          longTimeoutMs: DEFAULT_LONG_TIMEOUT_MS,
+          ...config,
+          baseUrl: normaliseBaseUrl(config.baseUrl),
+        } as GrimmoryClientConfig
+      : { ...readClientConfig(), ...config };
+    this.config = base;
+    logInfo(`Client configured for ${this.config.baseUrl}`);
   }
 
   // -------------------------------------------------------------------------
@@ -114,99 +321,114 @@ export class GrimmoryClient {
   // -------------------------------------------------------------------------
 
   /**
-   * Authenticate against the Grimmory API using email/password.
-   * Stores both access and refresh tokens in memory.
+   * Sign in with the username and password. Stores both tokens in memory.
    */
-  async authenticate(): Promise<ApiResponse<void>> {
-    const url = `${this.baseUrl}${API_BASE_PATH}/auth/login`;
-    logInfo('Authenticating...');
+  async authenticate(signal?: AbortSignal): Promise<ApiResponse<void>> {
+    const url = `${this.config.baseUrl}${API_BASE_PATH}/auth/login`;
+    logInfo(`Signing in to Grimmory as "${this.config.username}"...`);
 
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username: this.email, password: this.password }),
-    });
-
-    if (!response.ok) {
-      const errorText = await response.text().catch(() => '');
-      return {
-        success: false,
-        error: `Authentication failed (${response.status}): ${errorText || response.statusText}`,
-        isError: true,
-      };
+    let response: Response;
+    try {
+      response = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ username: this.config.username, password: this.config.password }),
+        signal: this.withTimeout(signal),
+      });
+    } catch (err) {
+      return this.failure(err, 'POST', 'auth/login');
     }
 
-      const data = (await response.json()) as AuthResponse;
-      this.accessToken = data.accessToken;
-      this.refreshToken = data.refreshToken;
-      logInfo('Authenticated successfully');
-      return { success: true, data: undefined };
+    const text = await response.text().catch(() => '');
+    if (!response.ok) {
+      let message = `Sign-in failed (${response.status}): ${describeErrorBody(text) || response.statusText}`;
+      if (response.status === 401 && this.config.username.includes('@')) {
+        message += ' Grimmory signs in with the username, not the e-mail address: set GRIMMORY_USERNAME to the username.';
+      } else if (STATUS_HINTS[response.status] && response.status !== 404) {
+        message += ` ${STATUS_HINTS[response.status]}`;
+      }
+      logError(message);
+      return { success: false, error: message, isError: true, kind: 'auth', status: response.status };
+    }
+
+    let data: AuthResponse;
+    try {
+      data = JSON.parse(text) as AuthResponse;
+    } catch {
+      return {
+        success: false,
+        error: isHtml(response.headers.get('content-type'), text)
+          ? `Sign-in failed: ${this.config.baseUrl} answered with a web page, not Grimmory's API. Check GRIMMORY_URL.`
+          : 'Sign-in failed: Grimmory sent an unreadable answer.',
+        isError: true,
+        kind: 'auth',
+        status: response.status,
+      };
+    }
+    if (!data?.accessToken) {
+      return { success: false, error: 'Sign-in failed: Grimmory sent no access token.', isError: true, kind: 'auth', status: response.status };
+    }
+    this.accessToken = data.accessToken;
+    this.refreshToken = data.refreshToken ?? null;
+    logInfo('Signed in successfully');
+    return { success: true, data: undefined, status: response.status };
   }
 
   /**
-   * Refresh tokens using the stored refresh token.
-   * Called internally — consumers should never need this directly.
+   * Refresh tokens using the stored refresh token, or sign in again.
+   * Throws an AuthError when neither works.
    */
-  private async refreshTokens(): Promise<void> {
-    if (!this.refreshToken) {
-      // No refresh token available — fall back to full re-authentication
-      logInfo('No refresh token available, re-authenticating');
-      await this.authenticate();
-      return;
-    }
-
-    const url = `${this.baseUrl}${API_BASE_PATH}/auth/refresh`;
-    logInfo('Refreshing tokens...');
-
-    try {
-      const response = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ refreshToken: this.refreshToken }),
-      });
-
-      if (!response.ok) {
-        // Refresh failed — try full re-authentication
-        logInfo(
-          `Token refresh failed (${response.status}), re-authenticating`,
-        );
-        this.refreshToken = null;
-        await this.authenticate();
-        return;
+  private async refreshTokens(signal?: AbortSignal): Promise<void> {
+    if (this.refreshToken) {
+      const url = `${this.config.baseUrl}${API_BASE_PATH}/auth/refresh`;
+      logInfo('Refreshing tokens...');
+      try {
+        const response = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          body: JSON.stringify({ refreshToken: this.refreshToken }),
+          signal: this.withTimeout(signal),
+        });
+        if (response.ok) {
+          const data = (await response.json()) as AuthResponse;
+          if (data?.accessToken) {
+            this.accessToken = data.accessToken;
+            this.refreshToken = data.refreshToken ?? null;
+            logInfo('Tokens refreshed successfully');
+            return;
+          }
+        }
+        logInfo(`Token refresh failed (${response.status}), signing in again`);
+      } catch (err) {
+        if (signal?.aborted) throw err;
+        logError(`Token refresh error: ${err instanceof Error ? err.message : String(err)}`);
       }
-
-      const data = (await response.json()) as AuthResponse;
-      this.accessToken = data.accessToken;
-      this.refreshToken = data.refreshToken;
-      logInfo('Tokens refreshed successfully');
-    } catch (err) {
-      // Network error during refresh — try full re-authentication
-      logError(`Token refresh error: ${err}`);
       this.refreshToken = null;
-      await this.authenticate();
     }
+
+    const result = await this.authenticate(signal);
+    if (!result.success) {
+      this.accessToken = null;
+      throw new AuthError(result.error, result.status);
+    }
+  }
+
+  /** Run one refresh at a time; concurrent callers wait for it. */
+  private async refreshOnce(signal?: AbortSignal): Promise<void> {
+    if (!this.refreshMutex) {
+      this.refreshMutex = this.refreshTokens(signal).finally(() => {
+        this.refreshMutex = null;
+      });
+    }
+    await this.refreshMutex;
   }
 
   /**
    * Ensure we have a valid, non-expired access token.
-   * Uses a mutex to guarantee only one refresh happens at a time.
    */
-  private async ensureAuthenticated(): Promise<void> {
+  private async ensureAuthenticated(signal?: AbortSignal): Promise<void> {
     if (!isTokenExpired(this.accessToken)) return;
-
-    if (this.refreshMutex) {
-      // Another call is already refreshing — just wait for it
-      await this.refreshMutex;
-      return;
-    }
-
-    // We are the first to notice expiry — start the refresh
-    this.refreshMutex = this.refreshTokens();
-    try {
-      await this.refreshMutex;
-    } finally {
-      this.refreshMutex = null;
-    }
+    await this.refreshOnce(signal);
   }
 
   // -------------------------------------------------------------------------
@@ -215,252 +437,354 @@ export class GrimmoryClient {
 
   /**
    * Build the full URL for an API path (with optional query parameters).
+   * Relative paths are resolved under `/api/v1/`.
    */
-  private buildUrl(path: string, params?: Record<string, unknown>): string {
+  buildUrl(path: string, params?: QueryParams): string {
+    if (/(^|\/)(?:\.|%2e){1,2}(\/|$)/i.test(path) || path.includes('?') || path.includes('#')) {
+      throw new Error(`Refusing to request the path "${path}"`);
+    }
     const fullPath = path.startsWith('/')
-      ? `${this.baseUrl}${path}`
-      : `${this.baseUrl}${API_BASE_PATH}/${path}`;
+      ? `${this.config.baseUrl}${path}`
+      : `${this.config.baseUrl}${API_BASE_PATH}/${path}`;
 
     if (!params) return fullPath;
 
     const searchParams = new URLSearchParams();
     for (const [key, value] of Object.entries(params)) {
-      if (value !== undefined && value !== null) {
-        searchParams.set(key, String(value));
+      if (value === undefined || value === null) continue;
+      if (Array.isArray(value)) {
+        for (const item of value) searchParams.append(key, String(item));
+      } else {
+        searchParams.append(key, String(value));
       }
     }
     const qs = searchParams.toString();
     return qs ? `${fullPath}?${qs}` : fullPath;
   }
 
+  /** Combine the caller's signal with a timeout. */
+  private withTimeout(signal: AbortSignal | undefined, timeoutMs: number = this.config.timeoutMs): AbortSignal {
+    const timeout = AbortSignal.timeout(timeoutMs);
+    return signal ? AbortSignal.any([signal, timeout]) : timeout;
+  }
+
+  private authHeaders(extra: Record<string, string>): Record<string, string> {
+    return {
+      ...extra,
+      ...(this.accessToken ? { Authorization: `Bearer ${this.accessToken}` } : {}),
+    };
+  }
+
+  /** Map a thrown error to a failed ApiResponse. */
+  private failure<T>(err: unknown, method: string, path: string, signal?: AbortSignal): ApiResponse<T> {
+    if (err instanceof AuthError) {
+      return { success: false, error: err.message, isError: true, kind: 'auth', ...(err.status ? { status: err.status } : {}) };
+    }
+    const name = err instanceof Error ? err.name : '';
+    const write = method !== 'GET';
+    const unknownState = write
+      ? ' Grimmory may already have applied the change: read the item again before retrying.'
+      : '';
+    if (signal?.aborted || name === 'AbortError') {
+      return { success: false, error: `Request ${method} ${path} was cancelled.${unknownState}`, isError: true, kind: 'aborted' };
+    }
+    if (name === 'TimeoutError') {
+      return {
+        success: false,
+        error: `Grimmory did not answer ${method} ${path} in time.${unknownState}`,
+        isError: true,
+        kind: 'timeout',
+      };
+    }
+    const message = err instanceof Error ? err.message : String(err);
+    logError(`Request ${method} ${path} failed: ${message}`);
+    return {
+      success: false,
+      error: `Could not reach Grimmory at ${this.config.baseUrl}: ${message}`,
+      isError: true,
+      kind: 'network',
+    };
+  }
+
+  /** Read a non-2xx response into a failed ApiResponse. */
+  private async httpFailure<T>(response: Response, method: string, path: string): Promise<ApiResponse<T>> {
+    const text = await response.text().catch(() => '');
+    const detail = isHtml(response.headers.get('content-type'), text) ? '' : describeErrorBody(text);
+    const hint = STATUS_HINTS[response.status];
+    const parts = [`Grimmory answered ${method} ${path} with ${response.status}`];
+    if (detail) parts.push(`: ${detail}`);
+    let message = parts.join('');
+    if (hint && !(detail && response.status === 404)) message += `. ${hint}`;
+    logError(message);
+    return { success: false, error: message, isError: true, kind: 'http', status: response.status };
+  }
+
   /**
    * Execute an authenticated HTTP request with automatic token management.
-   * If a 401 is received, the client will attempt to refresh tokens once and retry.
+   * If a 401 is received, the client refreshes the tokens once and retries.
    */
   private async request<T>(
     method: string,
     path: string,
     body?: unknown,
-    params?: Record<string, unknown>,
+    params?: QueryParams,
+    options: RequestOptions = {},
   ): Promise<ApiResponse<T>> {
+    const { signal } = options;
     try {
-      await this.ensureAuthenticated();
-
       const url = this.buildUrl(path, params);
-      const headers: Record<string, string> = {
-        'Content-Type': 'application/json',
-        ...(this.accessToken
-          ? { Authorization: `Bearer ${this.accessToken}` }
-          : {}),
-      };
+      await this.ensureAuthenticated(signal);
 
-      const options: RequestInit = {
-        method,
-        headers,
-        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-      };
-
-      let response = await fetch(url, options);
-
-      // If we get a 401, attempt one token refresh + retry
-      if (response.status === 401) {
-        logInfo('Received 401, attempting token refresh and retry');
-
-        // Force a refresh even if the token didn't look expired
-        if (this.refreshMutex) {
-          await this.refreshMutex;
-        } else {
-          this.refreshMutex = this.refreshTokens();
-          try {
-            await this.refreshMutex;
-          } finally {
-            this.refreshMutex = null;
-          }
-        }
-
-        // Retry with the new token
-        const retryHeaders: Record<string, string> = {
-          'Content-Type': 'application/json',
-          ...(this.accessToken
-            ? { Authorization: `Bearer ${this.accessToken}` }
-            : {}),
-        };
-
-        response = await fetch(url, {
-          ...options,
-          headers: retryHeaders,
+      const send = () =>
+        fetch(url, {
+          method,
+          headers: this.authHeaders({
+            Accept: 'application/json',
+            ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+          }),
+          ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+          signal: this.withTimeout(signal, options.timeoutMs),
         });
+
+      let response = await send();
+
+      if (response.status === 401) {
+        logInfo('Received 401, refreshing the session and retrying once');
+        await response.body?.cancel().catch(() => undefined);
+        this.accessToken = null;
+        await this.refreshOnce(signal);
+        response = await send();
       }
 
       if (!response.ok) {
-        const errorBody = await response.text().catch(() => '');
-        const message = errorBody || response.statusText;
-        logError(`API ${method} ${path} failed (${response.status}): ${message}`);
+        return this.httpFailure<T>(response, method, path);
+      }
+
+      const text = await response.text();
+      if (response.status === 204 || text.trim() === '') {
+        return { success: true, data: undefined as T, status: response.status };
+      }
+      if (isHtml(response.headers.get('content-type'), text)) {
+        const message =
+          `Grimmory answered ${method} ${path} with its web page instead of data: ` +
+          `this route most likely does not exist on this Grimmory version ` +
+          `(this server is tested with Grimmory v${TESTED_GRIMMORY_VERSION}).`;
+        logError(message);
+        return { success: false, error: message, isError: true, kind: 'html', status: response.status };
+      }
+      let data: T;
+      try {
+        data = JSON.parse(text) as T;
+      } catch {
         return {
           success: false,
-          error: `API error ${response.status}: ${message}`,
+          error: `Grimmory answered ${method} ${path} with something that is not JSON.`,
           isError: true,
+          kind: 'parse',
+          status: response.status,
         };
       }
-
-      // Handle 204 No Content
-      if (response.status === 204) {
-        return { success: true, data: undefined as T };
+      if (isCancelledBody(data)) {
+        return {
+          success: false,
+          error: `Grimmory reports that ${method} ${path} was cancelled. Read the item again before retrying.`,
+          isError: true,
+          kind: 'http',
+          status: response.status,
+        };
       }
-
-      const data = (await response.json()) as T;
-      return { success: true, data };
+      return { success: true, data, status: response.status };
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      logError(`Request failed: ${message}`);
-      return { success: false, error: message, isError: true };
+      return this.failure<T>(err, method, path, signal);
     }
   }
 
   /** Perform an authenticated GET request. */
-  async get<T>(
-    path: string,
-    params?: Record<string, unknown>,
-  ): Promise<ApiResponse<T>> {
-    return this.request<T>('GET', path, undefined, params);
+  async get<T>(path: string, params?: QueryParams, options?: RequestOptions): Promise<ApiResponse<T>> {
+    return this.request<T>('GET', path, undefined, params, options);
   }
 
   /** Perform an authenticated POST request. */
-  async post<T>(path: string, body: unknown): Promise<ApiResponse<T>> {
-    return this.request<T>('POST', path, body);
+  async post<T>(path: string, body?: unknown, options?: RequestOptions): Promise<ApiResponse<T>> {
+    return this.request<T>('POST', path, body, options?.params, options);
   }
 
   /** Perform an authenticated PUT request. */
-  async put<T>(path: string, body: unknown): Promise<ApiResponse<T>> {
-    return this.request<T>('PUT', path, body);
+  async put<T>(path: string, body?: unknown, options?: RequestOptions): Promise<ApiResponse<T>> {
+    return this.request<T>('PUT', path, body, options?.params, options);
   }
 
   /** Perform an authenticated DELETE request. */
-  async delete<T>(path: string, body?: unknown): Promise<ApiResponse<T>> {
-    return this.request<T>('DELETE', path, body);
-}
+  async delete<T>(path: string, body?: unknown, options?: RequestOptions): Promise<ApiResponse<T>> {
+    return this.request<T>('DELETE', path, body, options?.params, options);
+  }
 
   // -----------------------------------------------------------------------
-  // SSE-as-blocking helpers
+  // Server-sent event streams, read to the end
   // -----------------------------------------------------------------------
 
   /**
-   * Perform an authenticated GET request against an SSE endpoint.
-   * Reads the full stream, collects all `data:` lines, and returns the
-   * aggregated array.  Aborts after `timeoutMs` (default 60 000 ms).
+   * Perform an authenticated GET request against an event stream and collect
+   * every event. Uses the long timeout unless `options.timeoutMs` is set.
    */
-  async sseGet<T>(path: string, params?: Record<string, unknown>, timeoutMs: number = 60_000): Promise<ApiResponse<T[]>> {
-    return this.sseRequest<T>('GET', path, undefined, params, timeoutMs);
+  async sseGet<T>(path: string, params?: QueryParams, options?: RequestOptions): Promise<ApiResponse<SseResult<T>>> {
+    return this.sseRequest<T>('GET', path, undefined, params, options);
   }
 
   /**
-   * Perform an authenticated POST request against an SSE endpoint.
-   * Reads the full stream, collects all `data:` lines, and returns the
-   * aggregated array.  Aborts after `timeoutMs` (default 60 000 ms).
+   * Perform an authenticated POST request against an event stream and collect
+   * every event. Uses the long timeout unless `options.timeoutMs` is set.
    */
-  async ssePost<T>(path: string, body: unknown, timeoutMs: number = 60_000): Promise<ApiResponse<T[]>> {
-    return this.sseRequest<T>('POST', path, body, undefined, timeoutMs);
+  async ssePost<T>(path: string, body: unknown, options?: RequestOptions): Promise<ApiResponse<SseResult<T>>> {
+    return this.sseRequest<T>('POST', path, body, options?.params, options);
   }
 
-  /**
-   * Core SSE streaming implementation with auth, 401-retry, and timeout.
-   */
   private async sseRequest<T>(
     method: string,
     path: string,
-    body?: unknown,
-    params?: Record<string, unknown>,
-    timeoutMs: number = 60_000,
-  ): Promise<ApiResponse<T[]>> {
+    body: unknown,
+    params: QueryParams | undefined,
+    options: RequestOptions = {},
+  ): Promise<ApiResponse<SseResult<T>>> {
+    const { signal } = options;
+    const timeoutMs = options.timeoutMs ?? this.config.longTimeoutMs;
+    const timeout = AbortSignal.timeout(timeoutMs);
+    const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
+
     try {
-      await this.ensureAuthenticated();
-
       const url = this.buildUrl(path, params);
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+      await this.ensureAuthenticated(signal);
 
-      try {
-        let response = await this.executeSseFetch(url, method, body, controller.signal);
+      const send = () =>
+        fetch(url, {
+          method,
+          headers: this.authHeaders({
+            Accept: 'text/event-stream',
+            ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+          }),
+          ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+          signal: combined,
+        });
 
-        // 401 → refresh + retry once
-        if (response.status === 401) {
-          logInfo('SSE received 401, attempting token refresh and retry');
-          if (this.refreshMutex) {
-            await this.refreshMutex;
-          } else {
-            this.refreshMutex = this.refreshTokens();
-            try { await this.refreshMutex; } finally { this.refreshMutex = null; }
-          }
-          response = await this.executeSseFetch(url, method, body, controller.signal);
-        }
-
-        if (!response.ok) {
-          const errorBody = await response.text().catch(() => '');
-          const message = errorBody || response.statusText;
-          logError(`SSE ${method} ${path} failed (${response.status}): ${message}`);
-          return { success: false, error: `API error ${response.status}: ${message}`, isError: true };
-        }
-
-        const results = await this.readSseStream<T>(response);
-        return { success: true, data: results };
-      } finally {
-        clearTimeout(timeoutId);
+      let response = await send();
+      if (response.status === 401) {
+        logInfo('Event stream received 401, refreshing the session and retrying once');
+        await response.body?.cancel().catch(() => undefined);
+        this.accessToken = null;
+        await this.refreshOnce(signal);
+        response = await send();
       }
+
+      if (!response.ok) {
+        return this.httpFailure<SseResult<T>>(response, method, path);
+      }
+
+      const contentType = response.headers.get('content-type') ?? '';
+      if (!contentType.toLowerCase().includes('text/event-stream')) {
+        const text = await response.text().catch(() => '');
+        const html = isHtml(contentType, text);
+        return {
+          success: false,
+          error: html
+            ? `Grimmory answered ${method} ${path} with its web page instead of an event stream: this route most likely does not exist on this Grimmory version (tested with v${TESTED_GRIMMORY_VERSION}).`
+            : `Grimmory answered ${method} ${path} with "${contentType || 'no content type'}" instead of an event stream.`,
+          isError: true,
+          kind: html ? 'html' : 'parse',
+          status: response.status,
+        };
+      }
+
+      const result = await readEventStream<T>(response, combined);
+      if (!result.complete) {
+        result.endedBy = signal?.aborted ? 'aborted' : 'timeout';
+      }
+      return { success: true, data: result, status: response.status };
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      logError(`SSE request failed: ${message}`);
-      return { success: false, error: message, isError: true };
+      return this.failure<SseResult<T>>(err, method, path, signal);
     }
   }
+}
 
-  /** Execute the raw fetch for an SSE request. */
-  private async executeSseFetch(url: string, method: string, body: unknown | undefined, signal: AbortSignal): Promise<Response> {
-    const headers: Record<string, string> = {
-      'Accept': 'text/event-stream',
-      ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
-      ...(this.accessToken ? { Authorization: `Bearer ${this.accessToken}` } : {}),
-    };
+/**
+ * Read a server-sent event stream until it ends or `signal` aborts.
+ *
+ * Events are separated by blank lines; the `data:` lines of one event are
+ * joined with newlines and parsed as JSON. A last event without a trailing
+ * blank line is kept, as Grimmory's own web app does.
+ */
+export async function readEventStream<T>(response: Response, signal?: AbortSignal): Promise<SseResult<T>> {
+  const result: SseResult<T> = { events: [], complete: true, malformed: 0 };
+  const reader = response.body?.getReader();
+  if (!reader) return result;
 
-    return fetch(url, {
-      method,
-      headers,
-      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-      signal,
-    });
-  }
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let dataLines: string[] = [];
 
-  /** Read all `data:` lines from an SSE response body. */
-  private async readSseStream<T>(response: Response): Promise<T[]> {
-    const reader = response.body?.getReader();
-    if (!reader) return [];
+  const dispatch = () => {
+    if (dataLines.length === 0) return;
+    const payload = dataLines.join('\n');
+    dataLines = [];
+    if (payload.trim() === '') return;
+    try {
+      result.events.push(JSON.parse(payload) as T);
+    } catch {
+      result.malformed += 1;
+    }
+  };
 
-    const decoder = new TextDecoder();
-    let buffer = '';
-    const results: T[] = [];
+  const handleLine = (rawLine: string) => {
+    const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
+    if (line === '') {
+      dispatch();
+      return;
+    }
+    if (line.startsWith(':')) return; // comment
+    const colon = line.indexOf(':');
+    const field = colon === -1 ? line : line.slice(0, colon);
+    let value = colon === -1 ? '' : line.slice(colon + 1);
+    if (value.startsWith(' ')) value = value.slice(1);
+    if (field === 'data') dataLines.push(value);
+  };
 
+  // Cancelling the reader ends a pending read, even on a stream that would stay open.
+  const onAbort = () => {
+    reader.cancel().catch(() => undefined);
+  };
+  signal?.addEventListener('abort', onAbort, { once: true });
+
+  try {
     while (true) {
+      if (signal?.aborted) {
+        result.complete = false;
+        break;
+      }
       const { done, value } = await reader.read();
-      if (done) break;
-
+      if (done) {
+        if (signal?.aborted) result.complete = false;
+        break;
+      }
       buffer += decoder.decode(value, { stream: true });
       const lines = buffer.split('\n');
-      buffer = lines.pop() || '';
-
-      for (const line of lines) {
-        const trimmed = line.trim();
-        if (trimmed.startsWith('data:')) {
-          const payload = trimmed.slice(5).trim();
-          if (payload) {
-            try {
-              results.push(JSON.parse(payload) as T);
-            } catch {
-              // Skip malformed SSE data lines
-            }
-          }
-        }
-      }
+      buffer = lines.pop() ?? '';
+      for (const line of lines) handleLine(line);
     }
-
-    return results;
+  } catch (err) {
+    const name = err instanceof Error ? err.name : '';
+    if (name === 'AbortError' || name === 'TimeoutError' || signal?.aborted) {
+      result.complete = false;
+    } else {
+      throw err;
+    }
+  } finally {
+    signal?.removeEventListener('abort', onAbort);
+    reader.releaseLock?.();
   }
+
+  if (result.complete) {
+    buffer += decoder.decode();
+    if (buffer !== '') handleLine(buffer);
+  }
+  dispatch();
+  return result;
 }

@@ -20,7 +20,8 @@ export function stripHtml(html: string): string {
 }
 
 /**
- * Log an error message to stderr.
+ * Log an error message to stderr. Never write to stdout: on a stdio server
+ * it carries the protocol.
  */
 export function logError(message: string): void {
   process.stderr.write(`[grimmory-mcp:error] ${message}\n`);
@@ -34,24 +35,92 @@ export function logInfo(message: string): void {
 }
 
 /**
- * Truncate text to the given limit, appending "..." if truncated.
+ * Cut plain text at the last line break that fits and say so. Only for prose
+ * and markdown: JSON goes through {@link fitJson}.
  */
 export function truncateText(text: string, limit: number = CHARACTER_LIMIT): string {
   if (text.length <= limit) {
     return text;
   }
-  return text.slice(0, limit - 3) + '...';
+  const note = '\n\n… (output shortened to stay within the size limit)';
+  const room = Math.max(0, limit - note.length);
+  const cut = text.lastIndexOf('\n', room);
+  return text.slice(0, cut > room / 2 ? cut : room) + note;
+}
+
+const SHORTENED = '… [shortened]';
+
+/** Copy `value`, cutting every string longer than `max` characters. */
+function shortenStrings(value: unknown, max: number): unknown {
+  if (typeof value === 'string') {
+    return value.length > max ? value.slice(0, max) + SHORTENED : value;
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => shortenStrings(item, max));
+  }
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, shortenStrings(item, max)]));
+  }
+  return value;
 }
 
 /**
- * Format an unknown error into a standard MCP error response object.
+ * Serialise `value` as compact JSON that fits in `limit` characters.
+ * Long strings are shortened if needed; the JSON itself is never cut.
  */
-export function formatError(error: unknown): { message: string; isError: true } {
-  if (error instanceof Error) {
-    return { message: error.message, isError: true };
+export function fitJson(value: unknown, limit: number = CHARACTER_LIMIT): string {
+  const text = JSON.stringify(value) ?? 'null';
+  if (text.length <= limit) return text;
+  for (let max = 4000; max >= 100; max = Math.floor(max / 2)) {
+    const shortened = JSON.stringify(shortenStrings(value, max));
+    if (shortened.length <= limit) return shortened;
   }
-  if (typeof error === 'string') {
-    return { message: error, isError: true };
+  return JSON.stringify({
+    error: 'The result is too large to show. Ask for fewer items or a single item.',
+    size: text.length,
+  });
+}
+
+/**
+ * Find how many leading items of a list fit: `build(count)` renders the first
+ * `count` items (with a note about the rest) and must grow with `count`.
+ * Returns the rendering of the largest count that fits in `limit`.
+ */
+export function fitItems(total: number, build: (count: number) => string, limit: number = CHARACTER_LIMIT): string {
+  const all = build(total);
+  if (all.length <= limit) return all;
+  let low = 0;
+  let high = total - 1;
+  let best = build(0);
+  while (low <= high) {
+    const mid = Math.floor((low + high) / 2);
+    const text = build(mid);
+    if (text.length <= limit) {
+      best = text;
+      low = mid + 1;
+    } else {
+      high = mid - 1;
+    }
   }
-  return { message: String(error), isError: true };
+  return best;
+}
+
+/**
+ * Map over items with at most `limit` calls running at once, keeping order.
+ */
+export async function mapWithLimit<T, R>(
+  items: readonly T[],
+  limit: number,
+  fn: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const index = next++;
+      results[index] = await fn(items[index]!, index);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return results;
 }

@@ -479,4 +479,9 @@ export interface AppSettingsSubset {
       includeCoverFile?: boolean;
     } | null;
   } | null;
+  metadataPublicReviewsSettings?: {
+    downloadEnabled?: boolean;
+    autoDownloadEnabled?: boolean;
+    providers?: Array<{ provider?: string; enabled?: boolean; maxReviews?: number }> | null;
+  } | null;
 }

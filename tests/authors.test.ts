@@ -133,14 +133,41 @@ describe("author writes", () => {
     expect(request.body).toBeUndefined();
   });
 
-  it("grimmory_unmatch_authors posts a bare array and accepts an empty 200", async () => {
+  it("grimmory_unmatch_authors reads the authors, posts a bare array and names them", async () => {
+    h.fake.on("GET", "/api/v1/authors/7", createAuthorDetails());
+    h.fake.on("GET", "/api/v1/authors/8", createAuthorDetails({ id: 8, name: "Charlotte Brontë" }));
     h.fake.on("POST", "/api/v1/authors/unmatch", () => empty());
 
     const result = await h.call("grimmory_unmatch_authors", { authorIds: [7, 8, 7] });
 
     expect(result.isError).toBe(false);
-    expect(h.fake.single().body).toEqual([7, 8]);
+    expect(h.fake.find("POST", "/api/v1/authors/unmatch")!.body).toEqual([7, 8]);
+    expect(result.text).toBe("Unmatched 2 author(s): Jane Austen (7), Charlotte Brontë (8).");
   });
+
+  it("grimmory_unmatch_authors refuses authors with locked fields, which Grimmory would clear", async () => {
+    h.fake.on("GET", "/api/v1/authors/7", createAuthorDetails({ descriptionLocked: true, photoLocked: true }));
+
+    const result = await h.call("grimmory_unmatch_authors", { authorIds: [7] });
+
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain("Jane Austen (7): description, photo");
+    expect(h.fake.find("POST", "/api/v1/authors/unmatch")).toBeUndefined();
+  });
+
+  it.each(["grimmory_unmatch_authors", "grimmory_delete_authors"])(
+    "%s refuses IDs Grimmory would skip without an error",
+    async (tool) => {
+      h.fake.on("GET", "/api/v1/authors/7", createAuthorDetails());
+      h.fake.on("GET", "/api/v1/authors/99", apiError(404, "Author not found with ID: 99"));
+
+      const result = await h.call(tool, { authorIds: [7, 99] });
+
+      expect(result.isError).toBe(true);
+      expect(result.text).toContain("do not exist or are not visible to this account: 99");
+      expect(h.fake.apiRequests.every((r) => r.method === "GET")).toBe(true);
+    },
+  );
 
   /** Serve the author's thumbnail: one answer per request, in order (null = no photo). */
   const thumbnails = (...answers: Array<number[] | null>) => {
@@ -196,14 +223,27 @@ describe("author writes", () => {
   });
 
   it("grimmory_delete_authors sends a bare array as the DELETE body", async () => {
+    h.fake.on("GET", "/api/v1/authors/7", createAuthorDetails());
     h.fake.on("DELETE", "/api/v1/authors", () => empty());
 
     const result = await h.call("grimmory_delete_authors", { authorIds: [7] });
 
     expect(result.isError).toBe(false);
-    const request = h.fake.single();
-    expect(request.method).toBe("DELETE");
-    expect(request.body).toEqual([7]);
+    expect(h.fake.find("DELETE", "/api/v1/authors")!.body).toEqual([7]);
+    expect(result.text).toBe("Deleted 1 author(s): Jane Austen (7).");
+  });
+
+  it("grimmory_update_author explains a refused rename", async () => {
+    h.fake.on(
+      "PUT",
+      "/api/v1/authors/7",
+      apiError(400, "A data conflict occurred. The operation could not be completed."),
+    );
+
+    const result = await h.call("grimmory_update_author", { authorId: 7, name: "Charlotte Brontë" });
+
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain('most likely another author is already named "Charlotte Brontë"');
   });
 
   it("grimmory_auto_match_authors posts the IDs to the stream and reports the unmatched ones", async () => {

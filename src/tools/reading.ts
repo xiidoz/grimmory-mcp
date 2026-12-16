@@ -37,10 +37,10 @@ export function registerReadingTools(server: ToolServer, client: GrimmoryClient,
     'grimmory_update_read_status',
     {
       description:
-        "Set this account's read status of a book. READ sets the finish date to now; every other status clears " +
-        `the finish date. UNSET clears the status. ${RETRY_NOTE}`,
+        "Set this account's read status of a book. READ sets the finish date to now, also when the book is " +
+        `already READ; every other status clears the finish date. UNSET clears the status. ${RETRY_NOTE}`,
       inputSchema: UpdateReadStatusInputSchema,
-      annotations: writeHints({ destructive: true, idempotent: true }),
+      annotations: writeHints({ destructive: true, idempotent: false }),
     },
     async (args, extra) => {
       const result = await client.post<BookStatusUpdateResponse[]>(
@@ -63,9 +63,11 @@ export function registerReadingTools(server: ToolServer, client: GrimmoryClient,
   server.registerTool(
     'grimmory_update_rating',
     {
-      description: `Set this account's personal rating of a book, a whole number from 1 to 10. ${RETRY_NOTE}`,
+      description:
+        "Set this account's personal rating of a book, a whole number from 1 to 10, replacing the rating that is " +
+        `there. ${RETRY_NOTE}`,
       inputSchema: UpdateRatingInputSchema,
-      annotations: writeHints({ destructive: false, idempotent: true }),
+      annotations: writeHints({ destructive: true, idempotent: true }),
     },
     async (args, extra) => {
       const result = await client.put<PersonalRatingUpdateResponse[]>(
@@ -88,10 +90,11 @@ export function registerReadingTools(server: ToolServer, client: GrimmoryClient,
     {
       description:
         "Set this account's reading progress of a book in percent, on the book's primary file. Grimmory derives " +
-        'the status from it: 99.5% or more sets READ; more than 0.1% sets READING, also over READ. The stored ' +
-        'reading position (page or chapter) is cleared, so readers reopen at the start of that percentage. ' +
-        'If the account syncs with Hardcover or KOReader, Grimmory passes the progress on. ' +
-        RETRY_NOTE,
+        'the status from it: 99.5% or more sets READ; more than 0.1% sets READING and replaces any other status, ' +
+        'READ included; less keeps the status or sets UNREAD. The stored position (page, chapter or time) is ' +
+        "cleared: Grimmory's ebook reader reopens at the percentage, but its PDF and comic readers open at page 1 " +
+        'and audiobooks at the start. If the account syncs with Hardcover or KOReader, Grimmory passes the ' +
+        `progress on. ${RETRY_NOTE}`,
       inputSchema: UpdateProgressInputSchema,
       annotations: writeHints({ destructive: true, idempotent: true, external: true }),
     },

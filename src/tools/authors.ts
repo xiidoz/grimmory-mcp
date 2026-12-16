@@ -21,6 +21,7 @@ import {
   UpdateAuthorInputSchema,
 } from '../schemas/index.js';
 import type { AuthorDetails, AuthorSearchResult, AuthorSummary, BrowsePage, CoverImage } from '../types.js';
+import { mapWithLimit } from '../utils.js';
 import { sortParam } from './books.js';
 import {
   asArray,
@@ -59,14 +60,37 @@ export function registerAuthorTools(server: ToolServer, client: GrimmoryClient, 
   const readAuthor = (authorId: number, signal: AbortSignal) =>
     client.get<AuthorDetails>(apiPath`authors/${authorId}`, undefined, { signal });
 
+  /**
+   * Read every author of a batch first. Grimmory skips unknown IDs without an
+   * error, so a batch tool would otherwise report work it did not do.
+   */
+  const readAuthors = async (authorIds: readonly number[], signal: AbortSignal) => {
+    const reads = await mapWithLimit(authorIds, 5, (id) => readAuthor(id, signal));
+    const found: AuthorDetails[] = [];
+    const missing: number[] = [];
+    let failed: Extract<ApiResponse<AuthorDetails>, { success: false }> | undefined;
+    reads.forEach((read, index) => {
+      if (read.success) found.push({ ...read.data, id: read.data?.id ?? authorIds[index] });
+      else if (read.status === 404 || read.status === 403) missing.push(authorIds[index]);
+      else failed ??= read;
+    });
+    return { found, missing, failed };
+  };
+  const missingAuthors = (missing: number[]) =>
+    formatter.formatError(
+      `These author IDs do not exist or are not visible to this account: ${missing.join(', ')}. Nothing was changed.`,
+    );
+  const authorNames = (authors: AuthorDetails[]) =>
+    authors.map((author) => `${author.name ?? 'Unnamed'} (${author.id})`).join(', ');
+
   // -- grimmory_list_authors ------------------------------------------------
 
   server.registerTool(
     'grimmory_list_authors',
     {
       description:
-        'List or search authors, one page at a time, with their IDs and book counts. ' +
-        'Accounts that are not admins see the authors of books in their libraries.',
+        'List or search authors, one page at a time, with their IDs and book counts. Lists only authors with at ' +
+        'least one book this account can see, admins included; books in the trash do not count.',
       inputSchema: ListAuthorsInputSchema,
       annotations: READ_ONLY,
     },
@@ -150,8 +174,8 @@ export function registerAuthorTools(server: ToolServer, client: GrimmoryClient, 
     {
       description:
         "Change an author's name, description or ASIN. Fields left out stay as they are; an empty description " +
-        'or ASIN clears it. Renaming changes the author of every linked book. ' +
-        `${EDIT_PERMISSION} ${RETRY_NOTE}`,
+        'or ASIN clears it. Renaming changes the author of every linked book. A name another author already has ' +
+        `is refused: Grimmory cannot merge authors by renaming. ${EDIT_PERMISSION} ${RETRY_NOTE}`,
       inputSchema: UpdateAuthorInputSchema,
       annotations: writeHints({ destructive: true, idempotent: true }),
     },
@@ -164,7 +188,14 @@ export function registerAuthorTools(server: ToolServer, client: GrimmoryClient, 
         return formatter.formatError('Give at least one of name, description or asin to change.');
       }
       const result = await client.put<AuthorDetails>(apiPath`authors/${args.authorId}`, body, { signal: extra.signal });
-      if (!result.success) return failure(formatter, result, notFound(args.authorId));
+      if (!result.success) {
+        return failure(formatter, result, {
+          ...notFound(args.authorId),
+          ...(body.name !== undefined
+            ? { badRequest: `Grimmory refused the change; most likely another author is already named "${body.name}"` }
+            : {}),
+        });
+      }
       return formatter.formatAuthor(result.data, args.response_format);
     },
   );
@@ -192,7 +223,8 @@ export function registerAuthorTools(server: ToolServer, client: GrimmoryClient, 
       const result = await client.get<AuthorSearchResult[]>(
         apiPath`authors/${args.authorId}/search-metadata`,
         { q: args.asin ? undefined : query, asin: args.asin, region: args.region },
-        { signal: extra.signal },
+        // Grimmory asks Audnexus once for the search and once per result, one after another.
+        { signal: extra.signal, timeoutMs: client.config.longTimeoutMs },
       );
       if (!result.success) return failure(formatter, result, notFound(args.authorId));
       return formatter.list(asArray(result.data), args.response_format, {
@@ -256,14 +288,33 @@ export function registerAuthorTools(server: ToolServer, client: GrimmoryClient, 
     'grimmory_unmatch_authors',
     {
       description:
-        'Remove the matched Audible data (ASIN, description, photo) from authors. ' + `${EDIT_PERMISSION} ${RETRY_NOTE}`,
+        "Clear the description and ASIN of authors and delete their photos, whatever their source, for example " +
+        'to undo a wrong match. This cannot be undone. Grimmory ignores locks here, so authors with a locked ' +
+        `description, ASIN or photo are refused. ${EDIT_PERMISSION} ${RETRY_NOTE}`,
       inputSchema: UnmatchAuthorsInputSchema,
       annotations: writeHints({ destructive: true, idempotent: true }),
     },
     async (args, extra) => {
+      const { found, missing, failed } = await readAuthors(args.authorIds, extra.signal);
+      if (failed) return failure(formatter, failed);
+      if (missing.length) return missingAuthors(missing);
+      const locked = found.flatMap((author) => {
+        const fields = [
+          author.descriptionLocked && 'description',
+          author.asinLocked && 'ASIN',
+          author.photoLocked && 'photo',
+        ].filter(Boolean);
+        return fields.length ? [`${author.name ?? 'Unnamed'} (${author.id}): ${fields.join(', ')}`] : [];
+      });
+      if (locked.length) {
+        return formatter.formatError(
+          `These authors have locked fields that unmatching would clear: ${locked.join('; ')}. Nothing was changed. ` +
+            'Unlock them in Grimmory first, or leave these authors out.',
+        );
+      }
       const result = await client.post<void>('authors/unmatch', args.authorIds, { signal: extra.signal });
       if (!result.success) return failure(formatter, result);
-      return formatter.text(`Unmatched ${args.authorIds.length} author(s): ${args.authorIds.join(', ')}.`);
+      return formatter.text(`Unmatched ${found.length} author(s): ${authorNames(found)}.`);
     },
   );
 
@@ -359,9 +410,16 @@ export function registerAuthorTools(server: ToolServer, client: GrimmoryClient, 
       annotations: writeHints({ destructive: true, idempotent: true }),
     },
     async (args, extra) => {
+      const { found, missing, failed } = await readAuthors(args.authorIds, extra.signal);
+      if (failed) return failure(formatter, failed);
+      if (missing.length) return missingAuthors(missing);
       const result = await client.delete<void>('authors', args.authorIds, { signal: extra.signal });
-      if (!result.success) return failure(formatter, result);
-      return formatter.text(`Deleted ${args.authorIds.length} author(s): ${args.authorIds.join(', ')}.`);
+      if (!result.success) {
+        return failure(formatter, result, {
+          forbidden: 'This account may not delete authors (the "Delete Books" permission is missing)',
+        });
+      }
+      return formatter.text(`Deleted ${found.length} author(s): ${authorNames(found)}.`);
     },
   );
 

@@ -1,925 +1,206 @@
-/**
- * Tests for Author tools.
- *
- * Existing: grimmory_list_authors, grimmory_get_author
- * New (Wave 2): 11 additional author tools
- */
+// ============================================================================
+// Author tools: requests sent to a fake Grimmory (fetch is stubbed)
+// ============================================================================
 
-import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest';
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { createTestMCPContext, cleanupMCPContext, callTool, listTools, type TestMCPContext } from './helpers/mcp-helpers.js';
-import { createMockAuthorSummary, createMockAuthorDetails, createMockPage } from './helpers/factories.js';
-import { registerAuthorTools } from '../src/tools/authors.js';
-import { ResponseFormatter } from '../src/services/response-formatter.js';
-import type { GrimmoryClient } from '../src/services/grimmory-client.js';
-import type { ApiResponse, Page } from '../src/services/grimmory-client.js';
-import type { Author, AuthorSearchResult } from '../src/types.js';
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { apiError, createHarness, empty, eventStream, json, type Harness } from "./helpers/fake-grimmory.js";
+import { createAuthorDetails, createAuthorSummary, createBrowsePage } from "./helpers/factories.js";
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
+let h: Harness;
 
-const AUTHOR_ID = '00000000-0000-0000-0000-000000000001';
-const BOOK_ID = '00000000-0000-0000-0000-000000000002';
+beforeEach(async () => {
+  h = await createHarness({ enable: "all" });
+});
 
-function createMockClient(overrides?: {
-  listAuthors?: ApiResponse<Page<Author>>;
-  getAuthor?: ApiResponse<Author>;
-  findAuthorByName?: ApiResponse<Author>;
-  getBookAuthors?: ApiResponse<Page<Author>>;
-  updateAuthor?: ApiResponse<Author>;
-  searchAuthorMetadata?: ApiResponse<AuthorSearchResult[]>;
-  matchAuthor?: ApiResponse<unknown>;
-  quickMatchAuthor?: ApiResponse<unknown>;
-  unmatchAuthors?: ApiResponse<unknown>;
-  searchAuthorPhotos?: ApiResponse<AuthorSearchResult[]>;
-  setAuthorPhotoUrl?: ApiResponse<unknown>;
-  deleteAuthors?: ApiResponse<unknown>;
-  autoMatchAuthors?: ApiResponse<unknown>;
-}): GrimmoryClient {
-  const defaultAuthor = createMockAuthorSummary();
-  const defaultPage = createMockPage([defaultAuthor], {
-    totalElements: 1,
-    totalPages: 1,
+afterEach(async () => {
+  await h.close();
+});
+
+describe("author reads", () => {
+  it("grimmory_list_authors uses the browse endpoint with sort and query", async () => {
+    h.fake.on("GET", "/api/v1/authors/page", createBrowsePage([createAuthorSummary()]));
+
+    const result = await h.call("grimmory_list_authors", { search: "austen", sort: "bookCount", dir: "desc", size: 5 });
+
+    const request = h.fake.single();
+    expect(request.path).toBe("/api/v1/authors/page");
+    expect(Object.fromEntries(request.query)).toEqual({ page: "0", size: "5", sort: "-bookCount", query: "austen" });
+    expect(result.json().content[0]).toMatchObject({ id: 7, name: "Jane Austen" });
   });
 
-  const mockListAuthors = overrides?.listAuthors ?? { success: true, data: defaultPage };
-  const mockGetAuthor = overrides?.getAuthor ?? { success: true, data: createMockAuthorDetails() };
+  it("grimmory_get_author reads one author", async () => {
+    h.fake.on("GET", "/api/v1/authors/7", createAuthorDetails());
 
-  const getMock = vi.fn(<T>(path: string, params?: Record<string, unknown>) => {
-    if (path === 'authors/by-name') {
-      return Promise.resolve(overrides?.findAuthorByName ?? { success: true, data: createMockAuthorDetails() }) as Promise<ApiResponse<T>>;
-    }
-    if (path.startsWith('authors/book/')) {
-      return Promise.resolve(overrides?.getBookAuthors ?? { success: true, data: defaultPage }) as Promise<ApiResponse<T>>;
-    }
-    if (path.match(/^authors\/[^/]+\/search-metadata$/)) {
-      return Promise.resolve(overrides?.searchAuthorMetadata ?? { success: true, data: [{ provider: 'google', name: 'Test Author' }] }) as Promise<ApiResponse<T>>;
-    }
-    if (path.match(/^authors\/[^/]+\/search-photos$/)) {
-      return Promise.resolve(overrides?.searchAuthorPhotos ?? { success: true, data: [{ url: 'https://example.com/photo.jpg' }] }) as Promise<ApiResponse<T>>;
-    }
-    if (path.startsWith('authors/') && !path.includes('page') && !path.includes('size')) {
-      return Promise.resolve(mockGetAuthor) as Promise<ApiResponse<T>>;
-    }
-    return Promise.resolve(mockListAuthors) as Promise<ApiResponse<T>>;
+    const result = await h.call("grimmory_get_author", { authorId: 7, response_format: "markdown" });
+
+    expect(h.fake.single().path).toBe("/api/v1/authors/7");
+    expect(result.text).toContain("# Jane Austen");
   });
 
-  const postMock = vi.fn(<T>(path: string, body: unknown) => {
-    if (path.match(/^authors\/[^/]+\/match$/)) {
-      return Promise.resolve(overrides?.matchAuthor ?? { success: true, data: { matched: true } }) as Promise<ApiResponse<T>>;
-    }
-    if (path.match(/^authors\/[^/]+\/quick-match$/)) {
-      return Promise.resolve(overrides?.quickMatchAuthor ?? { success: true, data: { matched: true } }) as Promise<ApiResponse<T>>;
-    }
-    if (path === 'authors/unmatch') {
-      return Promise.resolve(overrides?.unmatchAuthors ?? { success: true, data: { unmatched: true } }) as Promise<ApiResponse<T>>;
-    }
-    if (path.match(/^authors\/[^/]+\/photo\/url$/)) {
-      return Promise.resolve(overrides?.setAuthorPhotoUrl ?? { success: true, data: { photoSet: true } }) as Promise<ApiResponse<T>>;
-    }
-    if (path === 'authors/auto-match') {
-      return Promise.resolve(overrides?.autoMatchAuthors ?? { success: true, data: { autoMatched: 3 } }) as Promise<ApiResponse<T>>;
-    }
-    return Promise.resolve({ success: true, data: {} }) as Promise<ApiResponse<T>>;
+  it("grimmory_find_author_by_name sends the exact name and maps Grimmory's 400 to not found", async () => {
+    h.fake.on("GET", "/api/v1/authors/by-name", apiError(400, "d != java.lang.String"));
+
+    const result = await h.call("grimmory_find_author_by_name", { name: "Jane Austin" });
+
+    expect(h.fake.single().query.get("name")).toBe("Jane Austin");
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain('No author is named exactly "Jane Austin"');
   });
 
-  const putMock = vi.fn(<T>(path: string, body: unknown) => {
-    return Promise.resolve(overrides?.updateAuthor ?? { success: true, data: createMockAuthorDetails() }) as Promise<ApiResponse<T>>;
+  it("grimmory_get_book_authors reads the list of names", async () => {
+    h.fake.on("GET", "/api/v1/authors/book/1", ["Jane Austen", "A. N. Other"]);
+
+    const result = await h.call("grimmory_get_book_authors", { bookId: 1, response_format: "markdown" });
+
+    expect(h.fake.single().path).toBe("/api/v1/authors/book/1");
+    expect(result.text).toContain("- Jane Austen\n- A. N. Other");
+  });
+});
+
+describe("author metadata search", () => {
+  it("grimmory_search_author_metadata sends q and region, defaulting q to the author's name", async () => {
+    h.fake.on("GET", "/api/v1/authors/7", createAuthorDetails());
+    h.fake.on("GET", "/api/v1/authors/7/search-metadata", [
+      { source: "AUDNEXUS", asin: "B000AP9A6K", name: "Jane Austen", description: "Novelist", imageUrl: null },
+    ]);
+
+    const result = await h.call("grimmory_search_author_metadata", { authorId: 7 });
+
+    const search = h.fake.find("GET", "/api/v1/authors/7/search-metadata")!;
+    expect(Object.fromEntries(search.query)).toEqual({ q: "Jane Austen", region: "us" });
+    expect(result.json().content[0].asin).toBe("B000AP9A6K");
   });
 
-  const deleteMock = vi.fn(<T>(path: string, body?: unknown) => {
-    return Promise.resolve(overrides?.deleteAuthors ?? { success: true, data: { deleted: true } }) as Promise<ApiResponse<T>>;
+  it("grimmory_search_author_metadata looks up an ASIN without a name", async () => {
+    h.fake.on("GET", "/api/v1/authors/7/search-metadata", []);
+
+    await h.call("grimmory_search_author_metadata", { authorId: 7, asin: "B000AP9A6K", region: "uk" });
+
+    expect(Object.fromEntries(h.fake.single().query)).toEqual({ asin: "B000AP9A6K", region: "uk" });
   });
 
-  return {
-    get: getMock,
-    post: postMock,
-    put: putMock,
-    delete: deleteMock,
-    ssePost: vi.fn(<T>(path: string, body: unknown) => {
-      if (path === 'authors/auto-match') {
-        return Promise.resolve(overrides?.autoMatchAuthors ?? { success: true, data: { autoMatched: 3 } }) as Promise<ApiResponse<T[]>>;
-      }
-      return Promise.resolve({ success: true, data: [] }) as Promise<ApiResponse<T[]>>;
-    }),
-  } as unknown as GrimmoryClient;
-}
+  it("grimmory_search_author_photos reads the event stream with q", async () => {
+    h.fake.on("GET", "/api/v1/authors/7/search-photos", eventStream([
+      { url: "https://images.example/a.jpg", width: 400, height: 600, index: 0 },
+      { url: "https://images.example/b.jpg", width: 300, height: 300, index: 1 },
+    ]));
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
+    const result = await h.call("grimmory_search_author_photos", { authorId: 7, query: "Jane Austen" });
 
-describe('Author Tools', () => {
-  const formatter = new ResponseFormatter();
-  let ctx: TestMCPContext;
-  let mockClient: GrimmoryClient;
+    const request = h.fake.single();
+    expect(request.method).toBe("GET");
+    expect(request.query.get("q")).toBe("Jane Austen");
+    expect(request.headers.get("accept")).toBe("text/event-stream");
+    expect(result.json().content.map((image: { url: string }) => image.url)).toEqual([
+      "https://images.example/a.jpg",
+      "https://images.example/b.jpg",
+    ]);
+  });
+});
 
-  beforeAll(async () => {
-    mockClient = createMockClient();
-    ctx = await createTestMCPContext({
-      setup: (server) => {
-        registerAuthorTools(server, mockClient, formatter);
-      },
-    });
+describe("author writes", () => {
+  it("grimmory_update_author sends only the given fields", async () => {
+    h.fake.on("PUT", "/api/v1/authors/7", createAuthorDetails({ description: "New" }));
+
+    const result = await h.call("grimmory_update_author", { authorId: 7, description: "New" });
+
+    expect(result.isError).toBe(false);
+    expect(h.fake.single().body).toEqual({ description: "New" });
   });
 
-  afterAll(async () => {
-    await cleanupMCPContext(ctx);
+  it("grimmory_update_author needs at least one field", async () => {
+    const result = await h.call("grimmory_update_author", { authorId: 7 });
+
+    expect(result.isError).toBe(true);
+    expect(h.fake.apiRequests).toHaveLength(0);
   });
 
-  // -- Registration ----------------------------------------------------------
+  it("grimmory_match_author posts source, asin and region", async () => {
+    h.fake.on("POST", "/api/v1/authors/7/match", createAuthorDetails({ asin: "B000AP9A6K" }));
 
-  describe('tool registration', () => {
-    it('registers all author tools', async () => {
-      const tools = await listTools(ctx);
-      const names = tools.map((t) => t.name);
-      const expectedTools = [
-        'grimmory_list_authors',
-        'grimmory_get_author',
-        'grimmory_find_author_by_name',
-        'grimmory_get_book_authors',
-        'grimmory_update_author',
-        'grimmory_search_author_metadata',
-        'grimmory_match_author',
-        'grimmory_quick_match_author',
-        'grimmory_unmatch_authors',
-        'grimmory_search_author_photos',
-        'grimmory_set_author_photo_url',
-        'grimmory_delete_authors',
-        'grimmory_auto_match_authors',
-      ];
-      for (const tool of expectedTools) {
-        expect(names).toContain(tool);
-      }
-    });
+    await h.call("grimmory_match_author", { authorId: 7, asin: "B000AP9A6K" });
 
-    it('grimmory_find_author_by_name has a description mentioning name search', async () => {
-      const tools = await listTools(ctx);
-      const tool = tools.find((t) => t.name === 'grimmory_find_author_by_name');
-      expect(tool?.description).toContain('name');
-    });
-
-    it('grimmory_search_author_metadata has a description mentioning external API', async () => {
-      const tools = await listTools(ctx);
-      const tool = tools.find((t) => t.name === 'grimmory_search_author_metadata');
-      expect(tool?.description).toContain('metadata');
-    });
-
-    it('grimmory_unmatch_authors has a description mentioning unmatching', async () => {
-      const tools = await listTools(ctx);
-      const tool = tools.find((t) => t.name === 'grimmory_unmatch_authors');
-      expect(tool?.description).toContain('Remove');
-    });
-
-    it('grimmory_auto_match_authors has a description mentioning automatic matching', async () => {
-      const tools = await listTools(ctx);
-      const tool = tools.find((t) => t.name === 'grimmory_auto_match_authors');
-      expect(tool?.description).toContain('auto');
-    });
+    expect(h.fake.single().body).toEqual({ source: "AUDNEXUS", asin: "B000AP9A6K", region: "us" });
   });
 
-  // -- grimmory_list_authors -------------------------------------------------
+  it("grimmory_quick_match_author sends region as a query parameter", async () => {
+    h.fake.on("POST", "/api/v1/authors/7/quick-match", createAuthorDetails());
 
-  describe('grimmory_list_authors', () => {
-    it('returns authors as JSON by default', async () => {
-      const result = await callTool<Page<Author>>(ctx, 'grimmory_list_authors');
-      expect(result.content).toBeDefined();
-      expect(result.totalElements).toBe(1);
-      expect(result.content[0].id).toBe(1);
-    });
+    await h.call("grimmory_quick_match_author", { authorId: 7, region: "de" });
 
-    it('returns authors as markdown when requested', async () => {
-      const result = await callTool<string>(ctx, 'grimmory_list_authors', {
-        response_format: 'markdown',
-      });
-      expect(result).toContain('# Test Author');
-      expect(result).toContain('Page 1 of 1');
-    });
-
-    it('passes pagination params to the API', async () => {
-      await callTool(ctx, 'grimmory_list_authors', {
-        page: 2,
-        size: 10,
-        sort: 'name',
-        dir: 'asc',
-      });
-
-      expect(mockClient.get).toHaveBeenCalledWith('authors', {
-        page: 2,
-        size: 10,
-        sort: 'name',
-        dir: 'asc',
-      });
-    });
-
-    it('passes search param to the API', async () => {
-      await callTool(ctx, 'grimmory_list_authors', {
-        search: 'tolkien',
-      });
-
-      expect(mockClient.get).toHaveBeenCalledWith('authors', expect.objectContaining({
-        search: 'tolkien',
-      }));
-    });
-
-    it('returns error when API fails', async () => {
-      const errorCtx = await createTestMCPContext({
-        setup: (server) => {
-          const errorClient = createMockClient({
-            listAuthors: { success: false, error: 'Not found', isError: true },
-          });
-          registerAuthorTools(server, errorClient, formatter);
-        },
-      });
-
-      try {
-        const result = await errorCtx.client.callTool({
-          name: 'grimmory_list_authors',
-          arguments: {},
-        });
-        expect(result.isError).toBe(true);
-        const text = result.content
-          .filter((c): c is { type: 'text'; text: string } => c.type === 'text')
-          .map((c) => c.text)
-          .join('\n');
-        expect(text).toContain('Not found');
-      } finally {
-        await cleanupMCPContext(errorCtx);
-      }
-    });
+    const request = h.fake.single();
+    expect(request.query.get("region")).toBe("de");
+    expect(request.body).toBeUndefined();
   });
 
-  // -- grimmory_get_author ---------------------------------------------------
+  it("grimmory_unmatch_authors posts a bare array and accepts an empty 200", async () => {
+    h.fake.on("POST", "/api/v1/authors/unmatch", () => empty());
 
-  describe('grimmory_get_author', () => {
-    it('returns a single author as JSON by default', async () => {
-      const result = await callTool<Author>(ctx, 'grimmory_get_author', {
-        authorId: AUTHOR_ID,
-      });
-      expect(result.id).toBe(1);
-      expect(result.name).toBe('Test Author');
-    });
+    const result = await h.call("grimmory_unmatch_authors", { authorIds: [7, 8, 7] });
 
-    it('returns a single author as markdown when requested', async () => {
-      const result = await callTool<string>(ctx, 'grimmory_get_author', {
-        authorId: AUTHOR_ID,
-        response_format: 'markdown',
-      });
-      expect(result).toContain('# Test Author');
-    });
-
-    it('calls the API with the correct author path', async () => {
-      await callTool(ctx, 'grimmory_get_author', {
-        authorId: '00000000-0000-0000-0000-000000000099',
-      });
-
-      expect(mockClient.get).toHaveBeenCalledWith('authors/00000000-0000-0000-0000-000000000099');
-    });
-
-    it('returns error when API fails', async () => {
-      const errorCtx = await createTestMCPContext({
-        setup: (server) => {
-          const errorClient = createMockClient({
-            getAuthor: { success: false, error: 'Author not found', isError: true },
-          });
-          registerAuthorTools(server, errorClient, formatter);
-        },
-      });
-
-      try {
-        const result = await errorCtx.client.callTool({
-          name: 'grimmory_get_author',
-          arguments: { authorId: '00000000-0000-0000-0000-000000000099' },
-        });
-        expect(result.isError).toBe(true);
-        const text = result.content
-          .filter((c): c is { type: 'text'; text: string } => c.type === 'text')
-          .map((c) => c.text)
-          .join('\n');
-        expect(text).toContain('Author not found');
-      } finally {
-        await cleanupMCPContext(errorCtx);
-      }
-    });
+    expect(result.isError).toBe(false);
+    expect(h.fake.single().body).toEqual([7, 8]);
   });
 
-  // =========================================================================
-  // New Wave 2 tools
-  // =========================================================================
+  it("grimmory_set_author_photo_url sends url as a query parameter and checks the result", async () => {
+    h.fake.on("GET", "/api/v1/authors/7", createAuthorDetails());
+    h.fake.on("POST", "/api/v1/authors/7/photo/url", () => empty());
+    h.fake.on("GET", "/api/v1/authors/page", createBrowsePage([createAuthorSummary({ hasPhoto: true })]));
 
-  // -- grimmory_find_author_by_name ------------------------------------------
+    const result = await h.call("grimmory_set_author_photo_url", { authorId: 7, url: "https://images.example/a.jpg" });
 
-  describe('grimmory_find_author_by_name', () => {
-    it('returns an author as JSON by default', async () => {
-      const result = await callTool<Author>(ctx, 'grimmory_find_author_by_name', {
-        name: 'Test Author',
-      });
-      expect(result.id).toBe(1);
-      expect(result.name).toBe('Test Author');
-    });
-
-    it('returns an author as markdown when requested', async () => {
-      const result = await callTool<string>(ctx, 'grimmory_find_author_by_name', {
-        name: 'Test Author',
-        response_format: 'markdown',
-      });
-      expect(result).toContain('# Test Author');
-    });
-
-    it('calls the API with correct path and name param', async () => {
-      await callTool(ctx, 'grimmory_find_author_by_name', { name: 'Tolkien' });
-      expect(mockClient.get).toHaveBeenCalledWith('authors/by-name', { name: 'Tolkien' });
-    });
-
-    it('returns error when API fails', async () => {
-      const errorCtx = await createTestMCPContext({
-        setup: (server) => {
-          const errorClient = createMockClient({
-            findAuthorByName: { success: false, error: 'Author not found by name', isError: true },
-          });
-          registerAuthorTools(server, errorClient, formatter);
-        },
-      });
-
-      try {
-        const result = await errorCtx.client.callTool({
-          name: 'grimmory_find_author_by_name',
-          arguments: { name: 'Nonexistent' },
-        });
-        expect(result.isError).toBe(true);
-        const text = result.content
-          .filter((c): c is { type: 'text'; text: string } => c.type === 'text')
-          .map((c) => c.text)
-          .join('\n');
-        expect(text).toContain('Author not found by name');
-      } finally {
-        await cleanupMCPContext(errorCtx);
-      }
-    });
+    const post = h.fake.find("POST", "/api/v1/authors/7/photo/url")!;
+    expect(post.query.get("url")).toBe("https://images.example/a.jpg");
+    expect(post.body).toBeUndefined();
+    expect(result.text).toContain("The author has a photo now.");
   });
 
-  // -- grimmory_get_book_authors ---------------------------------------------
+  it("grimmory_set_author_photo_url refuses a locked photo", async () => {
+    h.fake.on("GET", "/api/v1/authors/7", createAuthorDetails({ photoLocked: true }));
 
-  describe('grimmory_get_book_authors', () => {
-    it('returns authors as JSON by default', async () => {
-      const result = await callTool<Page<Author>>(ctx, 'grimmory_get_book_authors', {
-        bookId: BOOK_ID,
-      });
-      expect(result.content).toBeDefined();
-      expect(result.content[0].id).toBe(1);
-    });
+    const result = await h.call("grimmory_set_author_photo_url", { authorId: 7, url: "https://images.example/a.jpg" });
 
-    it('returns authors as markdown when requested', async () => {
-      const result = await callTool<string>(ctx, 'grimmory_get_book_authors', {
-        bookId: BOOK_ID,
-        response_format: 'markdown',
-      });
-      expect(result).toContain('# Test Author');
-    });
-
-    it('calls the API with correct path', async () => {
-      await callTool(ctx, 'grimmory_get_book_authors', { bookId: BOOK_ID });
-      expect(mockClient.get).toHaveBeenCalledWith(`authors/book/${BOOK_ID}`);
-    });
-
-    it('returns error when API fails', async () => {
-      const errorCtx = await createTestMCPContext({
-        setup: (server) => {
-          const errorClient = createMockClient({
-            getBookAuthors: { success: false, error: 'Book not found', isError: true },
-          });
-          registerAuthorTools(server, errorClient, formatter);
-        },
-      });
-
-      try {
-        const result = await errorCtx.client.callTool({
-          name: 'grimmory_get_book_authors',
-          arguments: { bookId: BOOK_ID },
-        });
-        expect(result.isError).toBe(true);
-        const text = result.content
-          .filter((c): c is { type: 'text'; text: string } => c.type === 'text')
-          .map((c) => c.text)
-          .join('\n');
-        expect(text).toContain('Book not found');
-      } finally {
-        await cleanupMCPContext(errorCtx);
-      }
-    });
+    expect(result.isError).toBe(true);
+    expect(h.fake.find("POST", "/api/v1/authors/7/photo/url")).toBeUndefined();
   });
 
-  // -- grimmory_update_author ------------------------------------------------
+  it("grimmory_delete_authors sends a bare array as the DELETE body", async () => {
+    h.fake.on("DELETE", "/api/v1/authors", () => empty());
 
-  describe('grimmory_update_author', () => {
-    it('returns updated author as JSON by default', async () => {
-      const result = await callTool<Author>(ctx, 'grimmory_update_author', {
-        authorId: AUTHOR_ID,
-        name: 'Updated Name',
-      });
-      expect(result.id).toBe(1);
-      expect(result.name).toBe('Test Author');
-    });
+    const result = await h.call("grimmory_delete_authors", { authorIds: [7] });
 
-    it('returns updated author as markdown when requested', async () => {
-      const result = await callTool<string>(ctx, 'grimmory_update_author', {
-        authorId: AUTHOR_ID,
-        name: 'Updated Name',
-        response_format: 'markdown',
-      });
-      expect(result).toContain('# Test Author');
-    });
-
-    it('calls PUT with correct path and body', async () => {
-      await callTool(ctx, 'grimmory_update_author', {
-        authorId: AUTHOR_ID,
-        name: 'New Name',
-        description: 'New bio',
-      });
-      expect(mockClient.put).toHaveBeenCalledWith(`authors/${AUTHOR_ID}`, {
-        name: 'New Name',
-        description: 'New bio',
-      });
-    });
-
-    it('only includes provided fields in body', async () => {
-      await callTool(ctx, 'grimmory_update_author', {
-        authorId: AUTHOR_ID,
-        name: 'Just Name',
-      });
-      expect(mockClient.put).toHaveBeenCalledWith(`authors/${AUTHOR_ID}`, {
-        name: 'Just Name',
-      });
-    });
-
-    it('returns error when API fails', async () => {
-      const errorCtx = await createTestMCPContext({
-        setup: (server) => {
-          const errorClient = createMockClient({
-            updateAuthor: { success: false, error: 'Update failed', isError: true },
-          });
-          registerAuthorTools(server, errorClient, formatter);
-        },
-      });
-
-      try {
-        const result = await errorCtx.client.callTool({
-          name: 'grimmory_update_author',
-          arguments: { authorId: AUTHOR_ID, name: 'X' },
-        });
-        expect(result.isError).toBe(true);
-        const text = result.content
-          .filter((c): c is { type: 'text'; text: string } => c.type === 'text')
-          .map((c) => c.text)
-          .join('\n');
-        expect(text).toContain('Update failed');
-      } finally {
-        await cleanupMCPContext(errorCtx);
-      }
-    });
+    expect(result.isError).toBe(false);
+    const request = h.fake.single();
+    expect(request.method).toBe("DELETE");
+    expect(request.body).toEqual([7]);
   });
 
-  // -- grimmory_search_author_metadata ---------------------------------------
+  it("grimmory_auto_match_authors posts the IDs to the stream and reports the unmatched ones", async () => {
+    h.fake.on("POST", "/api/v1/authors/auto-match", eventStream([{ id: 7, name: "Jane Austen", asin: "B000AP9A6K", bookCount: 0, hasPhoto: true }]));
 
-  describe('grimmory_search_author_metadata', () => {
-    it('returns metadata results as JSON by default', async () => {
-      const result = await callTool<AuthorSearchResult[]>(ctx, 'grimmory_search_author_metadata', {
-        authorId: AUTHOR_ID,
-      });
-      expect(result).toHaveLength(1);
-      expect(result[0].provider).toBe('google');
-    });
+    const result = await h.call("grimmory_auto_match_authors", { authorIds: [7, 8] });
 
-    it('returns metadata results as markdown when requested', async () => {
-      const result = await callTool<string>(ctx, 'grimmory_search_author_metadata', {
-        authorId: AUTHOR_ID,
-        response_format: 'markdown',
-      });
-      expect(result).toContain('google');
-    });
-
-    it('calls the API with correct path and optional query', async () => {
-      await callTool(ctx, 'grimmory_search_author_metadata', {
-        authorId: AUTHOR_ID,
-        query: 'test',
-      });
-      expect(mockClient.get).toHaveBeenCalledWith(`authors/${AUTHOR_ID}/search-metadata`, { query: 'test' });
-    });
-
-    it('calls the API without query when not provided', async () => {
-      await callTool(ctx, 'grimmory_search_author_metadata', {
-        authorId: AUTHOR_ID,
-      });
-      expect(mockClient.get).toHaveBeenCalledWith(`authors/${AUTHOR_ID}/search-metadata`, {});
-    });
-
-    it('returns error when API fails', async () => {
-      const errorCtx = await createTestMCPContext({
-        setup: (server) => {
-          const errorClient = createMockClient({
-            searchAuthorMetadata: { success: false, error: 'Search failed', isError: true },
-          });
-          registerAuthorTools(server, errorClient, formatter);
-        },
-      });
-
-      try {
-        const result = await errorCtx.client.callTool({
-          name: 'grimmory_search_author_metadata',
-          arguments: { authorId: AUTHOR_ID },
-        });
-        expect(result.isError).toBe(true);
-        const text = result.content
-          .filter((c): c is { type: 'text'; text: string } => c.type === 'text')
-          .map((c) => c.text)
-          .join('\n');
-        expect(text).toContain('Search failed');
-      } finally {
-        await cleanupMCPContext(errorCtx);
-      }
-    });
+    expect(h.fake.single().body).toEqual([7, 8]);
+    const body = result.json();
+    expect(body.matched).toEqual([{ id: 7, name: "Jane Austen", asin: "B000AP9A6K" }]);
+    expect(body.notMatched).toEqual([8]);
+    expect(body.complete).toBe(true);
   });
 
-  // -- grimmory_match_author -------------------------------------------------
+  it("grimmory_auto_match_authors caps a batch at 25", async () => {
+    const result = await h.call("grimmory_auto_match_authors", { authorIds: Array.from({ length: 26 }, (_, i) => i + 1) });
 
-  describe('grimmory_match_author', () => {
-    it('returns match result as JSON by default', async () => {
-      const result = await callTool<{ matched: boolean }>(ctx, 'grimmory_match_author', {
-        authorId: AUTHOR_ID,
-        provider: 'google',
-        providerItemId: 'abc123',
-      });
-      expect(result.matched).toBe(true);
-    });
-
-    it('returns match result as markdown when requested', async () => {
-      const result = await callTool<string>(ctx, 'grimmory_match_author', {
-        authorId: AUTHOR_ID,
-        provider: 'google',
-        providerItemId: 'abc123',
-        response_format: 'markdown',
-      });
-      expect(result).toContain('matched');
-    });
-
-    it('calls POST with correct path and body', async () => {
-      await callTool(ctx, 'grimmory_match_author', {
-        authorId: AUTHOR_ID,
-        provider: 'goodreads',
-        providerItemId: 'gr-456',
-      });
-      expect(mockClient.post).toHaveBeenCalledWith(`authors/${AUTHOR_ID}/match`, {
-        provider: 'goodreads',
-        providerItemId: 'gr-456',
-      });
-    });
-
-    it('returns error when API fails', async () => {
-      const errorCtx = await createTestMCPContext({
-        setup: (server) => {
-          const errorClient = createMockClient({
-            matchAuthor: { success: false, error: 'Match failed', isError: true },
-          });
-          registerAuthorTools(server, errorClient, formatter);
-        },
-      });
-
-      try {
-        const result = await errorCtx.client.callTool({
-          name: 'grimmory_match_author',
-          arguments: { authorId: AUTHOR_ID, provider: 'google', providerItemId: 'abc' },
-        });
-        expect(result.isError).toBe(true);
-        const text = result.content
-          .filter((c): c is { type: 'text'; text: string } => c.type === 'text')
-          .map((c) => c.text)
-          .join('\n');
-        expect(text).toContain('Match failed');
-      } finally {
-        await cleanupMCPContext(errorCtx);
-      }
-    });
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain("at most 25");
+    expect(h.fake.apiRequests).toHaveLength(0);
   });
 
-  // -- grimmory_quick_match_author -------------------------------------------
+  it("surfaces Grimmory's permission errors", async () => {
+    h.fake.on("PUT", "/api/v1/authors/7", json({ status: 403, message: "Access denied." }, 403));
 
-  describe('grimmory_quick_match_author', () => {
-    it('returns match result as JSON by default', async () => {
-      const result = await callTool<{ matched: boolean }>(ctx, 'grimmory_quick_match_author', {
-        authorId: AUTHOR_ID,
-      });
-      expect(result.matched).toBe(true);
-    });
+    const result = await h.call("grimmory_update_author", { authorId: 7, name: "J. Austen" });
 
-    it('returns match result as markdown when requested', async () => {
-      const result = await callTool<string>(ctx, 'grimmory_quick_match_author', {
-        authorId: AUTHOR_ID,
-        response_format: 'markdown',
-      });
-      expect(result).toContain('matched');
-    });
-
-    it('calls POST with correct path', async () => {
-      await callTool(ctx, 'grimmory_quick_match_author', { authorId: AUTHOR_ID });
-      expect(mockClient.post).toHaveBeenCalledWith(`authors/${AUTHOR_ID}/quick-match`, {});
-    });
-
-    it('returns error when API fails', async () => {
-      const errorCtx = await createTestMCPContext({
-        setup: (server) => {
-          const errorClient = createMockClient({
-            quickMatchAuthor: { success: false, error: 'Quick match failed', isError: true },
-          });
-          registerAuthorTools(server, errorClient, formatter);
-        },
-      });
-
-      try {
-        const result = await errorCtx.client.callTool({
-          name: 'grimmory_quick_match_author',
-          arguments: { authorId: AUTHOR_ID },
-        });
-        expect(result.isError).toBe(true);
-        const text = result.content
-          .filter((c): c is { type: 'text'; text: string } => c.type === 'text')
-          .map((c) => c.text)
-          .join('\n');
-        expect(text).toContain('Quick match failed');
-      } finally {
-        await cleanupMCPContext(errorCtx);
-      }
-    });
-  });
-
-  // -- grimmory_unmatch_authors ----------------------------------------------
-
-  describe('grimmory_unmatch_authors', () => {
-    it('returns unmatch result as JSON by default', async () => {
-      const result = await callTool<{ unmatched: boolean }>(ctx, 'grimmory_unmatch_authors', {
-        authorIds: [AUTHOR_ID],
-      });
-      expect(result.unmatched).toBe(true);
-    });
-
-    it('returns unmatch result as markdown when requested', async () => {
-      const result = await callTool<string>(ctx, 'grimmory_unmatch_authors', {
-        authorIds: [AUTHOR_ID],
-        response_format: 'markdown',
-      });
-      expect(result).toContain('unmatched');
-    });
-
-    it('calls POST with correct path and body', async () => {
-      await callTool(ctx, 'grimmory_unmatch_authors', {
-        authorIds: [AUTHOR_ID, '00000000-0000-0000-0000-000000000003'],
-      });
-      expect(mockClient.post).toHaveBeenCalledWith('authors/unmatch', {
-        authorIds: [AUTHOR_ID, '00000000-0000-0000-0000-000000000003'],
-      });
-    });
-
-    it('returns error when API fails', async () => {
-      const errorCtx = await createTestMCPContext({
-        setup: (server) => {
-          const errorClient = createMockClient({
-            unmatchAuthors: { success: false, error: 'Unmatch failed', isError: true },
-          });
-          registerAuthorTools(server, errorClient, formatter);
-        },
-      });
-
-      try {
-        const result = await errorCtx.client.callTool({
-          name: 'grimmory_unmatch_authors',
-          arguments: { authorIds: [AUTHOR_ID] },
-        });
-        expect(result.isError).toBe(true);
-        const text = result.content
-          .filter((c): c is { type: 'text'; text: string } => c.type === 'text')
-          .map((c) => c.text)
-          .join('\n');
-        expect(text).toContain('Unmatch failed');
-      } finally {
-        await cleanupMCPContext(errorCtx);
-      }
-    });
-  });
-
-  // -- grimmory_search_author_photos -----------------------------------------
-
-  describe('grimmory_search_author_photos', () => {
-    it('returns photo results as JSON by default', async () => {
-      const result = await callTool<AuthorSearchResult[]>(ctx, 'grimmory_search_author_photos', {
-        authorId: AUTHOR_ID,
-      });
-      expect(result).toHaveLength(1);
-      expect(result[0].url).toBe('https://example.com/photo.jpg');
-    });
-
-    it('returns photo results as markdown when requested', async () => {
-      const result = await callTool<string>(ctx, 'grimmory_search_author_photos', {
-        authorId: AUTHOR_ID,
-        response_format: 'markdown',
-      });
-      expect(result).toContain('https://example.com/photo.jpg');
-    });
-
-    it('calls the API with correct path and optional query', async () => {
-      await callTool(ctx, 'grimmory_search_author_photos', {
-        authorId: AUTHOR_ID,
-        query: 'portrait',
-      });
-      expect(mockClient.get).toHaveBeenCalledWith(`authors/${AUTHOR_ID}/search-photos`, { query: 'portrait' });
-    });
-
-    it('calls the API without query when not provided', async () => {
-      await callTool(ctx, 'grimmory_search_author_photos', { authorId: AUTHOR_ID });
-      expect(mockClient.get).toHaveBeenCalledWith(`authors/${AUTHOR_ID}/search-photos`, {});
-    });
-
-    it('returns error when API fails', async () => {
-      const errorCtx = await createTestMCPContext({
-        setup: (server) => {
-          const errorClient = createMockClient({
-            searchAuthorPhotos: { success: false, error: 'Photo search failed', isError: true },
-          });
-          registerAuthorTools(server, errorClient, formatter);
-        },
-      });
-
-      try {
-        const result = await errorCtx.client.callTool({
-          name: 'grimmory_search_author_photos',
-          arguments: { authorId: AUTHOR_ID },
-        });
-        expect(result.isError).toBe(true);
-        const text = result.content
-          .filter((c): c is { type: 'text'; text: string } => c.type === 'text')
-          .map((c) => c.text)
-          .join('\n');
-        expect(text).toContain('Photo search failed');
-      } finally {
-        await cleanupMCPContext(errorCtx);
-      }
-    });
-  });
-
-  // -- grimmory_set_author_photo_url -----------------------------------------
-
-  describe('grimmory_set_author_photo_url', () => {
-    it('returns result as JSON by default', async () => {
-      const result = await callTool<{ photoSet: boolean }>(ctx, 'grimmory_set_author_photo_url', {
-        authorId: AUTHOR_ID,
-        url: 'https://example.com/photo.jpg',
-      });
-      expect(result.photoSet).toBe(true);
-    });
-
-    it('returns result as markdown when requested', async () => {
-      const result = await callTool<string>(ctx, 'grimmory_set_author_photo_url', {
-        authorId: AUTHOR_ID,
-        url: 'https://example.com/photo.jpg',
-        response_format: 'markdown',
-      });
-      expect(result).toContain('photoSet');
-    });
-
-    it('calls POST with correct path and body', async () => {
-      await callTool(ctx, 'grimmory_set_author_photo_url', {
-        authorId: AUTHOR_ID,
-        url: 'https://example.com/new-photo.jpg',
-      });
-      expect(mockClient.post).toHaveBeenCalledWith(`authors/${AUTHOR_ID}/photo/url`, {
-        url: 'https://example.com/new-photo.jpg',
-      });
-    });
-
-    it('returns error when API fails', async () => {
-      const errorCtx = await createTestMCPContext({
-        setup: (server) => {
-          const errorClient = createMockClient({
-            setAuthorPhotoUrl: { success: false, error: 'Photo set failed', isError: true },
-          });
-          registerAuthorTools(server, errorClient, formatter);
-        },
-      });
-
-      try {
-        const result = await errorCtx.client.callTool({
-          name: 'grimmory_set_author_photo_url',
-          arguments: { authorId: AUTHOR_ID, url: 'https://example.com/photo.jpg' },
-        });
-        expect(result.isError).toBe(true);
-        const text = result.content
-          .filter((c): c is { type: 'text'; text: string } => c.type === 'text')
-          .map((c) => c.text)
-          .join('\n');
-        expect(text).toContain('Photo set failed');
-      } finally {
-        await cleanupMCPContext(errorCtx);
-      }
-    });
-  });
-
-  // -- grimmory_delete_authors -----------------------------------------------
-
-  describe('grimmory_delete_authors', () => {
-    it('returns result as JSON by default', async () => {
-      const result = await callTool<{ deleted: boolean }>(ctx, 'grimmory_delete_authors', {
-        authorIds: [AUTHOR_ID],
-      });
-      expect(result.deleted).toBe(true);
-    });
-
-    it('returns result as markdown when requested', async () => {
-      const result = await callTool<string>(ctx, 'grimmory_delete_authors', {
-        authorIds: [AUTHOR_ID],
-        response_format: 'markdown',
-      });
-      expect(result).toContain('deleted');
-    });
-
-    it('calls DELETE with correct path and body', async () => {
-      await callTool(ctx, 'grimmory_delete_authors', {
-        authorIds: [AUTHOR_ID, '00000000-0000-0000-0000-000000000003'],
-      });
-      expect(mockClient.delete).toHaveBeenCalledWith('authors', {
-        authorIds: [AUTHOR_ID, '00000000-0000-0000-0000-000000000003'],
-      });
-    });
-
-    it('returns error when API fails', async () => {
-      const errorCtx = await createTestMCPContext({
-        setup: (server) => {
-          const errorClient = createMockClient({
-            deleteAuthors: { success: false, error: 'Delete failed', isError: true },
-          });
-          registerAuthorTools(server, errorClient, formatter);
-        },
-      });
-
-      try {
-        const result = await errorCtx.client.callTool({
-          name: 'grimmory_delete_authors',
-          arguments: { authorIds: [AUTHOR_ID] },
-        });
-        expect(result.isError).toBe(true);
-        const text = result.content
-          .filter((c): c is { type: 'text'; text: string } => c.type === 'text')
-          .map((c) => c.text)
-          .join('\n');
-        expect(text).toContain('Delete failed');
-      } finally {
-        await cleanupMCPContext(errorCtx);
-      }
-    });
-  });
-
-  // -- grimmory_auto_match_authors -------------------------------------------
-
-  describe('grimmory_auto_match_authors', () => {
-    it('returns result as JSON by default', async () => {
-      const result = await callTool<{ autoMatched: number }>(ctx, 'grimmory_auto_match_authors');
-      expect(result.autoMatched).toBe(3);
-    });
-
-    it('returns result as markdown when requested', async () => {
-      const result = await callTool<string>(ctx, 'grimmory_auto_match_authors', {
-        response_format: 'markdown',
-      });
-      expect(result).toContain('autoMatched');
-    });
-
-    it('calls POST with correct path', async () => {
-      await callTool(ctx, 'grimmory_auto_match_authors');
-      expect(mockClient.ssePost).toHaveBeenCalledWith('authors/auto-match', {});
-    });
-
-    it('returns error when API fails', async () => {
-      const errorCtx = await createTestMCPContext({
-        setup: (server) => {
-          const errorClient = createMockClient({
-            autoMatchAuthors: { success: false, error: 'Auto-match failed', isError: true },
-          });
-          registerAuthorTools(server, errorClient, formatter);
-        },
-      });
-
-      try {
-        const result = await errorCtx.client.callTool({
-          name: 'grimmory_auto_match_authors',
-          arguments: {},
-        });
-        expect(result.isError).toBe(true);
-        const text = result.content
-          .filter((c): c is { type: 'text'; text: string } => c.type === 'text')
-          .map((c) => c.text)
-          .join('\n');
-        expect(text).toContain('Auto-match failed');
-      } finally {
-        await cleanupMCPContext(errorCtx);
-      }
-    });
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain("403");
   });
 });

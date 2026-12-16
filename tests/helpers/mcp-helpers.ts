@@ -87,9 +87,10 @@ export async function callTool<T = unknown>(
   args: Record<string, unknown> = {},
 ): Promise<T> {
   const result = await context.client.callTool({ name: toolName, arguments: args });
+  const content = (result.content ?? []) as Array<{ type: string; text?: string }>;
 
   if (result.isError) {
-    const text = result.content
+    const text = content
       .filter((c): c is { type: "text"; text: string } => c.type === "text")
       .map((c) => c.text)
       .join("\n");
@@ -97,7 +98,7 @@ export async function callTool<T = unknown>(
   }
 
   // Extract the first text content block as JSON.
-  const textBlock = result.content.find(
+  const textBlock = content.find(
     (c): c is { type: "text"; text: string } => c.type === "text",
   );
 

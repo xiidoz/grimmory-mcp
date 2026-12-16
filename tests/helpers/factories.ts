@@ -1,173 +1,121 @@
 /**
- * Mock-data factories for Grimmory domain types.
- *
- * Every factory accepts a `Partial<T>` override so tests can customise only
- * the fields they care about while the rest stay sensibly defaulted.
+ * Response fixtures shaped like Grimmory v3.6.0's JSON (see src/types.ts for
+ * the DTOs they follow). Every factory takes overrides for the fields a test
+ * cares about. The books are public-domain works.
  */
 
 import type {
+  AuthorDetails,
+  AuthorSummary,
   Book,
-  BookFile,
-  BookMetadata,
   BookNote,
   BookReview,
+  BrowsePage,
   Library,
-  LibraryPath,
+  NotebookEntry,
+  PagedModel,
   Shelf,
-  AuthorSummary,
-  AuthorDetails,
-  Page,
-  ReadStatus,
-  BookType,
-  AdditionalFile,
 } from "../../src/types.js";
 
-// ---------------------------------------------------------------------------
-// Books
-// ---------------------------------------------------------------------------
-
-export function createMockBookFile(overrides?: Partial<BookFile>): BookFile {
-  return {
-    id: 1,
-    bookId: 1,
-    fileName: "test-book.epub",
-    filePath: "/books/test-book.epub",
-    fileSubPath: "/",
-    fileSizeKb: 1024,
-    bookType: "EPUB" satisfies BookType,
-    folderBased: false,
-    extension: "epub",
-    addedOn: "2025-01-01T00:00:00Z",
-    ...overrides,
-  };
-}
-
-export function createMockBookReview(overrides?: Partial<BookReview>): BookReview {
-  return {
-    id: 1,
-    metadataProvider: "goodreads",
-    reviewerName: "Test Reviewer",
-    title: "Great book",
-    rating: 4,
-    date: "2025-01-01",
-    body: "An excellent read.",
-    ...overrides,
-  };
-}
-
-export function createMockBookMetadata(overrides?: Partial<BookMetadata>): BookMetadata {
-  return {
-    bookId: 1,
-    title: "Test Book",
-    subtitle: "A Subtitle",
-    publisher: "Test Publisher",
-    publishedDate: "2025-01-01",
-    description: "A test book description.",
-    seriesName: "Test Series",
-    seriesNumber: 1,
-    seriesTotal: 3,
-    isbn13: "9781234567890",
-    pageCount: 300,
-    language: "en",
-    rating: 4.5,
-    authors: ["Test Author"],
-    categories: ["Fiction"],
-    tags: ["test"],
-    ...overrides,
-  };
-}
-
-export function createMockBook(overrides?: Partial<Book>): Book {
+export function createBook(overrides: Partial<Book> = {}): Book {
   return {
     id: 1,
     libraryId: 1,
-    libraryName: "Test Library",
-    primaryFile: createMockBookFile(),
-    fileName: "test-book.epub",
-    filePath: "/books/test-book.epub",
-    fileSizeKb: 1024,
-    metadata: createMockBookMetadata(),
-    shelves: [createMockShelf()],
-    lastReadTime: "2025-06-01T12:00:00Z",
-    addedOn: "2025-01-01T00:00:00Z",
-    readStatus: "UNREAD" satisfies ReadStatus,
+    libraryName: "Classics",
+    primaryFile: {
+      id: 11,
+      bookId: 1,
+      fileName: "Pride and Prejudice - Jane Austen.epub",
+      fileSubPath: "Jane Austen",
+      book: true,
+      folderBased: false,
+      bookType: "EPUB",
+      fileSizeKb: 512,
+      extension: "epub",
+      addedOn: "2026-01-01T10:00:00Z",
+    },
+    addedOn: "2026-01-01T10:00:00Z",
+    metadata: {
+      bookId: 1,
+      title: "Pride and Prejudice",
+      publisher: "T. Egerton",
+      publishedDate: "1813-01-28",
+      description: "<p>A novel of manners.</p>",
+      language: "en",
+      pageCount: 432,
+      authors: ["Jane Austen"],
+      categories: ["Fiction", "Romance"],
+      tags: [],
+      titleLocked: false,
+    },
+    readStatus: "UNREAD",
+    shelves: [],
+    alternativeFormats: [],
+    supplementaryFiles: [],
     ...overrides,
   };
 }
 
-export function createMockAdditionalFile(overrides?: Partial<AdditionalFile>): AdditionalFile {
+/** A book as list endpoints return it: no description, fewer fields. */
+export function createListBook(overrides: Partial<Book> = {}): Book {
+  const book = createBook(overrides);
+  const { description: _description, titleLocked: _titleLocked, ...metadata } = book.metadata ?? {};
+  return { ...book, metadata: { ...metadata, allMetadataLocked: false } };
+}
+
+export function createBrowsePage<T>(content: T[], page: Partial<BrowsePage<T>["page"]> = {}): BrowsePage<T> {
+  const size = page.size ?? 20;
+  const totalElements = page.totalElements ?? content.length;
   return {
-    ...createMockBookFile({ id: 2 }),
-    additionalFileType: "ALTERNATIVE_FORMAT",
-    description: "PDF version",
-    ...overrides,
+    content,
+    page: {
+      number: page.number ?? 0,
+      size,
+      totalElements,
+      totalPages: page.totalPages ?? Math.ceil(totalElements / size),
+      cursor: "opaque-cursor",
+    },
+    links: [{ rel: "self", href: "/api/v1/books/page?cursor=opaque-cursor", type: "application/json" }],
   };
 }
 
-// ---------------------------------------------------------------------------
-// Library
-// ---------------------------------------------------------------------------
+export function createPagedModel<T>(content: T[], page: Partial<PagedModel<T>["page"]> = {}): PagedModel<T> {
+  const size = page.size ?? 20;
+  const totalElements = page.totalElements ?? content.length;
+  return {
+    content,
+    page: {
+      number: page.number ?? 0,
+      size,
+      totalElements,
+      totalPages: page.totalPages ?? Math.ceil(totalElements / size),
+    },
+  };
+}
 
-export function createMockLibraryPath(overrides?: Partial<LibraryPath>): LibraryPath {
+export function createLibrary(overrides: Partial<Library> = {}): Library {
   return {
     id: 1,
-    libraryId: 1,
-    path: "/books",
-    ...overrides,
-  };
-}
-
-export function createMockLibrary(overrides?: Partial<Library>): Library {
-  return {
-    id: 1,
-    name: "Test Library",
-    icon: null,
-    iconType: null,
-    watch: true,
-    paths: [createMockLibraryPath()],
-    metadataSource: "EMBEDDED",
+    name: "Classics",
+    watch: false,
+    paths: [{ id: 1, path: "/books/classics" }],
+    formatPriority: [],
+    allowedFormats: [],
     organizationMode: "BOOK_PER_FILE",
+    metadataSource: "EMBEDDED",
     ...overrides,
   };
 }
 
-// ---------------------------------------------------------------------------
-// Shelf
-// ---------------------------------------------------------------------------
-
-export function createMockShelf(overrides?: Partial<Shelf>): Shelf {
-  return {
-    id: 1,
-    name: "Test Shelf",
-    icon: null,
-    iconType: null,
-    publicShelf: false,
-    userId: 1,
-    bookCount: 5,
-    ...overrides,
-  };
+export function createShelf(overrides: Partial<Shelf> = {}): Shelf {
+  return { id: 3, name: "To read", icon: "bookmark", iconType: "LUCIDE", userId: 1, publicShelf: false, bookCount: 2, ...overrides };
 }
 
-// ---------------------------------------------------------------------------
-// Author
-// ---------------------------------------------------------------------------
-
-export function createMockAuthorSummary(overrides?: Partial<AuthorSummary>): AuthorSummary {
+export function createAuthorDetails(overrides: Partial<AuthorDetails> = {}): AuthorDetails {
   return {
-    id: 1,
-    name: "Test Author",
-    bookCount: 10,
-    hasPhoto: false,
-    ...overrides,
-  };
-}
-
-export function createMockAuthorDetails(overrides?: Partial<AuthorDetails>): AuthorDetails {
-  return {
-    id: 1,
-    name: "Test Author",
-    description: "A prolific test author.",
-    asin: "B000000000",
+    id: 7,
+    name: "Jane Austen",
+    description: "English novelist.",
     nameLocked: false,
     descriptionLocked: false,
     asinLocked: false,
@@ -176,37 +124,51 @@ export function createMockAuthorDetails(overrides?: Partial<AuthorDetails>): Aut
   };
 }
 
-// ---------------------------------------------------------------------------
-// Notes
-// ---------------------------------------------------------------------------
+export function createAuthorSummary(overrides: Partial<AuthorSummary> = {}): AuthorSummary {
+  return { id: 7, name: "Jane Austen", bookCount: 6, hasPhoto: false, ...overrides };
+}
 
-export function createMockBookNote(overrides?: Partial<BookNote>): BookNote {
+export function createNote(overrides: Partial<BookNote> = {}): BookNote {
   return {
-    id: 1,
+    id: 5,
     userId: 1,
     bookId: 1,
-    title: "Test Note",
-    content: "Some test note content.",
-    createdAt: "2025-01-01T00:00:00Z",
-    updatedAt: "2025-01-01T00:00:00Z",
+    title: "Opening line",
+    content: "A truth universally acknowledged.",
+    createdAt: "2026-01-02T09:00:00",
+    updatedAt: "2026-01-02T09:00:00",
     ...overrides,
   };
 }
 
-// ---------------------------------------------------------------------------
-// Pagination
-// ---------------------------------------------------------------------------
-
-export function createMockPage<T>(content: T[], overrides?: Partial<Page<T>>): Page<T> {
-  const totalElements = content.length;
+export function createReview(overrides: Partial<BookReview> = {}): BookReview {
   return {
-    content,
-    page: 0,
-    size: 20,
-    totalElements,
-    totalPages: 1,
-    hasNext: false,
-    hasPrevious: false,
+    id: 9,
+    metadataProvider: "GoodReads",
+    reviewerName: "A reader",
+    title: "Timeless",
+    rating: 5,
+    date: "2025-05-01T00:00:00Z",
+    body: "Still sharp.",
+    spoiler: false,
+    ...overrides,
+  };
+}
+
+export function createNotebookEntry(overrides: Partial<NotebookEntry> = {}): NotebookEntry {
+  return {
+    id: 21,
+    type: "HIGHLIGHT",
+    bookId: 1,
+    bookTitle: "Pride and Prejudice",
+    text: "It is a truth universally acknowledged",
+    note: null,
+    color: "#ffff00",
+    style: "highlight",
+    chapterTitle: "Chapter 1",
+    primaryBookType: "EPUB",
+    createdAt: "2026-01-03T08:00:00",
+    updatedAt: "2026-01-03T08:00:00",
     ...overrides,
   };
 }

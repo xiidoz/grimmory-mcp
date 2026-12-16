@@ -13,7 +13,7 @@ import {
   cleanupMCPContext,
   type TestMCPContext,
 } from "./helpers/mcp-helpers.js";
-import { createMockBook, createMockPage } from "./helpers/factories.js";
+import { createBook, createBrowsePage } from "./helpers/factories.js";
 
 describe("MCP Test Helpers", () => {
   let ctx: TestMCPContext;
@@ -33,7 +33,6 @@ describe("MCP Test Helpers", () => {
   });
 
   it("should list tools and call a registered tool", async () => {
-    // Register a dummy tool via the setup callback
     const toolCtx = await createTestMCPContext({
       setup: (server) => {
         server.registerTool("ping", { description: "Returns pong" }, () => ({
@@ -55,34 +54,19 @@ describe("MCP Test Helpers", () => {
   });
 });
 
-describe("Mock Factories", () => {
-  it("should create a mock book with defaults", () => {
-    const book = createMockBook();
-    expect(book.id).toBeDefined();
-    expect(book.metadata?.title).toBe("Test Book");
-    expect(book.readStatus).toBe("UNREAD");
+describe("Fixtures", () => {
+  it("creates a book shaped like Grimmory's response", () => {
+    const book = createBook();
+    expect(book.id).toBe(1);
+    expect(book.metadata?.title).toBe("Pride and Prejudice");
+    expect(book.title).toBeUndefined();
+    expect(book.primaryFile?.book).toBe(true);
   });
 
-  it("should allow overriding mock book fields", () => {
-    const book = createMockBook({
-      id: "custom-id",
-      readStatus: "READ",
-    });
-    expect(book.id).toBe("custom-id");
-    expect(book.readStatus).toBe("READ");
-  });
-
-  it("should create a mock page", () => {
-    const books = [createMockBook(), createMockBook({ id: "book-2" })];
-    const page = createMockPage(books);
+  it("creates a browse page", () => {
+    const page = createBrowsePage([createBook(), createBook({ id: 2 })]);
     expect(page.content).toHaveLength(2);
-    expect(page.totalElements).toBe(2);
-    expect(page.hasNext).toBe(false);
-  });
-
-  it("should allow overriding mock page fields", () => {
-    const page = createMockPage([], { totalPages: 5, page: 2 });
-    expect(page.totalPages).toBe(5);
-    expect(page.page).toBe(2);
+    expect(page.page.totalElements).toBe(2);
+    expect(page.page.totalPages).toBe(1);
   });
 });

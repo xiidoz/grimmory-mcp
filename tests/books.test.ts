@@ -1,214 +1,139 @@
-/**
- * Tests for Book tools (grimmory_list_books, grimmory_get_book).
- */
+// ============================================================================
+// Book tools: requests sent to a fake Grimmory (fetch is stubbed)
+// ============================================================================
 
-import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest';
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { createTestMCPContext, cleanupMCPContext, callTool, listTools, type TestMCPContext } from './helpers/mcp-helpers.js';
-import { createMockBook, createMockPage } from './helpers/factories.js';
-import { registerBookTools } from '../src/tools/books.js';
-import { ResponseFormatter } from '../src/services/response-formatter.js';
-import type { GrimmoryClient } from '../src/services/grimmory-client.js';
-import type { ApiResponse, Page } from '../src/services/grimmory-client.js';
-import type { Book } from '../src/types.js';
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { apiError, createHarness, type Harness } from "./helpers/fake-grimmory.js";
+import { createBook, createBrowsePage, createListBook } from "./helpers/factories.js";
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
+let h: Harness;
 
-function createMockClient(overrides?: {
-  listBooks?: ApiResponse<Page<Book>>;
-  getBook?: ApiResponse<Book>;
-}): GrimmoryClient {
-  const defaultBook = createMockBook();
-  const defaultPage = createMockPage([defaultBook], {
-    totalElements: 1,
-    totalPages: 1,
+beforeEach(async () => {
+  h = await createHarness();
+});
+
+afterEach(async () => {
+  await h.close();
+});
+
+describe("grimmory_list_books", () => {
+  it("uses the browse endpoint and always sends a sort", async () => {
+    h.fake.on("GET", "/api/v1/books/page", createBrowsePage([createListBook()]));
+
+    const result = await h.call("grimmory_list_books", {});
+
+    expect(result.isError).toBe(false);
+    const request = h.fake.single();
+    expect(request.method).toBe("GET");
+    expect(request.path).toBe("/api/v1/books/page");
+    expect(Object.fromEntries(request.query)).toEqual({ page: "0", size: "20", sort: "title" });
   });
 
-  const mockListBooks = overrides?.listBooks ?? { success: true, data: defaultPage };
-  const mockGetBook = overrides?.getBook ?? { success: true, data: defaultBook };
+  it("maps library, search, paging and descending sort to Grimmory's parameters", async () => {
+    h.fake.on("GET", "/api/v1/books/page", createBrowsePage([createListBook()], { number: 1, size: 10, totalElements: 25 }));
 
-  return {
-    get: vi.fn(<T>(path: string) => {
-      if (path.startsWith('books/') && !path.includes('page') && !path.includes('size')) {
-        return Promise.resolve(mockGetBook) as Promise<ApiResponse<T>>;
-      }
-      return Promise.resolve(mockListBooks) as Promise<ApiResponse<T>>;
-    }),
-  } as unknown as GrimmoryClient;
-}
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
-describe('Book Tools', () => {
-  const formatter = new ResponseFormatter();
-  let ctx: TestMCPContext;
-  let mockClient: GrimmoryClient;
-
-  beforeAll(async () => {
-    mockClient = createMockClient();
-    ctx = await createTestMCPContext({
-      setup: (server) => {
-        registerBookTools(server, mockClient, formatter);
-      },
+    const result = await h.call("grimmory_list_books", {
+      libraryId: 2,
+      search: "austen",
+      sort: "addedOn",
+      dir: "desc",
+      page: 1,
+      size: 10,
     });
+
+    expect(result.isError).toBe(false);
+    const request = h.fake.single();
+    expect(request.query.get("page")).toBe("1");
+    expect(request.query.get("size")).toBe("10");
+    expect(request.query.get("sort")).toBe("-addedOn");
+    expect(request.query.getAll("facet")).toEqual(["library:2"]);
+    expect(request.query.get("query")).toBe("austen");
   });
 
-  afterAll(async () => {
-    await cleanupMCPContext(ctx);
+  it("returns compact summaries with paging facts", async () => {
+    h.fake.on("GET", "/api/v1/books/page", createBrowsePage([createListBook()], { number: 0, size: 1, totalElements: 3 }));
+
+    const body = (await h.call("grimmory_list_books", { size: 1 })).json();
+
+    expect(body.content).toEqual([
+      expect.objectContaining({ id: 1, title: "Pride and Prejudice", authors: ["Jane Austen"], readStatus: "UNREAD" }),
+    ]);
+    expect(body.page).toEqual({ number: 0, size: 1, totalElements: 3, totalPages: 3 });
+    expect(body.hasNext).toBe(true);
   });
 
-  // -- Registration ----------------------------------------------------------
+  it("renders markdown without throwing on Grimmory's page shape", async () => {
+    h.fake.on("GET", "/api/v1/books/page", createBrowsePage([createListBook({ personalRating: 8 })]));
 
-  describe('tool registration', () => {
-    it('registers both book tools', async () => {
-      const tools = await listTools(ctx);
-      const names = tools.map((t) => t.name);
-      expect(names).toContain('grimmory_list_books');
-      expect(names).toContain('grimmory_get_book');
-    });
+    const result = await h.call("grimmory_list_books", { response_format: "markdown" });
 
-    it('grimmory_list_books has a description', async () => {
-      const tools = await listTools(ctx);
-      const listTool = tools.find((t) => t.name === 'grimmory_list_books');
-      expect(listTool?.description).toContain('List books');
-    });
-
-    it('grimmory_get_book has a description', async () => {
-      const tools = await listTools(ctx);
-      const getTool = tools.find((t) => t.name === 'grimmory_get_book');
-      expect(getTool?.description).toContain('Get detailed information');
-    });
+    expect(result.isError).toBe(false);
+    expect(result.text).toContain("**Pride and Prejudice** by Jane Austen (ID 1");
+    expect(result.text).toContain("8/10");
   });
 
-  // -- grimmory_list_books ---------------------------------------------------
+  it("refuses the sort key id, which Grimmory rejects", async () => {
+    const result = await h.call("grimmory_list_books", { sort: "id" });
 
-  describe('grimmory_list_books', () => {
-    it('returns books as JSON by default', async () => {
-      const result = await callTool<Page<Book>>(ctx, 'grimmory_list_books');
-      expect(result.content).toBeDefined();
-      expect(result.totalElements).toBe(1);
-      expect(result.content[0].id).toBe(1);
-    });
-
-    it('returns books as markdown when requested', async () => {
-      const result = await callTool<string>(ctx, 'grimmory_list_books', {
-        response_format: 'markdown',
-      });
-      expect(result).toContain('# Test Book');
-      expect(result).toContain('Page 1 of 1');
-    });
-
-    it('passes pagination params to the API', async () => {
-      await callTool(ctx, 'grimmory_list_books', {
-        page: 2,
-        size: 10,
-        sort: 'title',
-        dir: 'asc',
-      });
-
-      expect(mockClient.get).toHaveBeenCalledWith('books', {
-        page: 2,
-        size: 10,
-        sort: 'title',
-        dir: 'asc',
-      });
-    });
-
-    it('passes filter params to the API', async () => {
-      await callTool(ctx, 'grimmory_list_books', {
-        libraryId: '123e4567-e89b-12d3-a456-426614174000',
-        search: 'fantasy',
-      });
-
-      expect(mockClient.get).toHaveBeenCalledWith('books', expect.objectContaining({
-        libraryId: '123e4567-e89b-12d3-a456-426614174000',
-        search: 'fantasy',
-      }));
-    });
-
-    it('returns error when API fails', async () => {
-      const errorCtx = await createTestMCPContext({
-        setup: (server) => {
-          const errorClient = createMockClient({
-            listBooks: { success: false, error: 'Not found', isError: true },
-          });
-          registerBookTools(server, errorClient, formatter);
-        },
-      });
-
-      try {
-        const result = await errorCtx.client.callTool({
-          name: 'grimmory_list_books',
-          arguments: {},
-        });
-        expect(result.isError).toBe(true);
-        const text = result.content
-          .filter((c): c is { type: 'text'; text: string } => c.type === 'text')
-          .map((c) => c.text)
-          .join('\n');
-        expect(text).toContain('Not found');
-      } finally {
-        await cleanupMCPContext(errorCtx);
-      }
-    });
+    expect(result.isError).toBe(true);
+    expect(result.text).toMatch(/^MCP error -32602: Input validation error/);
+    expect(h.fake.apiRequests).toHaveLength(0);
   });
 
-  // -- grimmory_get_book -----------------------------------------------------
+  it("refuses page sizes over 100", async () => {
+    const result = await h.call("grimmory_list_books", { size: 101 });
 
-  describe('grimmory_get_book', () => {
-    it('returns a single book as JSON by default', async () => {
-      const result = await callTool<Book>(ctx, 'grimmory_get_book', {
-        bookId: '00000000-0000-0000-0000-000000000001',
-      });
-      expect(result.id).toBe(1);
-      expect(result.libraryName).toBe('Test Library');
-    });
+    expect(result.isError).toBe(true);
+    expect(h.fake.apiRequests).toHaveLength(0);
+  });
+});
 
-    it('returns a single book as markdown when requested', async () => {
-      const result = await callTool<string>(ctx, 'grimmory_get_book', {
-        bookId: '00000000-0000-0000-0000-000000000001',
-        response_format: 'markdown',
-      });
-      expect(result).toContain('# Test Book');
-      expect(result).toContain('**Author:** Test Author');
-    });
+describe("grimmory_get_book", () => {
+  it("asks for the description", async () => {
+    h.fake.on("GET", "/api/v1/books/1", createBook());
 
-    it('calls the API with the correct book path', async () => {
-      await callTool(ctx, 'grimmory_get_book', {
-        bookId: '00000000-0000-0000-0000-000000000099',
-      });
+    const result = await h.call("grimmory_get_book", { bookId: 1 });
 
-      expect(mockClient.get).toHaveBeenCalledWith('books/00000000-0000-0000-0000-000000000099');
-    });
+    expect(result.isError).toBe(false);
+    const request = h.fake.single();
+    expect(request.path).toBe("/api/v1/books/1");
+    expect(request.query.get("withDescription")).toBe("true");
+    expect(result.json().metadata.title).toBe("Pride and Prejudice");
+  });
 
-    it('returns error when API fails', async () => {
-      const errorCtx = await createTestMCPContext({
-        setup: (server) => {
-          const errorClient = createMockClient({
-            getBook: { success: false, error: 'Book not found', isError: true },
-          });
-          registerBookTools(server, errorClient, formatter);
-        },
-      });
+  it("accepts a numeric string ID", async () => {
+    h.fake.on("GET", "/api/v1/books/42", createBook({ id: 42 }));
 
-      try {
-        const result = await errorCtx.client.callTool({
-          name: 'grimmory_get_book',
-          arguments: { bookId: '00000000-0000-0000-0000-000000000099' },
-        });
-        expect(result.isError).toBe(true);
-        const text = result.content
-          .filter((c): c is { type: 'text'; text: string } => c.type === 'text')
-          .map((c) => c.text)
-          .join('\n');
-        expect(text).toContain('Book not found');
-      } finally {
-        await cleanupMCPContext(errorCtx);
-      }
-    });
+    const result = await h.call("grimmory_get_book", { bookId: "42" });
+
+    expect(result.isError).toBe(false);
+    expect(h.fake.single().path).toBe("/api/v1/books/42");
+  });
+
+  it("takes the title from the metadata and falls back to the file name", async () => {
+    h.fake.on("GET", "/api/v1/books/1", createBook({ metadata: { authors: ["Jane Austen"] } }));
+
+    const result = await h.call("grimmory_get_book", { bookId: 1, response_format: "markdown" });
+
+    expect(result.text.split("\n")[0]).toBe("# Pride and Prejudice - Jane Austen.epub");
+  });
+
+  it("shows personal ratings on Grimmory's 1-10 scale", async () => {
+    h.fake.on("GET", "/api/v1/books/1", createBook({ personalRating: 9 }));
+
+    const result = await h.call("grimmory_get_book", { bookId: 1, response_format: "markdown" });
+
+    expect(result.isError).toBe(false);
+    expect(result.text).toContain("★★★★★★★★★☆ 9/10");
+    expect(result.text).toContain("A novel of manners.");
+  });
+
+  it("reports a missing book", async () => {
+    h.fake.on("GET", "/api/v1/books/9", apiError(404, "Book not found with ID: 9"));
+
+    const result = await h.call("grimmory_get_book", { bookId: 9 });
+
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain("No book with ID 9");
   });
 });

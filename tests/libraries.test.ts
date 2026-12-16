@@ -1,198 +1,67 @@
-/**
- * Grimmory MCP Server — Library Tools Tests
- */
+// ============================================================================
+// Library tools: requests sent to a fake Grimmory (fetch is stubbed)
+// ============================================================================
 
-import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import type { Page, Library } from '../src/types.js';
-import { ResponseFormatter } from '../src/services/response-formatter.js';
-import {
-  createTestMCPContext,
-  callTool,
-  listTools,
-  cleanupMCPContext,
-  type TestMCPContext,
-} from './helpers/mcp-helpers.js';
-import { createMockLibrary, createMockPage } from './helpers/factories.js';
-import { registerLibraryTools } from '../src/tools/libraries.js';
-import type { GrimmoryClient } from '../src/services/grimmory-client.js';
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { apiError, createHarness, type Harness } from "./helpers/fake-grimmory.js";
+import { createLibrary } from "./helpers/factories.js";
 
-// ---------------------------------------------------------------------------
-// Mock client
-// ---------------------------------------------------------------------------
+let h: Harness;
 
-function createMockClient(responses: Record<string, unknown>): GrimmoryClient {
-  return {
-    get: vi.fn().mockImplementation(async <T>(path: string) => {
-      // Exact match only — the tool sends 'libraries' or 'libraries/{uuid}'
-      if (path in responses) {
-        return { success: true, data: responses[path] as T };
-      }
-      return { success: false, error: `Not found: ${path}`, isError: true };
-    }),
-  } as unknown as GrimmoryClient;
-}
+beforeEach(async () => {
+  h = await createHarness();
+});
 
+afterEach(async () => {
+  await h.close();
+});
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
+describe("grimmory_list_libraries", () => {
+  it("reads Grimmory's plain array without paging parameters", async () => {
+    h.fake.on("GET", "/api/v1/libraries", [createLibrary(), createLibrary({ id: 2, name: "Poetry" })]);
 
-describe('Library Tools', () => {
-  const formatter = new ResponseFormatter();
-  let ctx: TestMCPContext;
+    const result = await h.call("grimmory_list_libraries", {});
 
-  const mockLibraries: Page<Library> = createMockPage(
-    [createMockLibrary({ id: 1, name: 'Fiction' }), createMockLibrary({ id: 2, name: 'Non-Fiction' })],
-    { totalElements: 2, totalPages: 1 },
-  );
-
-  const mockLibrary: Library = createMockLibrary({
-    id: 1,
-    name: 'Fiction Library',
-    watch: true,
-    paths: [{ id: 1, libraryId: 1, path: '/books/fiction' }],
-    metadataSource: 'PREFER_SIDECAR',
-    organizationMode: 'AUTO_DETECT',
+    const request = h.fake.single();
+    expect(request.path).toBe("/api/v1/libraries");
+    expect([...request.query.keys()]).toEqual([]);
+    expect(result.json().content.map((library: { name: string }) => library.name)).toEqual(["Classics", "Poetry"]);
   });
 
-  beforeAll(async () => {
-    const client = createMockClient({
-      libraries: mockLibraries,
-      'libraries/00000000-0000-0000-0000-000000000001': mockLibrary,
-    });
+  it("renders markdown from the array", async () => {
+    h.fake.on("GET", "/api/v1/libraries", [createLibrary()]);
 
-    ctx = await createTestMCPContext({
-      setup: (server: McpServer) => {
-        registerLibraryTools(server, client, formatter);
-      },
-    });
+    const result = await h.call("grimmory_list_libraries", { response_format: "markdown" });
+
+    expect(result.isError).toBe(false);
+    expect(result.text).toContain("- **Classics** (ID 1) · 1 folder(s)");
   });
 
-  afterAll(async () => {
-    await cleanupMCPContext(ctx);
+  it("refuses paging inputs the endpoint does not have", async () => {
+    const result = await h.call("grimmory_list_libraries", { page: 1 });
+
+    expect(result.isError).toBe(true);
+    expect(h.fake.apiRequests).toHaveLength(0);
+  });
+});
+
+describe("grimmory_get_library", () => {
+  it("reads one library by numeric ID", async () => {
+    h.fake.on("GET", "/api/v1/libraries/1", createLibrary());
+
+    const result = await h.call("grimmory_get_library", { libraryId: 1, response_format: "markdown" });
+
+    expect(h.fake.single().path).toBe("/api/v1/libraries/1");
+    expect(result.text).toContain("# Classics");
+    expect(result.text).toContain("/books/classics");
   });
 
-  // -- Tool registration -----------------------------------------------------
+  it("explains a library outside the account's assignments", async () => {
+    h.fake.on("GET", "/api/v1/libraries/4", apiError(403, "Access denied."));
 
-  describe('tool registration', () => {
-    it('registers both library tools', async () => {
-      const tools = await listTools(ctx);
-      const names = tools.map((t) => t.name);
+    const result = await h.call("grimmory_get_library", { libraryId: 4 });
 
-      expect(names).toContain('grimmory_list_libraries');
-      expect(names).toContain('grimmory_get_library');
-      expect(tools).toHaveLength(2);
-    });
-
-    it('grimmory_list_libraries has readOnlyHint annotation', async () => {
-      const { tools } = await ctx.client.listTools();
-      const listTool = tools.find((t) => t.name === 'grimmory_list_libraries');
-      expect(listTool?.annotations?.readOnlyHint).toBe(true);
-    });
-
-    it('grimmory_get_library has readOnlyHint annotation', async () => {
-      const { tools } = await ctx.client.listTools();
-      const getTool = tools.find((t) => t.name === 'grimmory_get_library');
-      expect(getTool?.annotations?.readOnlyHint).toBe(true);
-    });
-  });
-
-  // -- grimmory_list_libraries -----------------------------------------------
-
-  describe('grimmory_list_libraries', () => {
-    it('returns libraries in JSON format by default', async () => {
-      const result = await callTool<Page<Library>>(ctx, 'grimmory_list_libraries');
-
-      expect(result.content).toHaveLength(2);
-      expect(result.content[0].name).toBe('Fiction');
-      expect(result.content[1].name).toBe('Non-Fiction');
-    });
-
-    it('returns libraries in JSON format when explicitly requested', async () => {
-      const result = await callTool<Page<Library>>(
-        ctx,
-        'grimmory_list_libraries',
-        { response_format: 'json' },
-      );
-
-      expect(result.content).toHaveLength(2);
-    });
-
-    it('returns libraries in markdown format', async () => {
-      const result = await callTool<string>(
-        ctx,
-        'grimmory_list_libraries',
-        { response_format: 'markdown' },
-      );
-
-      expect(result).toContain('# Fiction');
-      expect(result).toContain('# Non-Fiction');
-      expect(result).toContain('Page 1 of 1');
-    });
-
-    it('passes pagination params to the API client', async () => {
-      // Verifies the tool accepts pagination params without parse errors.
-      // Integration-level verification of actual client calls is in grimmory-client.test.ts.
-      await callTool(ctx, 'grimmory_list_libraries', {
-        page: 2,
-        size: 10,
-        sort: 'name',
-        dir: 'desc',
-      });
-    });
-  });
-
-  // -- grimmory_get_library --------------------------------------------------
-
-  describe('grimmory_get_library', () => {
-    it('returns a single library in JSON format by default', async () => {
-      const result = await callTool<Library>(
-        ctx,
-        'grimmory_get_library',
-        { libraryId: '00000000-0000-0000-0000-000000000001' },
-      );
-
-      expect(result.name).toBe('Fiction Library');
-      expect(result.watch).toBe(true);
-    });
-
-    it('returns a single library in markdown format', async () => {
-      const result = await callTool<string>(
-        ctx,
-        'grimmory_get_library',
-        {
-          libraryId: '00000000-0000-0000-0000-000000000001',
-          response_format: 'markdown',
-        },
-      );
-
-      expect(result).toContain('# Fiction Library');
-      expect(result).toContain('**Watch:** Yes');
-      expect(result).toContain('- /books/fiction');
-      expect(result).toContain('**Metadata Source:** PREFER_SIDECAR');
-    });
-
-    it('returns error content for unknown library ID', async () => {
-      const result = await ctx.client.callTool({
-        name: 'grimmory_get_library',
-        arguments: { libraryId: '00000000-0000-0000-0000-999999999999' },
-      });
-
-      const text = result.content
-        .filter((c): c is { type: 'text'; text: string } => c.type === 'text')
-        .map((c) => c.text)
-        .join('\n');
-      expect(text).toContain('Error');
-    });
-
-    it('rejects invalid UUID for libraryId', async () => {
-      const result = await ctx.client.callTool({
-        name: 'grimmory_get_library',
-        arguments: { libraryId: 'not-a-uuid' },
-      });
-
-      expect(result.isError).toBe(true);
-    });
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain("Library 4 is not assigned to this account");
   });
 });

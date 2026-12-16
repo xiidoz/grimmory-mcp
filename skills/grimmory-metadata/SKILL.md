@@ -10,7 +10,7 @@ Book metadata operations - from individual ISBN lookups to bulk management and s
 
 grimmory_update_book_metadata, grimmory_bulk_edit_metadata, grimmory_toggle_all_locks, grimmory_toggle_field_locks, grimmory_consolidate_metadata and grimmory_delete_metadata_values are opt-in: they must be named in `GRIMMORY_MCP_ENABLE_TOOLS`, otherwise they are missing from the tool list.
 
-grimmory_update_book_metadata, grimmory_bulk_edit_metadata, grimmory_consolidate_metadata, grimmory_delete_metadata_values, grimmory_import_sidecar and grimmory_bulk_import_sidecar refuse to run while Grimmory's setting "Auto-Move Files on Metadata Update" is on, because Grimmory v3.6.0 can then overwrite another book's file. Make such a change in Grimmory itself, or turn the setting off first.
+grimmory_update_book_metadata, grimmory_bulk_edit_metadata, grimmory_consolidate_metadata, grimmory_delete_metadata_values, grimmory_import_sidecar and grimmory_bulk_import_sidecar refuse to run while Grimmory's setting "Auto-Move Files on Metadata Update" is on, because Grimmory v3.6.0 can then overwrite another book's file. While "Write Metadata to CBX" is on, Grimmory rebuilds a .cbr or .cb7 comic as a .cbz file when it writes metadata into it, replacing any file of that name, so these tools then refuse .cbr and .cb7 comics; grimmory_consolidate_metadata and grimmory_delete_metadata_values refuse outright, and grimmory_bulk_import_sidecar refuses libraries that hold comics. Make such a change in Grimmory itself, or turn the setting off first.
 
 - **grimmory_lookup_isbn** - Look up book metadata by ISBN (ISBN-10 or ISBN-13)
   - Searches external metadata providers
@@ -42,11 +42,13 @@ grimmory_update_book_metadata, grimmory_bulk_edit_metadata, grimmory_consolidate
 - **grimmory_toggle_all_locks** - Lock/unlock every metadata field of the given books
   - Requires array of bookIds (max 50)
   - locked: true to lock all, false to unlock all
+  - Refuses IDs that do not exist or that the account cannot see
 
 - **grimmory_toggle_field_locks** - Lock/unlock specific fields
   - Requires bookIds (max 50), fields and locked (true or false)
   - Fields are lock names such as titleLocked and authorsLocked
   - Granular control over which fields can be edited
+  - Refuses IDs that do not exist or that the account cannot see
 
 - **grimmory_get_lock_fields** - List the lock names grimmory_toggle_field_locks accepts
   - A book's current locks are the *Locked flags in grimmory_get_book
@@ -58,15 +60,21 @@ grimmory_update_book_metadata, grimmory_bulk_edit_metadata, grimmory_consolidate
 - **grimmory_consolidate_metadata** - Merge metadata values into one across all libraries (DESTRUCTIVE)
   - Requires metadataType (authors, categories, moods, tags, series, publishers or languages), targetValue and valuesToMerge
   - For example several spellings of a tag or an author; the merged values disappear
+  - Values match without regard to case or accents, so it can also fix the case of a value
+  - A merged author moves to the end of each book's author list; a book that lists both names lists the target twice afterwards
   - Changes locked fields too
+  - Writes the book files but not the sidecar files: run grimmory_bulk_export_sidecar afterwards
 
 - **grimmory_delete_metadata_values** - Delete values from every book in every library (DESTRUCTIVE)
   - Requires metadataType and valuesToDelete, for example a tag nobody should have
+  - Deleting a series also empties the series number and total of those books
   - Changes locked fields too
+  - Writes the book files but not the sidecar files: run grimmory_bulk_export_sidecar afterwards
   - To clear fields of chosen books, use `clear` in grimmory_update_book_metadata or grimmory_bulk_edit_metadata instead
 
 - **grimmory_prospective_metadata** - Ask metadata providers what they know about a book, without changing it
   - Optional providers, isbn, title and author to search with
+  - Without isbn, title or author, searches by the book's own title, first author and ISBN
 
 - **grimmory_get_sidecar** - Get sidecar metadata file content
 

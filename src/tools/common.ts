@@ -7,7 +7,7 @@ import type { ToolAnnotations } from '@modelcontextprotocol/sdk/types.js';
 import { ENABLE_TOOLS_ENV } from '../constants.js';
 import type { ApiResponse, GrimmoryClient } from '../services/grimmory-client.js';
 import type { FormattedResponse, ResponseFormatter } from '../services/response-formatter.js';
-import type { AppSettingsSubset } from '../types.js';
+import type { AppSettingsSubset, Book } from '../types.js';
 import { logInfo } from '../utils.js';
 
 // ---------------------------------------------------------------------------
@@ -151,41 +151,83 @@ export function asArray<T>(data: T[] | null | undefined): T[] {
 }
 
 // ---------------------------------------------------------------------------
-// Auto-move stopgap
+// Book file guard
 // ---------------------------------------------------------------------------
 
+const AUTO_MOVE_SETTING = '"Auto-Move Files on Metadata Update" in the metadata settings';
+const CBX_SETTING = '"Write Metadata to CBX" in the Metadata Persistence settings';
+
 /**
- * Grimmory can move a book's file after a metadata change ("move files to
- * library pattern"). It overwrites any file already at the target path, so
- * two books that resolve to the same name can lose a file. Until this server
- * can check the target paths itself, tools that may trigger such a move
- * refuse while the setting is on.
+ * Whether Grimmory v3.6.0 rebuilds this book's file as a .cbz file when it writes metadata into it. With "Write
+ * Metadata to CBX" on, it writes a .cbr or .cb7 comic as a .cbz file of the same name, replacing any file already
+ * there, and deletes the original, whatever its CBR/CB7 conversion setting says.
+ */
+export function convertsToCbz(book: Book | undefined): boolean {
+  const file = book?.primaryFile;
+  const extension = (file?.fileName?.match(/\.([^./\\]+)$/)?.[1] ?? file?.extension)?.toLowerCase();
+  if (extension === undefined) return file?.bookType === 'CBX';
+  return extension === 'cbr' || extension === 'cb7';
+}
+
+/**
+ * Check Grimmory's file settings before a metadata change that it may write into book files.
  *
- * The settings response holds secrets for admins: only the one flag is read
- * and nothing of it is returned to the model.
+ * - "Auto-Move Files on Metadata Update" moves the file to the library pattern afterwards. The move overwrites
+ *   any file already at the target path, so two books that resolve to the same name can lose a file.
+ * - "Write Metadata to CBX" rebuilds .cbr and .cb7 comics as .cbz files (see convertsToCbz).
  *
+ * The settings response holds secrets for admins: only these flags are read and nothing of it is returned to the
+ * model.
+ *
+ * @param books The books whose files the change writes into, or 'any' when this server cannot tell which.
  * @returns null when the write may go ahead, otherwise the reason it may not.
  */
-export async function autoMoveRefusal(client: GrimmoryClient, signal?: AbortSignal): Promise<string | null> {
+export async function fileChangeRefusal(
+  client: GrimmoryClient,
+  signal: AbortSignal | undefined,
+  books: readonly Book[] | 'any',
+): Promise<string | null> {
   const result = await client.get<AppSettingsSubset>('settings', undefined, { signal });
   if (!result.success) {
     return (
-      'This change could move book files, so this server first checks whether Grimmory moves files after metadata changes. ' +
-      `That check failed: ${result.error}. Nothing was changed.`
+      'This change could move or convert book files, so this server first reads what Grimmory does to book files ' +
+      `after metadata changes. That failed: ${result.error}. Nothing was changed.`
     );
   }
-  const move = result.data?.metadataPersistenceSettings?.moveFilesToLibraryPattern;
-  if (move === false) return null;
+  const settings = result.data?.metadataPersistenceSettings;
+  const move = settings?.moveFilesToLibraryPattern;
   if (move === true) {
     return (
-      'Refused: Grimmory is set to move book files to the library pattern after metadata changes ' +
-      '("Auto-Move Files on Metadata Update" in the metadata settings). In Grimmory v3.6.0 such a move overwrites ' +
-      'any file already at the target path, so this change could lose a book file. Nothing was changed. ' +
-      'Make this change in Grimmory itself, or turn the setting off and call this tool again.'
+      `Refused: Grimmory is set to move book files to the library pattern after metadata changes (${AUTO_MOVE_SETTING}). ` +
+      'In Grimmory v3.6.0 such a move overwrites any file already at the target path, so this change could lose a ' +
+      'book file. Nothing was changed. Make this change in Grimmory itself, or turn the setting off and call this ' +
+      'tool again.'
     );
   }
+  if (move !== false) {
+    return (
+      'This change could move book files, and this server could not read whether Grimmory moves files after metadata ' +
+      'changes. Nothing was changed.'
+    );
+  }
+
+  // Grimmory treats a missing setting as off.
+  if (settings?.saveToOriginalFile?.cbx?.enabled !== true) return null;
+  if (books === 'any') {
+    return (
+      `Refused: ${CBX_SETTING} is on. This change writes into the files of books this server cannot check first, and ` +
+      'Grimmory v3.6.0 rebuilds a .cbr or .cb7 comic as a .cbz file of the same name when it writes metadata into it, ' +
+      'replacing any file already there, and deletes the original. Nothing was changed. Turn the setting off and call ' +
+      'this tool again.'
+    );
+  }
+  const comics = books.filter(convertsToCbz);
+  if (comics.length === 0) return null;
+  const which = comics.map((book) => `book ${book.id}`).join(', ');
   return (
-    'This change could move book files, and this server could not read whether Grimmory moves files after metadata ' +
-    'changes. Nothing was changed.'
+    `Refused: ${CBX_SETTING} is on, and ${which} ${comics.length === 1 ? 'is a .cbr or .cb7 comic' : 'are .cbr or .cb7 comics'}. ` +
+    'Grimmory v3.6.0 would rebuild such a file as a .cbz file of the same name, replacing any file already there, and ' +
+    'delete the original. Nothing was changed. Make this change in Grimmory itself, or turn the setting off and call ' +
+    'this tool again.'
   );
 }

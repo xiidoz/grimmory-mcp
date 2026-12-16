@@ -193,6 +193,36 @@ describe("responses", () => {
     if (!result.success) expect(result.error).toBe("Grimmory answered GET books/9 with 404: Book not found with ID: 9");
   });
 
+  it("adds the status hint to Grimmory's message without doubling its full stop", async () => {
+    fake.on("PUT", "/api/v1/authors/7", apiError(403, "Access denied."));
+
+    const result = await makeClient().put("authors/7", {});
+
+    if (!result.success) {
+      expect(result.error).toBe(
+        "Grimmory answered PUT authors/7 with 403: Access denied. The Grimmory account lacks the permission for this " +
+          "action, or the item is outside its libraries.",
+      );
+    } else {
+      expect.unreachable("the request should fail");
+    }
+  });
+
+  it("downloads a file as bytes, answers null for a missing one, and refuses the web page", async () => {
+    fake.on("GET", "/api/v1/media/author/7/thumbnail", () =>
+      new Response(new Uint8Array([255, 216, 255]), { status: 200, headers: { "Content-Type": "image/jpeg" } }),
+    );
+    fake.on("GET", "/api/v1/media/author/8/thumbnail", () => empty(404));
+    const client = makeClient();
+
+    const found = await client.getFile("media/author/7/thumbnail");
+    expect(found).toMatchObject({ success: true, status: 200 });
+    if (found.success) expect(Array.from(found.data ?? [])).toEqual([255, 216, 255]);
+    expect(await client.getFile("media/author/8/thumbnail")).toMatchObject({ success: true, data: null, status: 404 });
+    expect(await client.getFile("media/nothing-here")).toMatchObject({ success: false, kind: "html" });
+    expect(fake.find("GET", "/api/v1/media/author/7/thumbnail")?.headers.get("authorization")).toMatch(/^Bearer /);
+  });
+
   it("reports Grimmory's 200 'Request was cancelled.' as a failure", async () => {
     fake.on("POST", "/api/v1/books/status", { status: 200, message: "Request was cancelled.", timestamp: "2026-01-01T00:00:00" });
 

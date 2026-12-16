@@ -16,10 +16,11 @@ import {
   GetSidecarStatusInputSchema,
   ImportSidecarInputSchema,
 } from '../schemas/index.js';
-import type { Library, SidecarMetadata } from '../types.js';
+import type { AppSettingsSubset, Library, SidecarMetadata } from '../types.js';
 import { autoMoveRefusal, failure, READ_ONLY, RETRY_NOTE, type ToolServer, writeHints } from './common.js';
 
 const EDIT_PERMISSION = 'Needs the "Edit Single Metadata" permission or admin.';
+const SIDECAR_SETTING = '"Enable Sidecar JSON", under "Sidecar JSON Files" in the Metadata Persistence settings';
 
 /**
  * Register all sidecar-related tools on the MCP server.
@@ -38,6 +39,18 @@ export function registerSidecarTools(server: ToolServer, client: GrimmoryClient,
         forbidden: `Library ${libraryId} is not assigned to this account`,
       }),
     };
+  };
+
+  /**
+   * Grimmory writes sidecar files only while they are turned on, and answers an
+   * export with success either way. Refuse instead of reporting work not done.
+   * Like Grimmory, read a missing setting (null on a fresh install) as off.
+   */
+  const sidecarsOff = async (signal: AbortSignal): Promise<string | null> => {
+    const settings = await client.get<AppSettingsSubset>('settings', undefined, { signal });
+    if (!settings.success) return null;
+    if (settings.data?.metadataPersistenceSettings?.sidecarSettings?.enabled === true) return null;
+    return `Sidecar files are turned off in Grimmory, so it would write nothing. Nothing was changed. Turn on ${SIDECAR_SETTING}.`;
   };
 
   // -- grimmory_get_sidecar --------------------------------------------------
@@ -86,16 +99,35 @@ export function registerSidecarTools(server: ToolServer, client: GrimmoryClient,
     {
       description:
         "Write a book's metadata from Grimmory into its sidecar file next to the book file, replacing the file " +
-        `that is there, and copy the cover next to it. ${EDIT_PERMISSION} ${RETRY_NOTE}`,
+        'that is there; Grimmory also writes the cover next to it when its settings say so. Refused while sidecar ' +
+        `files are turned off in Grimmory. ${EDIT_PERMISSION} ${RETRY_NOTE}`,
       inputSchema: ExportSidecarInputSchema,
       annotations: writeHints({ destructive: true, idempotent: true }),
     },
     async (args, extra) => {
+      const off = await sidecarsOff(extra.signal);
+      if (off) return formatter.formatError(off);
       const result = await client.post<{ message?: string }>(apiPath`books/${args.bookId}/sidecar/export`, {}, {
         signal: extra.signal,
       });
       if (!result.success) return failure(formatter, result, { notFound: `No book with ID ${args.bookId}` });
-      return formatter.text(result.data?.message ?? `Exported the sidecar file of book ${args.bookId}.`);
+
+      // Grimmory answers success even when it could not write the file; it only logs why.
+      const status = await client.get<{ status?: string }>(apiPath`books/${args.bookId}/sidecar/status`, undefined, {
+        signal: extra.signal,
+      });
+      const state = status.success ? status.data?.status : undefined;
+      if (state === 'IN_SYNC') return formatter.text(`Wrote the sidecar file of book ${args.bookId}.`);
+      if (state === 'MISSING' || state === 'NOT_APPLICABLE') {
+        return formatter.formatError(
+          `Grimmory accepted the export but wrote no sidecar file for book ${args.bookId} (status ${state}): the ` +
+            'book file may be missing or its folder not writable. Grimmory only logs why.',
+        );
+      }
+      return formatter.text(
+        `Asked Grimmory to write the sidecar file of book ${args.bookId}` +
+          (state ? `; its sidecar status is now ${state}.` : '. Check it with grimmory_get_sidecar_status.'),
+      );
     },
   );
 
@@ -128,14 +160,16 @@ export function registerSidecarTools(server: ToolServer, client: GrimmoryClient,
     'grimmory_bulk_export_sidecar',
     {
       description:
-        'Write the sidecar file of every book in a library, replacing the files that are there. ' +
-        `${EDIT_PERMISSION} ${RETRY_NOTE}`,
+        'Write the sidecar file of every book in a library, replacing the files that are there. Refused while ' +
+        `sidecar files are turned off in Grimmory. ${EDIT_PERMISSION} ${RETRY_NOTE}`,
       inputSchema: BulkExportSidecarInputSchema,
       annotations: writeHints({ destructive: true, idempotent: true }),
     },
     async (args, extra) => {
       const library = await checkLibrary(args.libraryId, extra.signal);
       if (!library.ok) return library.response;
+      const off = await sidecarsOff(extra.signal);
+      if (off) return formatter.formatError(off);
       const result = await client.post<{ message?: string; exported?: number }>(
         apiPath`libraries/${args.libraryId}/sidecar/export-all`,
         {},
@@ -144,7 +178,10 @@ export function registerSidecarTools(server: ToolServer, client: GrimmoryClient,
       if (!result.success) return failure(formatter, result);
       const count = result.data?.exported;
       return formatter.text(
-        `Exported sidecar files in "${library.name}"${count != null ? `: ${count} book(s)` : ''}.`,
+        `Asked Grimmory to write the sidecar files in "${library.name}"` +
+          (count != null ? `; it went through ${count} book(s)` : '') +
+          '. Grimmory skips a book whose file is missing or cannot be written and only logs why; check single ' +
+          'books with grimmory_get_sidecar_status.',
       );
     },
   );

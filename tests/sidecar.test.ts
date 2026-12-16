@@ -10,7 +10,9 @@ let h: Harness;
 
 beforeEach(async () => {
   h = await createHarness();
-  h.fake.on("GET", "/api/v1/settings", { metadataPersistenceSettings: { moveFilesToLibraryPattern: false } });
+  h.fake.on("GET", "/api/v1/settings", {
+    metadataPersistenceSettings: { moveFilesToLibraryPattern: false, sidecarSettings: { enabled: true } },
+  });
 });
 
 afterEach(async () => {
@@ -46,13 +48,40 @@ describe("sidecar reads", () => {
 });
 
 describe("sidecar writes", () => {
-  it("grimmory_export_sidecar posts and shows Grimmory's message", async () => {
+  it("grimmory_export_sidecar checks the setting, exports and confirms the file through the status", async () => {
     h.fake.on("POST", "/api/v1/books/1/sidecar/export", { message: "Sidecar metadata exported successfully" });
+    h.fake.on("GET", "/api/v1/books/1/sidecar/status", { status: "IN_SYNC" });
 
     const result = await h.call("grimmory_export_sidecar", { bookId: 1 });
 
-    expect(h.fake.single().method).toBe("POST");
-    expect(result.text).toBe("Sidecar metadata exported successfully");
+    expect(h.fake.apiRequests.map((r) => `${r.method} ${r.path}`)).toEqual([
+      "GET /api/v1/settings",
+      "POST /api/v1/books/1/sidecar/export",
+      "GET /api/v1/books/1/sidecar/status",
+    ]);
+    expect(result.text).toBe("Wrote the sidecar file of book 1.");
+  });
+
+  it("grimmory_export_sidecar reports an export Grimmory accepted but did not write", async () => {
+    h.fake.on("POST", "/api/v1/books/1/sidecar/export", { message: "Sidecar metadata exported successfully" });
+    h.fake.on("GET", "/api/v1/books/1/sidecar/status", { status: "MISSING" });
+
+    const result = await h.call("grimmory_export_sidecar", { bookId: 1 });
+
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain("wrote no sidecar file for book 1 (status MISSING)");
+  });
+
+  it("grimmory_export_sidecar refuses while sidecar files are turned off", async () => {
+    h.fake.on("GET", "/api/v1/settings", {
+      metadataPersistenceSettings: { moveFilesToLibraryPattern: false, sidecarSettings: { enabled: false } },
+    });
+
+    const result = await h.call("grimmory_export_sidecar", { bookId: 1 });
+
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain('"Enable Sidecar JSON"');
+    expect(h.fake.find("POST", "/api/v1/books/1/sidecar/export")).toBeUndefined();
   });
 
   it("grimmory_import_sidecar checks auto-move before importing", async () => {
@@ -80,7 +109,22 @@ describe("sidecar writes", () => {
 
     const result = await h.call("grimmory_bulk_export_sidecar", { libraryId: 1 });
 
-    expect(result.text).toBe('Exported sidecar files in "Classics": 12 book(s).');
+    expect(h.fake.apiRequests.map((r) => `${r.method} ${r.path}`)).toEqual([
+      "GET /api/v1/libraries/1",
+      "GET /api/v1/settings",
+      "POST /api/v1/libraries/1/sidecar/export-all",
+    ]);
+    expect(result.text).toContain('Asked Grimmory to write the sidecar files in "Classics"; it went through 12 book(s).');
+  });
+
+  it("grimmory_bulk_export_sidecar refuses while sidecar files were never turned on (null setting)", async () => {
+    h.fake.on("GET", "/api/v1/libraries/1", createLibrary());
+    h.fake.on("GET", "/api/v1/settings", { metadataPersistenceSettings: { sidecarSettings: null } });
+
+    const result = await h.call("grimmory_bulk_export_sidecar", { libraryId: 1 });
+
+    expect(result.isError).toBe(true);
+    expect(h.fake.find("POST", "/api/v1/libraries/1/sidecar/export-all")).toBeUndefined();
   });
 
   it("grimmory_bulk_export_sidecar refuses a library outside the account's assignments", async () => {

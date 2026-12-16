@@ -514,9 +514,25 @@ export class GrimmoryClient {
     const parts = [`Grimmory answered ${method} ${path} with ${response.status}`];
     if (detail) parts.push(`: ${detail}`);
     let message = parts.join('');
-    if (hint && !(detail && response.status === 404)) message += `. ${hint}`;
+    if (hint && !(detail && response.status === 404)) message += `${/[.!?]$/.test(message) ? '' : '.'} ${hint}`;
     logError(message);
     return { success: false, error: message, isError: true, kind: 'http', status: response.status };
+  }
+
+  /**
+   * Send a request with the session's access token. On a 401 the client
+   * refreshes the session once and sends the request again. `init` is called
+   * for each attempt, so the second one carries the new token.
+   */
+  private async sendWithSession(url: string, init: () => RequestInit, signal?: AbortSignal): Promise<Response> {
+    await this.ensureAuthenticated(signal);
+    const response = await fetch(url, init());
+    if (response.status !== 401) return response;
+    logInfo('Received 401, refreshing the session and retrying once');
+    await response.body?.cancel().catch(() => undefined);
+    this.accessToken = null;
+    await this.refreshOnce(signal);
+    return fetch(url, init());
   }
 
   /**
@@ -533,10 +549,9 @@ export class GrimmoryClient {
     const { signal } = options;
     try {
       const url = this.buildUrl(path, params);
-      await this.ensureAuthenticated(signal);
-
-      const send = () =>
-        fetch(url, {
+      const response = await this.sendWithSession(
+        url,
+        () => ({
           method,
           headers: this.authHeaders({
             Accept: 'application/json',
@@ -544,17 +559,9 @@ export class GrimmoryClient {
           }),
           ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
           signal: this.withTimeout(signal, options.timeoutMs),
-        });
-
-      let response = await send();
-
-      if (response.status === 401) {
-        logInfo('Received 401, refreshing the session and retrying once');
-        await response.body?.cancel().catch(() => undefined);
-        this.accessToken = null;
-        await this.refreshOnce(signal);
-        response = await send();
-      }
+        }),
+        signal,
+      );
 
       if (!response.ok) {
         return this.httpFailure<T>(response, method, path);
@@ -617,6 +624,46 @@ export class GrimmoryClient {
   /** Perform an authenticated DELETE request. */
   async delete<T>(path: string, body?: unknown, options?: RequestOptions): Promise<ApiResponse<T>> {
     return this.request<T>('DELETE', path, body, options?.params, options);
+  }
+
+  /**
+   * Download a file Grimmory serves, such as an author's thumbnail, as bytes.
+   * Answers with `data: null` when Grimmory has no such file (404).
+   */
+  async getFile(path: string, options: RequestOptions = {}): Promise<ApiResponse<Uint8Array | null>> {
+    const { signal } = options;
+    try {
+      const url = this.buildUrl(path, options.params);
+      const response = await this.sendWithSession(
+        url,
+        () => ({
+          method: 'GET',
+          headers: this.authHeaders({ Accept: '*/*' }),
+          signal: this.withTimeout(signal, options.timeoutMs),
+        }),
+        signal,
+      );
+      if (response.status === 404) {
+        await response.body?.cancel().catch(() => undefined);
+        return { success: true, data: null, status: 404 };
+      }
+      if (!response.ok) return this.httpFailure(response, 'GET', path);
+      if (isHtml(response.headers.get('content-type'), '')) {
+        await response.body?.cancel().catch(() => undefined);
+        return {
+          success: false,
+          error:
+            `Grimmory answered GET ${path} with its web page instead of a file: this route most likely does not ` +
+            `exist on this Grimmory version (this server is tested with Grimmory v${TESTED_GRIMMORY_VERSION}).`,
+          isError: true,
+          kind: 'html',
+          status: response.status,
+        };
+      }
+      return { success: true, data: new Uint8Array(await response.arrayBuffer()), status: response.status };
+    } catch (err) {
+      return this.failure<Uint8Array | null>(err, 'GET', path, signal);
+    }
   }
 
   // -----------------------------------------------------------------------

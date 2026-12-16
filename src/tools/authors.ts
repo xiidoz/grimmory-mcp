@@ -2,7 +2,7 @@
 // Grimmory MCP Server — Author Tools
 // ============================================================================
 
-import type { GrimmoryClient } from '../services/grimmory-client.js';
+import type { ApiResponse, GrimmoryClient } from '../services/grimmory-client.js';
 import { apiPath } from '../services/grimmory-client.js';
 import type { ResponseFormatter } from '../services/response-formatter.js';
 import {
@@ -33,6 +33,21 @@ import {
 } from './common.js';
 
 const EDIT_PERMISSION = 'Needs the "Edit Single Metadata" permission or admin.';
+
+type Thumbnail = ApiResponse<Uint8Array | null>;
+
+/** Say what changed, from the author's thumbnail before and after a photo change. */
+function photoOutcome(before: Thumbnail, after: Thumbnail): string {
+  if (!before.success || !after.success) {
+    return 'Grimmory does not report whether the download worked; check the photo in Grimmory.';
+  }
+  if (after.data == null) return 'The author still has no photo: Grimmory could not download or read the image.';
+  if (before.data == null) return 'The author has a photo now.';
+  if (Buffer.from(before.data).equals(after.data)) {
+    return 'The photo did not change: Grimmory could not download or read the image, or it is the same image.';
+  }
+  return 'The photo was replaced.';
+}
 
 /**
  * Register all author-related tools on the MCP server.
@@ -314,29 +329,20 @@ export function registerAuthorTools(server: ToolServer, client: GrimmoryClient, 
           `The photo of author ${args.authorId} is locked. Unlock it in Grimmory first if it should change. Nothing was changed.`,
         );
       }
+      // Grimmory downloads the image while it answers but only logs a failed
+      // download, so compare the author's thumbnail before and after. The file
+      // route is read directly; the hasPhoto flag of the author list is cached.
+      const thumbnail = apiPath`media/author/${args.authorId}/thumbnail`;
+      const before = await client.getFile(thumbnail, { signal: extra.signal });
       const result = await client.post<void>(apiPath`authors/${args.authorId}/photo/url`, undefined, {
         params: { url: args.url },
         signal: extra.signal,
       });
       if (!result.success) return failure(formatter, result, notFound(args.authorId));
-
-      // Grimmory swallows download errors; check whether the author has a photo now.
-      const name = author.data?.name;
-      let check = 'Grimmory does not report whether the download worked; check the photo in Grimmory.';
-      if (name) {
-        const page = await client.get<BrowsePage<AuthorSummary>>(
-          'authors/page',
-          { query: name, size: 100, sort: 'name' },
-          { signal: extra.signal },
-        );
-        const summary = page.success ? page.data?.content?.find((entry) => entry.id === args.authorId) : undefined;
-        if (summary) {
-          check = summary.hasPhoto
-            ? 'The author has a photo now.'
-            : 'The author still has no photo: Grimmory could not download or read the image.';
-        }
-      }
-      return formatter.text(`Asked Grimmory to set the photo of author ${args.authorId} from ${args.url}. ${check}`);
+      const after = await client.getFile(thumbnail, { signal: extra.signal });
+      return formatter.text(
+        `Asked Grimmory to set the photo of author ${args.authorId} from ${args.url}. ${photoOutcome(before, after)}`,
+      );
     },
   );
 

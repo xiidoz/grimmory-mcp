@@ -11,10 +11,11 @@ import {
   ListReviewsInputSchema,
   RefreshBookReviewsInputSchema,
 } from '../schemas/index.js';
-import type { BookReview } from '../types.js';
+import type { AppSettingsSubset, Book, BookReview } from '../types.js';
 import { asArray, failure, READ_ONLY_EXTERNAL, RETRY_NOTE, type ToolServer, writeHints } from './common.js';
 
 const EDIT_PERMISSION = 'Needs the "Edit Single Metadata" permission or admin.';
+const REVIEW_SETTINGS = '"Download Public Reviews" and "Review Sources", under "Public Reviews" in the metadata settings';
 
 /**
  * Register all review-related tools on the MCP server.
@@ -26,9 +27,10 @@ export function registerReviewTools(server: ToolServer, client: GrimmoryClient, 
     'grimmory_list_reviews',
     {
       description:
-        'List the reviews Grimmory stored for a book from metadata providers such as Goodreads or Amazon. When ' +
-        'none are stored and review downloads are enabled, Grimmory may fetch them first (for admins and ' +
-        'library managers).',
+        'List the reviews Grimmory stored for a book from review sources such as Amazon or Goodreads. When none ' +
+        'are stored, Grimmory may download and store them first, but only for admins and library managers and ' +
+        'only while its "Auto Download on Book Open" setting is on; reviews deleted with ' +
+        'grimmory_delete_all_book_reviews can come back this way.',
       inputSchema: ListReviewsInputSchema,
       annotations: READ_ONLY_EXTERNAL,
     },
@@ -47,18 +49,50 @@ export function registerReviewTools(server: ToolServer, client: GrimmoryClient, 
     'grimmory_refresh_reviews',
     {
       description:
-        'Delete the stored reviews of a book and download them again from the metadata providers. ' +
-        `${EDIT_PERMISSION} ${RETRY_NOTE}`,
+        'Delete the stored reviews of a book and download them again from the review sources enabled in ' +
+        "Grimmory's Public Reviews settings. Refused when the book's reviews are locked (Grimmory would keep them) " +
+        `or downloads are off (Grimmory would delete them and download none). ${EDIT_PERMISSION} ${RETRY_NOTE}`,
       inputSchema: RefreshBookReviewsInputSchema,
       annotations: writeHints({ destructive: true, idempotent: false, external: true }),
     },
     async (args, extra) => {
+      // Grimmory deletes the stored reviews before it downloads, and answers
+      // the same way when it downloads nothing; check both cases first.
+      const book = await client.get<Book>(apiPath`books/${args.bookId}`, undefined, { signal: extra.signal });
+      if (!book.success) return failure(formatter, book, { notFound: `No book with ID ${args.bookId}` });
+      if (book.data?.metadata?.reviewsLocked === true) {
+        return formatter.formatError(
+          `The reviews of book ${args.bookId} are locked, so Grimmory keeps them and downloads none. Nothing was changed.`,
+        );
+      }
+      const settings = await client.get<AppSettingsSubset>('settings', undefined, { signal: extra.signal });
+      if (!settings.success) {
+        return formatter.formatError(
+          'Refreshing deletes the stored reviews first, so this server checks whether Grimmory can download new ' +
+            `ones. That check failed: ${settings.error}. Nothing was changed.`,
+        );
+      }
+      const reviews = settings.data?.metadataPublicReviewsSettings;
+      const sources = (reviews?.providers ?? []).filter((p) => p.enabled === true).map((p) => p.provider ?? '?');
+      if (reviews?.downloadEnabled !== true || sources.length === 0) {
+        return formatter.formatError(
+          'Review downloads are off in Grimmory, so refreshing would delete the stored reviews and download none. ' +
+            `Nothing was changed. Turn on ${REVIEW_SETTINGS}.`,
+        );
+      }
       const result = await client.post<BookReview[]>(apiPath`reviews/book/${args.bookId}/refresh`, undefined, {
         signal: extra.signal,
         timeoutMs: client.config.longTimeoutMs,
       });
       if (!result.success) return failure(formatter, result, { notFound: `No book with ID ${args.bookId}` });
-      return formatter.formatReviewList(asArray(result.data), args.response_format, args.bookId);
+      const list = asArray(result.data);
+      if (list.length === 0) {
+        return formatter.text(
+          `Deleted the stored reviews of book ${args.bookId}; the review sources enabled in Grimmory ` +
+            `(${sources.join(', ')}) found none to download.`,
+        );
+      }
+      return formatter.formatReviewList(list, args.response_format, args.bookId);
     },
   );
 
@@ -83,7 +117,9 @@ export function registerReviewTools(server: ToolServer, client: GrimmoryClient, 
   server.registerTool(
     'grimmory_delete_all_book_reviews',
     {
-      description: `Delete every stored review of a book. ${EDIT_PERMISSION} ${RETRY_NOTE}`,
+      description:
+        'Delete every stored review of a book. They can be downloaded again with grimmory_refresh_reviews. ' +
+        `${EDIT_PERMISSION} ${RETRY_NOTE}`,
       inputSchema: DeleteAllBookReviewsInputSchema,
       annotations: writeHints({ destructive: true, idempotent: true }),
     },

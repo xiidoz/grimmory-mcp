@@ -10,7 +10,7 @@ import type { GrimmoryClient } from '../services/grimmory-client.js';
 import { apiPath } from '../services/grimmory-client.js';
 import type { ResponseFormatter } from '../services/response-formatter.js';
 import { CreateBookNoteInputSchema, DeleteNoteInputSchema, ListNotesInputSchema } from '../schemas/index.js';
-import type { BookNote } from '../types.js';
+import type { Book, BookNote } from '../types.js';
 import { asArray, failure, READ_ONLY, RETRY_NOTE, type ToolServer, writeHints } from './common.js';
 
 /**
@@ -33,7 +33,18 @@ export function registerNotesTools(server: ToolServer, client: GrimmoryClient, f
         signal: extra.signal,
       });
       if (!result.success) return failure(formatter, result, { notFound: `No book with ID ${args.bookId}` });
-      return formatter.formatNoteList(asArray(result.data), args.response_format, args.bookId);
+      const notes = asArray(result.data);
+      if (notes.length === 0) {
+        // Grimmory answers an empty list for a book that does not exist, too.
+        const book = await client.get<Book>(apiPath`books/${args.bookId}`, undefined, { signal: extra.signal });
+        if (!book.success && (book.status === 404 || book.status === 403)) {
+          return failure(formatter, book, {
+            notFound: `No book with ID ${args.bookId}`,
+            forbidden: `Book ${args.bookId} is not visible to this account`,
+          });
+        }
+      }
+      return formatter.formatNoteList(notes, args.response_format, args.bookId);
     },
   );
 

@@ -304,14 +304,14 @@ exports[`annotations > keeps the annotations stable 1`] = `
   ],
   "grimmory_update_rating": [
     false,
-    false,
+    true,
     true,
     false,
   ],
   "grimmory_update_read_status": [
     false,
     true,
-    true,
+    false,
     false,
   ],
 }

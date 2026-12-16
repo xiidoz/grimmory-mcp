@@ -3,7 +3,7 @@
 // ============================================================================
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createHarness, empty, type Harness } from "./helpers/fake-grimmory.js";
+import { apiError, createHarness, empty, type Harness } from "./helpers/fake-grimmory.js";
 import { createNote } from "./helpers/factories.js";
 
 let h: Harness;
@@ -54,5 +54,17 @@ describe("grimmory_delete_note", () => {
 
     expect(result.isError).toBe(false);
     expect(h.fake.single().path).toBe("/api/v1/book-notes/5");
+  });
+});
+
+describe("grimmory_list_notes on a book without notes", () => {
+  it("tells an unknown book from a book without notes", async () => {
+    h.fake.on("GET", "/api/v1/book-notes/book/99", []);
+    h.fake.on("GET", "/api/v1/books/99", apiError(404, "Book not found with ID: 99"));
+
+    const result = await h.call("grimmory_list_notes", { bookId: 99 });
+
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain("No book with ID 99");
   });
 });

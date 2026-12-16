@@ -2,384 +2,500 @@
 // Grimmory MCP Server — Metadata Tools
 // ============================================================================
 
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { GrimmoryClient } from '../services/grimmory-client.js';
-import { ResponseFormatter } from '../services/response-formatter.js';
+import type { GrimmoryClient } from '../services/grimmory-client.js';
+import { apiPath } from '../services/grimmory-client.js';
+import type { ResponseFormatter } from '../services/response-formatter.js';
+import { LOCK_FIELD_ALIASES, LOCK_FIELDS } from '../enums.js';
 import {
-  LookupIsbnInputSchema,
-  UpdateBookMetadataInputSchema,
-  GetFileMetadataInputSchema,
-  GetComicInfoInputSchema,
-  BulkEditMetadataInputSchema,
-  ToggleAllLocksInputSchema,
-  ToggleFieldLocksInputSchema,
-  RecalcMatchScoresInputSchema,
   BatchIsbnLookupInputSchema,
-  GetProviderMetadataInputSchema,
-  GetMetadataLockFieldsInputSchema,
+  BULK_EDIT_FIELDS,
+  BulkEditMetadataInputSchema,
   ConsolidateMetadataInputSchema,
   DeleteMetadataValuesInputSchema,
+  GetComicInfoInputSchema,
+  GetFileMetadataInputSchema,
+  GetMetadataLockFieldsInputSchema,
+  LookupIsbnInputSchema,
   ProspectiveMetadataInputSchema,
+  RecalcMatchScoresInputSchema,
+  ToggleAllLocksInputSchema,
+  ToggleFieldLocksInputSchema,
+  UpdateBookMetadataInputSchema,
 } from '../schemas/index.js';
-import type { BookMetadata } from '../types.js';
+import { mapWithLimit } from '../utils.js';
+import type {
+  Book,
+  BookMetadata,
+  BulkMetadataUpdateRequest,
+  DeleteMetadataRequest,
+  MergeMetadataRequest,
+  MetadataProviderStatus,
+} from '../types.js';
+import {
+  asArray,
+  autoMoveRefusal,
+  failure,
+  READ_ONLY,
+  READ_ONLY_EXTERNAL,
+  RETRY_NOTE,
+  type ToolServer,
+  writeHints,
+} from './common.js';
 
-// ---------------------------------------------------------------------------
-// Annotations
-// ---------------------------------------------------------------------------
+const EDIT_PERMISSION = 'Needs the "Edit Single Metadata" permission or admin.';
+const BULK_PERMISSION = 'Needs the "Access Bulk Metadata Editor" permission or admin.';
+const FILE_NOTE =
+  'Depending on Grimmory\'s settings, the change is also written into the book file and a sidecar file, and the file ' +
+  'may be renamed; while "Auto-Move Files on Metadata Update" is on, this tool refuses to run.';
+const LOCK_NOTE =
+  'Grimmory would overwrite locked fields on this route, so this tool refuses fields that are locked; unlock them ' +
+  'first with grimmory_toggle_field_locks if the change is wanted.';
 
-const READ_ONLY_ANNOTATIONS = {
-  readOnlyHint: true,
-  destructiveHint: false,
-  idempotentHint: true,
-  openWorldHint: false,
-} as const;
+/** Input names whose lock has another name. */
+const LOCK_NAME: Record<string, string> = { genres: 'categories' };
 
-const EXTERNAL_API_ANNOTATIONS = {
-  readOnlyHint: true,
-  destructiveHint: false,
-  idempotentHint: true,
-  openWorldHint: true,
-} as const;
-
-const WRITE_ANNOTATIONS = {
-  readOnlyHint: false,
-  destructiveHint: false,
-  idempotentHint: false,
-  openWorldHint: false,
-} as const;
-
-const DESTRUCTIVE_ANNOTATIONS = {
-  readOnlyHint: false,
-  destructiveHint: true,
-  idempotentHint: false,
-  openWorldHint: false,
-} as const;
-
-// ---------------------------------------------------------------------------
-// Registration
-// ---------------------------------------------------------------------------
+/** The given fields that are locked in this metadata. */
+export function lockedFields(metadata: BookMetadata | undefined, fields: readonly string[]): string[] {
+  if (!metadata) return [];
+  return fields.filter((field) => metadata[`${LOCK_NAME[field] ?? field}Locked`] === true);
+}
 
 /**
  * Register all metadata-related tools on the MCP server.
- *
- * @param server   — The MCP server instance.
- * @param client   — Authenticated Grimmory API client.
- * @param formatter — Response formatter for JSON / Markdown output.
  */
-export function registerMetadataTools(
-  server: McpServer,
-  client: GrimmoryClient,
-  formatter: ResponseFormatter,
-): void {
+export function registerMetadataTools(server: ToolServer, client: GrimmoryClient, formatter: ResponseFormatter): void {
   // -- grimmory_lookup_isbn --------------------------------------------------
 
   server.registerTool(
     'grimmory_lookup_isbn',
     {
-      description: 'Look up book metadata by ISBN (ISBN-10 or ISBN-13)',
+      description:
+        'Look up book metadata by ISBN at the metadata providers configured in Grimmory. ' +
+        'Needs the "Manage Library" permission or admin.',
       inputSchema: LookupIsbnInputSchema,
-      annotations: EXTERNAL_API_ANNOTATIONS,
+      annotations: READ_ONLY_EXTERNAL,
     },
-    async (args) => {
-      const { isbn, response_format } = args;
-
-      const result = await client.post<BookMetadata>(`books/metadata/isbn-lookup`, { isbn });
+    async (args, extra) => {
+      const result = await client.post<BookMetadata>(
+        'books/metadata/isbn-lookup',
+        { isbn: args.isbn },
+        { signal: extra.signal, timeoutMs: client.config.longTimeoutMs },
+      );
       if (!result.success) {
-        return formatter.formatError(result.error);
+        if (result.status === 404) return formatter.formatError(`No provider found metadata for ISBN ${args.isbn}.`);
+        return failure(formatter, result);
       }
-
-      if (response_format === 'json') {
-        return formatter.format(result.data, 'json');
-      }
-
-      return formatter.format(result.data, 'markdown', { title: result.data.title ?? 'ISBN Lookup' });
+      return formatter.formatMetadata(result.data, args.response_format, `ISBN ${args.isbn}`, 'No metadata found.');
     },
   );
 
-  // -- grimmory_update_book_metadata ------------------------------------------
-
-  server.registerTool(
-    'grimmory_update_book_metadata',
-    {
-      description: 'Update metadata fields for a specific book',
-      inputSchema: UpdateBookMetadataInputSchema,
-      annotations: WRITE_ANNOTATIONS,
-    },
-    async (args) => {
-      const { bookId, metadata, response_format } = args;
-
-      const result = await client.put(`books/${bookId}/metadata`, metadata);
-
-      if (!result.success) {
-        return formatter.formatError(result.error);
-      }
-
-      return formatter.format(result.data, response_format, { title: 'Metadata Updated' });
-    },
-  );
-
-  // -- grimmory_get_file_metadata ---------------------------------------------
-
-  server.registerTool(
-    'grimmory_get_file_metadata',
-    {
-      description: 'Retrieve file-level metadata for a book',
-      inputSchema: GetFileMetadataInputSchema,
-      annotations: READ_ONLY_ANNOTATIONS,
-    },
-    async (args) => {
-      const { bookId, response_format } = args;
-
-      const result = await client.get(`books/${bookId}/file-metadata`);
-
-      if (!result.success) {
-        return formatter.formatError(result.error);
-      }
-
-      return formatter.format(result.data, response_format, { title: 'File Metadata' });
-    },
-  );
-
-  // -- grimmory_get_comic_info ------------------------------------------------
-
-  server.registerTool(
-    'grimmory_get_comic_info',
-    {
-      description: 'Retrieve ComicInfo XML metadata for a CBX book',
-      inputSchema: GetComicInfoInputSchema,
-      annotations: READ_ONLY_ANNOTATIONS,
-    },
-    async (args) => {
-      const { bookId, response_format } = args;
-
-      const result = await client.get(`books/${bookId}/cbx/metadata/comicinfo`);
-
-      if (!result.success) {
-        return formatter.formatError(result.error);
-      }
-
-      return formatter.format(result.data, response_format, { title: 'ComicInfo Metadata' });
-    },
-  );
-
-  // -- grimmory_bulk_edit_metadata --------------------------------------------
-
-  server.registerTool(
-    'grimmory_bulk_edit_metadata',
-    {
-      description: 'Apply the same metadata changes to multiple books at once. ⚠️ DESTRUCTIVE — overwrites metadata fields on all specified books',
-      inputSchema: BulkEditMetadataInputSchema,
-      annotations: DESTRUCTIVE_ANNOTATIONS,
-    },
-    async (args) => {
-      const { bookIds, metadata, response_format } = args;
-
-      const result = await client.put('books/bulk-edit-metadata', { bookIds, metadata });
-
-      if (!result.success) {
-        return formatter.formatError(result.error);
-      }
-
-      return formatter.format(result.data, response_format, { title: 'Bulk Metadata Updated' });
-    },
-  );
-
-  // -- grimmory_toggle_all_locks ----------------------------------------------
-
-  server.registerTool(
-    'grimmory_toggle_all_locks',
-    {
-      description: 'Lock or unlock all metadata fields globally',
-      inputSchema: ToggleAllLocksInputSchema,
-      annotations: WRITE_ANNOTATIONS,
-    },
-    async (args) => {
-      const { locked, response_format } = args;
-
-      const result = await client.put('books/metadata/toggle-all-lock', { locked });
-
-      if (!result.success) {
-        return formatter.formatError(result.error);
-      }
-
-      return formatter.format(result.data, response_format, { title: 'All Locks Toggled' });
-    },
-  );
-
-  // -- grimmory_toggle_field_locks --------------------------------------------
-
-  server.registerTool(
-    'grimmory_toggle_field_locks',
-    {
-      description: 'Lock or unlock specific metadata fields',
-      inputSchema: ToggleFieldLocksInputSchema,
-      annotations: WRITE_ANNOTATIONS,
-    },
-    async (args) => {
-      const { fields, locked, response_format } = args;
-
-      const result = await client.put('books/metadata/toggle-field-locks', { fields, locked });
-
-      if (!result.success) {
-        return formatter.formatError(result.error);
-      }
-
-      return formatter.format(result.data, response_format, { title: 'Field Locks Toggled' });
-    },
-  );
-
-  // -- grimmory_recalculate_match_scores --------------------------------------
-
-  server.registerTool(
-    'grimmory_recalculate_match_scores',
-    {
-      description: 'Trigger recalculation of metadata match scores for all books',
-      inputSchema: RecalcMatchScoresInputSchema,
-      annotations: WRITE_ANNOTATIONS,
-    },
-    async (args) => {
-      const { response_format } = args;
-
-      const result = await client.post('books/metadata/recalculate-match-scores', {});
-
-      if (!result.success) {
-        return formatter.formatError(result.error);
-      }
-
-      return formatter.format(result.data, response_format, { title: 'Match Scores Recalculated' });
-    },
-  );
-
-  // -- grimmory_batch_isbn_lookup ---------------------------------------------
+  // -- grimmory_batch_isbn_lookup ----------------------------------------------
 
   server.registerTool(
     'grimmory_batch_isbn_lookup',
     {
-      description: 'Look up metadata for multiple ISBNs in a single request via external metadata providers',
+      description:
+        'Look up several ISBNs, one after another (Grimmory takes one per request), at most 10 per call. ' +
+        'Needs the "Manage Library" permission or admin.',
       inputSchema: BatchIsbnLookupInputSchema,
-      annotations: EXTERNAL_API_ANNOTATIONS,
+      annotations: READ_ONLY_EXTERNAL,
     },
-    async (args) => {
-      const { isbns, response_format } = args;
-
-      const result = await client.post('books/metadata/isbn-lookup', { isbns });
-
-      if (!result.success) {
-        return formatter.formatError(result.error);
+    async (args, extra) => {
+      const results: Array<{ isbn: string; found: boolean; metadata?: BookMetadata; error?: string }> = [];
+      for (const isbn of args.isbns) {
+        if (extra.signal.aborted) break;
+        const result = await client.post<BookMetadata>(
+          'books/metadata/isbn-lookup',
+          { isbn },
+          { signal: extra.signal, timeoutMs: client.config.longTimeoutMs },
+        );
+        if (result.success && result.data) results.push({ isbn, found: true, metadata: result.data });
+        else if (!result.success && result.status === 404) results.push({ isbn, found: false });
+        else if (!result.success) {
+          results.push({ isbn, found: false, error: result.error });
+          if (result.kind === 'auth' || result.status === 403) break;
+        } else results.push({ isbn, found: false });
       }
-
-      return formatter.format(result.data, response_format, { title: 'Batch ISBN Lookup' });
+      const skipped = args.isbns.slice(results.length);
+      return formatter.list(results, args.response_format, {
+        title: 'ISBN lookups',
+        markdown: (r) =>
+          r.metadata
+            ? `- **${r.isbn}**: ${r.metadata.title ?? 'untitled'}${r.metadata.authors?.length ? ` by ${r.metadata.authors.join(', ')}` : ''}`
+            : `- **${r.isbn}**: ${r.error ? `failed (${r.error})` : 'not found'}`,
+        ...(skipped.length ? { note: `Not looked up: ${skipped.join(', ')}.` } : {}),
+      });
     },
   );
 
-  // -- grimmory_get_provider_metadata -----------------------------------------
+  // -- grimmory_update_book_metadata -----------------------------------------
 
   server.registerTool(
-    'grimmory_get_provider_metadata',
+    'grimmory_update_book_metadata',
     {
-      description: 'Retrieve metadata from a specific external provider by provider item ID',
-      inputSchema: GetProviderMetadataInputSchema,
-      annotations: EXTERNAL_API_ANNOTATIONS,
+      description:
+        'Change metadata fields of one book. Only the fields given change; list fields to empty in clear. ' +
+        `${LOCK_NOTE} ${FILE_NOTE} ${EDIT_PERMISSION} ${RETRY_NOTE}`,
+      inputSchema: UpdateBookMetadataInputSchema,
+      annotations: writeHints({ destructive: true, idempotent: true }),
     },
-    async (args) => {
-      const { provider, providerItemId, response_format } = args;
-
-      const result = await client.get(`books/metadata/detail/${provider}/${providerItemId}`);
-
-      if (!result.success) {
-        return formatter.formatError(result.error);
+    async (args, extra) => {
+      const fields = [...new Set([...Object.keys(args.metadata), ...args.clear])];
+      if (fields.length === 0) {
+        return formatter.formatError('Give at least one field in metadata or one entry in clear.');
       }
 
-      return formatter.format(result.data, response_format, { title: 'Provider Metadata' });
+      const current = await client.get<Book>(apiPath`books/${args.bookId}`, undefined, { signal: extra.signal });
+      if (!current.success) return failure(formatter, current, { notFound: `No book with ID ${args.bookId}` });
+      const locked = lockedFields(current.data?.metadata, fields);
+      if (locked.length > 0) {
+        return formatter.formatError(
+          `These fields of book ${args.bookId} are locked: ${locked.join(', ')}. Nothing was changed. Unlock them with ` +
+            'grimmory_toggle_field_locks first, or leave them out.',
+        );
+      }
+
+      const refusal = await autoMoveRefusal(client, extra.signal);
+      if (refusal) return formatter.formatError(refusal);
+
+      const body = {
+        metadata: args.metadata,
+        // Always an object: Grimmory fails on an explicit null.
+        clearFlags: Object.fromEntries(args.clear.map((flag) => [flag, true])),
+      };
+      const result = await client.put<BookMetadata>(apiPath`books/${args.bookId}/metadata`, body, {
+        // The default REPLACE_ALL would empty every field that is left out.
+        params: { replaceMode: 'REPLACE_WHEN_PROVIDED', mergeCategories: args.mergeCategories },
+        signal: extra.signal,
+        timeoutMs: client.config.longTimeoutMs,
+      });
+      if (!result.success) return failure(formatter, result, { notFound: `No book with ID ${args.bookId}` });
+      return formatter.formatMetadata(result.data, args.response_format, `Metadata of book ${args.bookId}`, 'Saved.');
     },
   );
 
-  // -- grimmory_get_lock_fields -----------------------------------------------
+  // -- grimmory_get_file_metadata --------------------------------------------
+
+  server.registerTool(
+    'grimmory_get_file_metadata',
+    {
+      description: "Read the metadata embedded in a book's file (for example the EPUB's own title and authors).",
+      inputSchema: GetFileMetadataInputSchema,
+      annotations: READ_ONLY,
+    },
+    async (args, extra) => {
+      const result = await client.get<BookMetadata>(apiPath`books/${args.bookId}/file-metadata`, undefined, {
+        signal: extra.signal,
+      });
+      if (!result.success) return failure(formatter, result, { notFound: `No book with ID ${args.bookId}` });
+      return formatter.formatMetadata(
+        result.data,
+        args.response_format,
+        `Metadata in the file of book ${args.bookId}`,
+        'Grimmory could not read metadata from this file.',
+      );
+    },
+  );
+
+  // -- grimmory_get_comic_info -----------------------------------------------
+
+  server.registerTool(
+    'grimmory_get_comic_info',
+    {
+      description: "Read the ComicInfo metadata inside a comic book archive (CBZ, CBR, CB7). Other books have none.",
+      inputSchema: GetComicInfoInputSchema,
+      annotations: READ_ONLY,
+    },
+    async (args, extra) => {
+      const result = await client.get<BookMetadata>(apiPath`books/${args.bookId}/cbx/metadata/comicinfo`, undefined, {
+        signal: extra.signal,
+      });
+      if (!result.success) return failure(formatter, result, { notFound: `No book with ID ${args.bookId}` });
+      const data = result.data;
+      if (data && !data.comicMetadata) {
+        return formatter.formatMetadata(
+          data,
+          args.response_format,
+          `Comic book ${args.bookId}`,
+          'This archive has no ComicInfo.xml; only a title made from the file name is available.',
+        );
+      }
+      return formatter.formatMetadata(
+        data,
+        args.response_format,
+        `ComicInfo of book ${args.bookId}`,
+        'This book is not a comic book archive, so it has no ComicInfo.',
+      );
+    },
+  );
+
+  // -- grimmory_bulk_edit_metadata -------------------------------------------
+
+  server.registerTool(
+    'grimmory_bulk_edit_metadata',
+    {
+      description:
+        'Set or clear the same metadata fields on several books (at most 50): authors, publisher, language, ' +
+        'series name and total, published date, genres, moods, tags, age and content rating. ' +
+        `${LOCK_NOTE} ${FILE_NOTE} ${BULK_PERMISSION} ${RETRY_NOTE}`,
+      inputSchema: BulkEditMetadataInputSchema,
+      annotations: writeHints({ destructive: true, idempotent: true }),
+    },
+    async (args, extra) => {
+      const setFields = BULK_EDIT_FIELDS.filter((field) => args[field] !== undefined);
+      if (setFields.length === 0 && args.clear.length === 0) {
+        return formatter.formatError('Give at least one field to set or one entry in clear.');
+      }
+
+      // Grimmory checks neither library access nor locks on this route, so read each book first.
+      const touched = [...new Set([...setFields, ...args.clear])];
+      const books = await mapWithLimit(args.bookIds, 5, (id) =>
+        client.get<Book>(apiPath`books/${id}`, undefined, { signal: extra.signal }),
+      );
+      const missing: number[] = [];
+      const conflicts: string[] = [];
+      for (const [index, result] of books.entries()) {
+        const id = args.bookIds[index]!;
+        if (!result.success) {
+          if (result.status === 404 || result.status === 403) {
+            missing.push(id);
+            continue;
+          }
+          return failure(formatter, result);
+        }
+        const locked = lockedFields(result.data?.metadata, touched);
+        if (locked.length > 0) conflicts.push(`book ${id}: ${locked.join(', ')}`);
+      }
+      if (missing.length > 0) {
+        return formatter.formatError(
+          `These book IDs do not exist or are not visible to this account: ${missing.join(', ')}. Nothing was changed.`,
+        );
+      }
+      if (conflicts.length > 0) {
+        return formatter.formatError(
+          `Locked fields (${conflicts.join('; ')}). Nothing was changed. Unlock them with grimmory_toggle_field_locks ` +
+            'first, or leave those books or fields out.',
+        );
+      }
+
+      const refusal = await autoMoveRefusal(client, extra.signal);
+      if (refusal) return formatter.formatError(refusal);
+
+      const body: BulkMetadataUpdateRequest = { bookIds: args.bookIds };
+      const target = body as unknown as Record<string, unknown>;
+      for (const field of setFields) target[field] = args[field];
+      for (const field of args.clear) {
+        target[`clear${field.charAt(0).toUpperCase()}${field.slice(1)}`] = true;
+      }
+      body.mergeCategories = args.mergeGenres;
+      body.mergeMoods = args.mergeMoods;
+      body.mergeTags = args.mergeTags;
+
+      const result = await client.put<void>('books/bulk-edit-metadata', body, {
+        signal: extra.signal,
+        timeoutMs: client.config.longTimeoutMs,
+      });
+      if (!result.success) return failure(formatter, result);
+      return formatter.text(
+        `Grimmory accepted the change for ${args.bookIds.length} book(s). It skips books it cannot update and only ` +
+          'logs why, so read the books again to confirm.',
+      );
+    },
+  );
+
+  // -- grimmory_toggle_all_locks ---------------------------------------------
+
+  server.registerTool(
+    'grimmory_toggle_all_locks',
+    {
+      description:
+        'Lock or unlock every metadata field of the given books (at most 50). Grimmory keeps locked fields when it ' +
+        "fetches metadata from providers or imports a sidecar, and this server's edit tools refuse them. " +
+        `Needs the "Bulk Lock/Unlock Metadata" permission or admin. ${RETRY_NOTE}`,
+      inputSchema: ToggleAllLocksInputSchema,
+      annotations: writeHints({ destructive: false, idempotent: true }),
+    },
+    async (args, extra) => {
+      const result = await client.put<BookMetadata[]>(
+        'books/metadata/toggle-all-lock',
+        { bookIds: args.bookIds, lock: args.locked ? 'LOCK' : 'UNLOCK' },
+        { signal: extra.signal },
+      );
+      if (!result.success) return failure(formatter, result);
+      const updated = asArray(result.data).length;
+      return formatter.text(
+        `${args.locked ? 'Locked' : 'Unlocked'} all metadata fields of ${updated || args.bookIds.length} book(s).`,
+      );
+    },
+  );
+
+  // -- grimmory_toggle_field_locks -------------------------------------------
+
+  server.registerTool(
+    'grimmory_toggle_field_locks',
+    {
+      description:
+        'Lock or unlock chosen metadata fields of the given books (at most 50). grimmory_get_lock_fields lists ' +
+        `the field names. ${EDIT_PERMISSION} ${RETRY_NOTE}`,
+      inputSchema: ToggleFieldLocksInputSchema,
+      annotations: writeHints({ destructive: false, idempotent: true }),
+    },
+    async (args, extra) => {
+      const action = args.locked ? 'LOCK' : 'UNLOCK';
+      const fieldActions = Object.fromEntries(args.fields.map((field) => [field, action]));
+      const result = await client.put<void>(
+        'books/metadata/toggle-field-locks',
+        { bookIds: args.bookIds, fieldActions },
+        { signal: extra.signal },
+      );
+      if (!result.success) return failure(formatter, result);
+      return formatter.text(
+        `${args.locked ? 'Locked' : 'Unlocked'} ${args.fields.join(', ')} on ${args.bookIds.length} book(s).`,
+      );
+    },
+  );
+
+  // -- grimmory_recalculate_match_scores ---------------------------------------
+
+  server.registerTool(
+    'grimmory_recalculate_match_scores',
+    {
+      description:
+        'Recalculate the metadata match score of every book in Grimmory (how complete each book\'s metadata is). ' +
+        'Admin only; it walks the whole library and can take a while.',
+      inputSchema: RecalcMatchScoresInputSchema,
+      annotations: writeHints({ destructive: false, idempotent: true }),
+    },
+    async (_args, extra) => {
+      const result = await client.post<void>('books/metadata/recalculate-match-scores', undefined, {
+        signal: extra.signal,
+        timeoutMs: client.config.longTimeoutMs,
+      });
+      if (!result.success) return failure(formatter, result, { forbidden: 'Only admins can recalculate match scores' });
+      return formatter.text('Match scores recalculated.');
+    },
+  );
+
+  // -- grimmory_get_lock_fields ----------------------------------------------
 
   server.registerTool(
     'grimmory_get_lock_fields',
     {
-      description: 'List all metadata fields that support locking',
+      description:
+        'List the metadata lock names that grimmory_toggle_field_locks accepts. A book\'s current locks are ' +
+        'the *Locked flags in grimmory_get_book.',
       inputSchema: GetMetadataLockFieldsInputSchema,
-      annotations: READ_ONLY_ANNOTATIONS,
+      annotations: READ_ONLY,
     },
     async (args) => {
-      const { response_format } = args;
-
-      const result = await client.get('books/metadata/lock-fields');
-
-      if (!result.success) {
-        return formatter.formatError(result.error);
-      }
-
-      return formatter.format(result.data, response_format, { title: 'Metadata Lock Fields' });
+      const fields = [...LOCK_FIELDS];
+      return formatter.list(fields, args.response_format, {
+        title: 'Metadata lock fields',
+        markdown: (field) => `- ${field}`,
+        note: `"${LOCK_FIELD_ALIASES[0]}" is accepted as another name for coverLocked.`,
+      });
     },
   );
 
-  // -- grimmory_consolidate_metadata ------------------------------------------
+  // -- grimmory_consolidate_metadata -----------------------------------------
 
   server.registerTool(
     'grimmory_consolidate_metadata',
     {
-      description: 'Merge and deduplicate metadata from multiple providers. ⚠️ DESTRUCTIVE — overwrites existing metadata with consolidated values',
+      description:
+        'Merge metadata values into one across all libraries, for example several spellings of an author, genre, ' +
+        'tag, mood, series, publisher or language. Every book with a merged value gets the target value, and the ' +
+        'merged values disappear. Tags merge without regard to case. Grimmory applies this to locked fields too. ' +
+        `${FILE_NOTE} ${BULK_PERMISSION} ${RETRY_NOTE}`,
       inputSchema: ConsolidateMetadataInputSchema,
-      annotations: DESTRUCTIVE_ANNOTATIONS,
+      annotations: writeHints({ destructive: true, idempotent: true }),
     },
-    async (args) => {
-      const { bookIds, response_format } = args;
-
-      const body = bookIds ? { bookIds } : {};
-      const result = await client.post('metadata/manage/consolidate', body);
-
-      if (!result.success) {
-        return formatter.formatError(result.error);
-      }
-
-      return formatter.format(result.data, response_format, { title: 'Metadata Consolidated' });
+    async (args, extra) => {
+      const refusal = await autoMoveRefusal(client, extra.signal);
+      if (refusal) return formatter.formatError(refusal);
+      const body: MergeMetadataRequest = {
+        metadataType: args.metadataType,
+        targetValues: [args.targetValue],
+        valuesToMerge: args.valuesToMerge,
+      };
+      const result = await client.post<void>('books/metadata/manage/consolidate', body, {
+        signal: extra.signal,
+        timeoutMs: client.config.longTimeoutMs,
+      });
+      if (!result.success) return failure(formatter, result);
+      return formatter.text(
+        `Merged ${args.valuesToMerge.map((v) => `"${v}"`).join(', ')} into "${args.targetValue}" (${args.metadataType}).`,
+      );
     },
   );
 
-  // -- grimmory_delete_metadata_values ----------------------------------------
+  // -- grimmory_delete_metadata_values ---------------------------------------
 
   server.registerTool(
     'grimmory_delete_metadata_values',
     {
-      description: 'Delete specific metadata field values from books. ⚠️ DESTRUCTIVE — permanently removes metadata field values',
+      description:
+        'Delete metadata values from every book in every library, for example a tag or a genre nobody should have. ' +
+        'This cannot be undone, and Grimmory applies it to locked fields too. To clear fields of chosen books, use ' +
+        `grimmory_bulk_edit_metadata instead. ${FILE_NOTE} ` +
+        `${BULK_PERMISSION} ${RETRY_NOTE}`,
       inputSchema: DeleteMetadataValuesInputSchema,
-      annotations: DESTRUCTIVE_ANNOTATIONS,
+      annotations: writeHints({ destructive: true, idempotent: true }),
     },
-    async (args) => {
-      const { bookIds, fields, response_format } = args;
-
-      const result = await client.post('metadata/manage/delete', { bookIds, fields });
-
-      if (!result.success) {
-        return formatter.formatError(result.error);
-      }
-
-      return formatter.format(result.data, response_format, { title: 'Metadata Values Deleted' });
+    async (args, extra) => {
+      const refusal = await autoMoveRefusal(client, extra.signal);
+      if (refusal) return formatter.formatError(refusal);
+      const body: DeleteMetadataRequest = { metadataType: args.metadataType, valuesToDelete: args.valuesToDelete };
+      const result = await client.post<void>('books/metadata/manage/delete', body, {
+        signal: extra.signal,
+        timeoutMs: client.config.longTimeoutMs,
+      });
+      if (!result.success) return failure(formatter, result);
+      return formatter.text(
+        `Deleted ${args.valuesToDelete.map((v) => `"${v}"`).join(', ')} (${args.metadataType}) from every book.`,
+      );
     },
   );
 
-  // -- grimmory_prospective_metadata ------------------------------------------
+  // -- grimmory_prospective_metadata -----------------------------------------
 
   server.registerTool(
     'grimmory_prospective_metadata',
     {
-      description: 'Preview potential metadata matches for a book before applying (SSE streaming endpoint, returns aggregated results)',
+      description:
+        'Ask metadata providers (Google, Open Library, Amazon, Goodreads and others) what they know about a book, ' +
+        "without changing it. Searches by the book's own title, author and ISBN unless others are given. " +
+        `A provider that is disabled or fails returns nothing. ${EDIT_PERMISSION}`,
       inputSchema: ProspectiveMetadataInputSchema,
-      annotations: READ_ONLY_ANNOTATIONS,
+      annotations: READ_ONLY_EXTERNAL,
     },
-    async (args) => {
-      const { bookId, response_format } = args;
-
-      const result = await client.sseGet(`books/${bookId}/metadata/prospective`);
-
-      if (!result.success) {
-        return formatter.formatError(result.error);
+    async (args, extra) => {
+      let providers: string[] | undefined = args.providers;
+      if (!providers) {
+        const list = await client.get<MetadataProviderStatus[]>('metadata/providers', undefined, { signal: extra.signal });
+        if (!list.success) return failure(formatter, list);
+        providers = asArray(list.data)
+          .filter((provider) => provider.enabled && provider.name)
+          .map((provider) => provider.name as string);
+        if (providers.length === 0) {
+          return formatter.formatError('No metadata provider is enabled in Grimmory.');
+        }
       }
-
-      return formatter.format(result.data, response_format, { title: 'Prospective Metadata' });
+      const body: Record<string, unknown> = { providers };
+      if (args.isbn) body.isbn = args.isbn;
+      if (args.title) body.title = args.title;
+      if (args.author) body.author = args.author;
+      const result = await client.ssePost<BookMetadata>(apiPath`books/${args.bookId}/metadata/prospective`, body, {
+        signal: extra.signal,
+      });
+      if (!result.success) return failure(formatter, result, { notFound: `No book with ID ${args.bookId}` });
+      const { events, complete, malformed } = result.data;
+      const notes = [
+        `Providers asked: ${providers.join(', ')}.`,
+        complete ? undefined : 'The search was cut short by the time limit; these are the results received so far.',
+        malformed > 0 ? `${malformed} unreadable result(s) were skipped.` : undefined,
+      ].filter(Boolean);
+      return formatter.formatMetadataList(events, args.response_format, `Provider results for book ${args.bookId}`, notes.join(' '));
     },
   );
 }

@@ -16,8 +16,8 @@ import {
   GetSidecarStatusInputSchema,
   ImportSidecarInputSchema,
 } from '../schemas/index.js';
-import type { AppSettingsSubset, Library, SidecarMetadata } from '../types.js';
-import { autoMoveRefusal, failure, READ_ONLY, RETRY_NOTE, type ToolServer, writeHints } from './common.js';
+import type { AppSettingsSubset, Book, Library, SidecarMetadata } from '../types.js';
+import { failure, fileChangeRefusal, READ_ONLY, RETRY_NOTE, type ToolServer, writeHints } from './common.js';
 
 const EDIT_PERMISSION = 'Needs the "Edit Single Metadata" permission or admin.';
 const SIDECAR_SETTING = '"Enable Sidecar JSON", under "Sidecar JSON Files" in the Metadata Persistence settings';
@@ -138,13 +138,16 @@ export function registerSidecarTools(server: ToolServer, client: GrimmoryClient,
     {
       description:
         "Read a book's sidecar file from disk into Grimmory, replacing the book's metadata with it (locked fields " +
-        'stay). Grimmory may then rename the file; while "Auto-Move Files on Metadata Update" is on, this tool ' +
-        `refuses to run. ${EDIT_PERMISSION} ${RETRY_NOTE}`,
+        'stay). Depending on its settings, Grimmory then writes the metadata into the book file. Refused while ' +
+        '"Auto-Move Files on Metadata Update" is on, and for a .cbr or .cb7 comic while "Write Metadata to CBX" is ' +
+        `on: Grimmory would move or convert the file and could replace another file. ${EDIT_PERMISSION} ${RETRY_NOTE}`,
       inputSchema: ImportSidecarInputSchema,
       annotations: writeHints({ destructive: true, idempotent: true }),
     },
     async (args, extra) => {
-      const refusal = await autoMoveRefusal(client, extra.signal);
+      const book = await client.get<Book>(apiPath`books/${args.bookId}`, undefined, { signal: extra.signal });
+      if (!book.success) return failure(formatter, book, { notFound: `No book with ID ${args.bookId}` });
+      const refusal = await fileChangeRefusal(client, extra.signal, [{ ...book.data, id: args.bookId }]);
       if (refusal) return formatter.formatError(refusal);
       const result = await client.post<{ message?: string }>(apiPath`books/${args.bookId}/sidecar/import`, {}, {
         signal: extra.signal,
@@ -193,15 +196,22 @@ export function registerSidecarTools(server: ToolServer, client: GrimmoryClient,
     {
       description:
         'Read the sidecar file of every book in a library into Grimmory, replacing their metadata. Runs as one long ' +
-        'job in Grimmory, which goes on even if this call is cancelled. While "Auto-Move Files on Metadata Update" is ' +
-        `on, this tool refuses to run. ${EDIT_PERMISSION} ${RETRY_NOTE}`,
+        'job in Grimmory, which goes on even if this call is cancelled. Depending on its settings, Grimmory then ' +
+        'writes the metadata into the book files. Refused while "Auto-Move Files on Metadata Update" is on, and for a ' +
+        'library with comics while "Write Metadata to CBX" is on: Grimmory would move or convert files and could ' +
+        `replace other files. ${EDIT_PERMISSION} ${RETRY_NOTE}`,
       inputSchema: BulkImportSidecarInputSchema,
       annotations: writeHints({ destructive: true, idempotent: true }),
     },
     async (args, extra) => {
       const library = await checkLibrary(args.libraryId, extra.signal);
       if (!library.ok) return library.response;
-      const refusal = await autoMoveRefusal(client, extra.signal);
+      // The counts do not tell .cbz files from .cbr and .cb7 ones, so any comic counts.
+      const counts = await client.get<Record<string, number>>(apiPath`libraries/${args.libraryId}/format-counts`, undefined, {
+        signal: extra.signal,
+      });
+      const comics = !counts.success || (counts.data?.CBX ?? 0) > 0;
+      const refusal = await fileChangeRefusal(client, extra.signal, comics ? 'any' : []);
       if (refusal) return formatter.formatError(refusal);
       const result = await client.post<{ message?: string; imported?: number }>(
         apiPath`libraries/${args.libraryId}/sidecar/import-all`,

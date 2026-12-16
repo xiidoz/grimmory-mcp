@@ -160,7 +160,10 @@ export const LOCK_FIELDS = [
 /** Alias Grimmory maps to coverLocked (service/metadata/BookMetadataService.java). */
 export const LOCK_FIELD_ALIASES = ['thumbnailLocked'] as const;
 
-/** model/MetadataClearFlags.java: the 49 fields PUT /books/{id}/metadata can clear. */
+/**
+ * model/MetadataClearFlags.java: the fields PUT /books/{id}/metadata can clear. Its cover and audiobookCover flags
+ * are left out: Grimmory v3.6.0 never reads them.
+ */
 export const CLEAR_FLAGS = [
   'title',
   'subtitle',
@@ -204,8 +207,6 @@ export const CLEAR_FLAGS = [
   'categories',
   'moods',
   'tags',
-  'cover',
-  'audiobookCover',
   'reviews',
   'narrator',
   'abridged',

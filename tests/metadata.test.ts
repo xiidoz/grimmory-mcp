@@ -3,18 +3,30 @@
 // ============================================================================
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { apiError, createHarness, empty, eventStream, type Harness } from "./helpers/fake-grimmory.js";
+import { apiError, createHarness, empty, eventStream, json, type Harness } from "./helpers/fake-grimmory.js";
 import { createBook } from "./helpers/factories.js";
 import { CLEAR_FLAGS, LOCK_FIELDS } from "../src/enums.js";
 import { BULK_EDIT_FIELDS, EditableMetadataSchema } from "../src/schemas/index.js";
+import { convertsToCbz } from "../src/tools/common.js";
 import { lockedFields } from "../src/tools/metadata.js";
 import type { Book } from "../src/types.js";
 
 let h: Harness;
 
-/** Grimmory's settings with auto-move on or off. */
-function settings(autoMove: boolean) {
-  return { metadataPersistenceSettings: { moveFilesToLibraryPattern: autoMove, saveToOriginalFile: {} } };
+/** Grimmory's settings with auto-move and "Write Metadata to CBX" on or off. */
+function settings(autoMove: boolean, writeCbx = false) {
+  return {
+    metadataPersistenceSettings: { moveFilesToLibraryPattern: autoMove, saveToOriginalFile: { cbx: { enabled: writeCbx } } },
+  };
+}
+
+/** A comic book stored in a file with this extension. */
+function comic(id: number, extension: string): Book {
+  const book = createBook({ id });
+  return {
+    ...book,
+    primaryFile: { ...book.primaryFile, fileName: `Little Nemo ${id}.${extension}`, bookType: "CBX", extension },
+  };
 }
 
 function lockedBook(id: number, locks: Record<string, boolean>): Book {
@@ -98,12 +110,12 @@ describe("grimmory_update_book_metadata", () => {
   });
 
   it("refuses locked fields, which Grimmory would overwrite", async () => {
-    h.fake.on("GET", "/api/v1/books/1", lockedBook(1, { titleLocked: true, coverLocked: true }));
+    h.fake.on("GET", "/api/v1/books/1", lockedBook(1, { titleLocked: true, subtitleLocked: true }));
 
-    const result = await h.call("grimmory_update_book_metadata", { bookId: 1, metadata: { title: "X" }, clear: ["cover"] });
+    const result = await h.call("grimmory_update_book_metadata", { bookId: 1, metadata: { title: "X" }, clear: ["subtitle"] });
 
     expect(result.isError).toBe(true);
-    expect(result.text).toContain("locked: title, cover");
+    expect(result.text).toContain("locked: title, subtitle");
     expect(h.fake.find("PUT", "/api/v1/books/1/metadata")).toBeUndefined();
   });
 
@@ -218,23 +230,45 @@ describe("locks", () => {
     }
   });
 
-  it("grimmory_toggle_all_locks sends bookIds and the LOCK value", async () => {
+  it("grimmory_toggle_all_locks reads the books, then sends bookIds and the LOCK value", async () => {
+    h.fake.on("GET", /^\/api\/v1\/books\/(1|2)$/, (request) => json(createBook({ id: Number(request.path.split("/").pop()) })));
     h.fake.on("PUT", "/api/v1/books/metadata/toggle-all-lock", [{ bookId: 1 }, { bookId: 2 }]);
 
     const result = await h.call("grimmory_toggle_all_locks", { bookIds: [1, 2], locked: true });
 
-    expect(h.fake.single().body).toEqual({ bookIds: [1, 2], lock: "LOCK" });
-    expect(result.text).toContain("Locked all metadata fields of 2 book(s)");
+    expect(h.fake.find("PUT", "/api/v1/books/metadata/toggle-all-lock")!.body).toEqual({ bookIds: [1, 2], lock: "LOCK" });
+    expect(result.text).toBe("Locked all metadata fields of 2 book(s): 1, 2.");
   });
 
   it("grimmory_toggle_field_locks sends a field map and accepts Grimmory's empty 200", async () => {
+    h.fake.on("GET", "/api/v1/books/1", createBook());
     h.fake.on("PUT", "/api/v1/books/metadata/toggle-field-locks", () => empty());
 
     const result = await h.call("grimmory_toggle_field_locks", { bookIds: [1], fields: ["titleLocked", "thumbnailLocked"], locked: false });
 
     expect(result.isError).toBe(false);
-    expect(h.fake.single().body).toEqual({ bookIds: [1], fieldActions: { titleLocked: "UNLOCK", thumbnailLocked: "UNLOCK" } });
+    expect(h.fake.find("PUT", "/api/v1/books/metadata/toggle-field-locks")!.body).toEqual({
+      bookIds: [1],
+      fieldActions: { titleLocked: "UNLOCK", thumbnailLocked: "UNLOCK" },
+    });
   });
+
+  it.each([
+    ["grimmory_toggle_all_locks", {}],
+    ["grimmory_toggle_field_locks", { fields: ["titleLocked"] }],
+  ])(
+    "%s refuses books that are missing or not visible, which Grimmory would skip without an error",
+    async (tool, extraArgs) => {
+      h.fake.on("GET", "/api/v1/books/1", createBook());
+      h.fake.on("GET", "/api/v1/books/99", apiError(404, "Book not found with ID: 99"));
+
+      const result = await h.call(tool, { bookIds: [1, 99], locked: true, ...extraArgs });
+
+      expect(result.isError).toBe(true);
+      expect(result.text).toContain("not visible to this account: 99");
+      expect(h.fake.apiRequests.every((r) => r.method === "GET")).toBe(true);
+    },
+  );
 
   it("grimmory_toggle_field_locks refuses names Grimmory fails on", async () => {
     for (const field of ["externalUrlLocked", "allMetadataLocked", "abridged"]) {
@@ -330,10 +364,18 @@ describe("metadata reads", () => {
       { provider: "OpenLibrary", title: "Pride & Prejudice" },
     ]));
 
+    h.fake.on("GET", "/api/v1/books/1", createBook({ metadata: { ...createBook().metadata, isbn10: "0141439513" } }));
+
     const result = await h.call("grimmory_prospective_metadata", { bookId: 1 });
 
+    // Grimmory does not fill in the book's own terms, so the server sends them as the web app does.
     const post = h.fake.find("POST", "/api/v1/books/1/metadata/prospective")!;
-    expect(post.body).toEqual({ providers: ["Google", "OpenLibrary"] });
+    expect(post.body).toEqual({
+      providers: ["Google", "OpenLibrary"],
+      title: "Pride and Prejudice",
+      author: "Jane Austen",
+      isbn: "0141439513",
+    });
     expect(post.headers.get("accept")).toBe("text/event-stream");
     expect(result.json().content).toHaveLength(2);
   });
@@ -344,5 +386,85 @@ describe("metadata reads", () => {
     await h.call("grimmory_prospective_metadata", { bookId: 1, providers: ["Hardcover"], title: "Emma", author: "Jane Austen" });
 
     expect(h.fake.single().body).toEqual({ providers: ["Hardcover"], title: "Emma", author: "Jane Austen" });
+  });
+});
+
+describe('"Write Metadata to CBX"', () => {
+  it.each([
+    ["cbr", true],
+    ["CB7", true],
+    ["cbz", false],
+    ["epub", false],
+  ])("a .%s file is converted: %s", (extension, converted) => {
+    expect(convertsToCbz(comic(1, extension))).toBe(converted);
+  });
+
+  it("grimmory_update_book_metadata refuses a .cb7 comic while Grimmory writes into comics", async () => {
+    h.fake.on("GET", "/api/v1/settings", settings(false, true));
+    h.fake.on("GET", "/api/v1/books/8", comic(8, "cb7"));
+
+    const result = await h.call("grimmory_update_book_metadata", { bookId: 8, metadata: { subtitle: "edited" } });
+
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain("book 8 is a .cbr or .cb7 comic");
+    expect(h.fake.find("PUT", "/api/v1/books/8/metadata")).toBeUndefined();
+  });
+
+  it("grimmory_update_book_metadata goes ahead for a .cbz comic, which Grimmory writes in place", async () => {
+    h.fake.on("GET", "/api/v1/settings", settings(false, true));
+    h.fake.on("GET", "/api/v1/books/8", comic(8, "cbz"));
+    h.fake.on("PUT", "/api/v1/books/8/metadata", { title: "Little Nemo", subtitle: "edited" });
+
+    const result = await h.call("grimmory_update_book_metadata", { bookId: 8, metadata: { subtitle: "edited" } });
+
+    expect(result.isError).toBe(false);
+  });
+
+  it("grimmory_bulk_edit_metadata names the comics Grimmory would convert", async () => {
+    h.fake.on("GET", "/api/v1/settings", settings(false, true));
+    h.fake.on("GET", /^\/api\/v1\/books\/\d+$/, (request) => {
+      const id = Number(request.path.split("/").pop());
+      return json(id === 1 ? createBook() : comic(id, id === 2 ? "cbr" : "cb7"));
+    });
+
+    const result = await h.call("grimmory_bulk_edit_metadata", { bookIds: [1, 2, 3], tags: ["Comic Strip"] });
+
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain("book 2, book 3 are .cbr or .cb7 comics");
+    expect(h.fake.find("PUT", "/api/v1/books/bulk-edit-metadata")).toBeUndefined();
+  });
+
+  it.each([
+    ["grimmory_consolidate_metadata", { metadataType: "tags", targetValue: "Classic", valuesToMerge: ["classics"] }, "consolidate"],
+    ["grimmory_delete_metadata_values", { metadataType: "tags", valuesToDelete: ["Comic Strip"] }, "delete"],
+  ])("%s refuses while Grimmory writes into comics, whatever the books", async (tool, args, route) => {
+    h.fake.on("GET", "/api/v1/settings", settings(false, true));
+
+    const result = await h.call(tool, args);
+
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain('"Write Metadata to CBX"');
+    expect(h.fake.find("POST", `/api/v1/books/metadata/manage/${route}`)).toBeUndefined();
+  });
+});
+
+describe("metadata input", () => {
+  it("refuses an empty list, which Grimmory would ignore, and points to clear", async () => {
+    for (const [tool, args] of [
+      ["grimmory_update_book_metadata", { bookId: 1, metadata: { tags: [] } }],
+      ["grimmory_bulk_edit_metadata", { bookIds: [1], tags: [] }],
+    ] as const) {
+      const result = await h.call(tool, args);
+      expect(result.isError).toBe(true);
+      expect(result.text).toContain("to empty it, name it in clear");
+    }
+    expect(h.fake.apiRequests).toHaveLength(0);
+  });
+
+  it("does not offer the cover clear flags, which Grimmory ignores", async () => {
+    expect(CLEAR_FLAGS).not.toContain("cover");
+    const result = await h.call("grimmory_update_book_metadata", { bookId: 1, clear: ["cover"] });
+    expect(result.isError).toBe(true);
+    expect(h.fake.apiRequests).toHaveLength(0);
   });
 });

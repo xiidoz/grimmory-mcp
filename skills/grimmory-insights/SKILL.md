@@ -1,34 +1,44 @@
 ---
-description: ALWAYS use this skill when the user mentions reading statistics, book recommendations, reviews, or their reading notebook. Triggers on: library stats, reading analytics, book suggestions, what to read next, review management, external reviews, notebook entries, books with notes, reading history, rating distributions, reading habits.
+description: ALWAYS use this skill when the user mentions reading statistics, book recommendations, reviews, or their reading notebook. Triggers on: library stats, reading analytics, book suggestions, similar books, what to read next, review management, external reviews, notebook entries, highlights, bookmarks, books with notes, reading history, rating distributions, reading habits.
 ---
 
 # Grimmory Insights & Recommendations
 
-Access reading analytics, personalized recommendations, reviews, and your reading notebook with all notes and highlights.
+Access reading analytics, recommendations of similar books, reviews, and your reading notebook with all notes and highlights.
 
 ## Available Tools
 
-### Statistics & Dashboard
+### Statistics
 
-- **grimmory_get_stats** - Get library statistics
-  - Returns: book counts, read status breakdown, rating distribution (1-5 stars), library/shelf counts
+- **grimmory_get_stats** - Get your reading statistics
+  - Returns: books per read status, books per personal rating (1-10), and the progress at which unfinished books were left
+  - Has no dates: for a period such as "this year", list books with grimmory_list_books (sort "dateFinished", dir "desc") and count
+  - Has no average rating: work it out from the rating rows (divide by 2 for stars)
+  - Needs the "View User Reading Statistics" permission or admin
 
 ### Recommendations
 
-- **grimmory_get_recommendations** - Get personalized book recommendations based on reading history and ratings
-  - Supports pagination (page, size) and sorting
+- **grimmory_get_similar_books** - Get books from the library that Grimmory finds similar to one book
+  - Requires bookId; limit 1-25 (default 10)
+  - Works from one book, not from your reading history or ratings
+  - For "what should I read next?", pick a book the user rated highly or finished recently (grimmory_list_books, sort "personalRating" or "dateFinished", dir "desc"), then skip results already READ
+  - grimmory_get_recommendations is an old name for this tool and will be removed; use grimmory_get_similar_books
 
 ### Reviews Management
 
-- **grimmory_list_reviews** - List reviews for a specific book (requires bookId)
-- **grimmory_refresh_reviews** - Refresh reviews from external sources (Goodreads, etc.)
+These are reviews Grimmory stored from metadata providers such as Goodreads or Amazon, not your own.
+
+- **grimmory_list_reviews** - List reviews for a specific book (requires bookId; no paging)
+- **grimmory_refresh_reviews** - Delete the stored reviews and download them again from external sources (Goodreads, etc.)
 - **grimmory_delete_review** - Delete a specific review by ID
 - **grimmory_delete_all_book_reviews** - Delete all reviews for a book
 
 ### Notebook
 
-- **grimmory_get_notebook** - Get books with notes/highlights
-  - Optional libraryId filter, pagination, and search
+- **grimmory_get_notebook** - Get your highlights, notes and bookmarks made in Grimmory's reader, newest first
+  - Optional bookId, types (HIGHLIGHT, NOTE, BOOKMARK), search and pagination
+  - No library filter
+  - Book notes from grimmory_create_note are not included; use grimmory_list_notes
 
 ## Common Use Cases
 
@@ -47,6 +57,7 @@ Access reading analytics, personalized recommendations, reviews, and your readin
 "What should I read next?"
 "Show me recommendations"
 "Get book suggestions similar to what I've enjoyed"
+"Find books similar to 'Dune'"
 ```
 
 ### Reviews
@@ -63,7 +74,7 @@ Access reading analytics, personalized recommendations, reviews, and your readin
 "Which books have I taken notes on?"
 "List all books with highlights"
 "Search my notebook for 'philosophy'"
-"Show notebook entries from my main library"
+"Show my highlights from 'Dune'"
 ```
 
 ## Read Status Values
@@ -84,4 +95,4 @@ All tools support JSON (default) or Markdown via `response_format: "markdown"`.
 ## Related Skills
 
 - Use **grimmory-library** to navigate to recommended books
-- Use **grimmory-reading** to update ratings (improves recommendations) and manage notes
+- Use **grimmory-reading** to update ratings and manage notes

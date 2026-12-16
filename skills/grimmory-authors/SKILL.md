@@ -1,13 +1,15 @@
 ---
 name: grimmory-authors
-description: Use for managing authors in Grimmory - search authors, update information, match with metadata providers, manage photos, and organize author metadata. Trigger when the user mentions authors, wants to find author information, update author details, search for author photos, or match authors with external metadata sources like Goodreads or OpenLibrary.
+description: Use for managing authors in Grimmory - search authors, update information, match with metadata providers, manage photos, and organize author metadata. Trigger when the user mentions authors, wants to find author information, update author details, search for author photos, or match authors with external metadata sources (Grimmory matches authors with Audible).
 ---
 
 # Grimmory Author Management
 
-Manage authors in Grimmory: search, update, match with metadata providers, and manage photos.
+Manage authors in Grimmory: search, update, match with author data from Audible, and manage photos.
 
 ## Available Tools
+
+grimmory_match_author, grimmory_unmatch_authors, grimmory_auto_match_authors, grimmory_set_author_photo_url and grimmory_delete_authors are opt-in: they must be named in `GRIMMORY_MCP_ENABLE_TOOLS`, otherwise they are missing from the tool list.
 
 ### Author Discovery
 
@@ -15,32 +17,34 @@ Manage authors in Grimmory: search, update, match with metadata providers, and m
 
 - **grimmory_get_author** - Get detailed information about an author
 
-- **grimmory_find_author_by_name** - Search for an author by name (case-insensitive partial matching)
+- **grimmory_find_author_by_name** - Find an author by exact name (case is ignored). For part of a name, use grimmory_list_authors with search.
 
-- **grimmory_get_book_authors** - Get all authors associated with a book
+- **grimmory_get_book_authors** - Get the names of a book's authors
 ### Author Updates
 
-- **grimmory_update_author** - Update author name and description
+- **grimmory_update_author** - Update author name, description and ASIN. Renaming changes the author of every linked book.
 
-- **grimmory_delete_authors** - Delete one or more authors (DESTRUCTIVE). Only use if author has no associated books.
+- **grimmory_delete_authors** - Delete one or more authors (DESTRUCTIVE). This also removes them from every book they are linked to. To fold a duplicate into the right author, use grimmory_consolidate_metadata (metadataType "authors", see **grimmory-metadata**) instead.
 
 ### Metadata Matching
 
-- **grimmory_search_author_metadata** - Search external sources (Google Books, Open Library) for author info
+Matching replaces the author's description, ASIN and photo, except fields that are locked.
 
-- **grimmory_match_author** - Manually link author to metadata provider (google-books, open-library, etc.)
+- **grimmory_search_author_metadata** - Search Audible (through Audnexus) for author data; returns candidates with their ASIN
 
-- **grimmory_quick_match_author** - Automatically find and apply best metadata match
+- **grimmory_match_author** - Manually link an author to an Audible author ASIN from grimmory_search_author_metadata
 
-- **grimmory_auto_match_authors** - Bulk auto-match all unmatched authors
+- **grimmory_quick_match_author** - Search Audible for the author's name and apply the first result; it can be the wrong person
 
-- **grimmory_unmatch_authors** - Remove metadata provider associations (use when match is incorrect)
+- **grimmory_auto_match_authors** - Auto-match the given authors (authorIds, at most 25 per call) with their first Audible result. To match all unmatched authors, list authors first and take those without an ASIN.
+
+- **grimmory_unmatch_authors** - Remove the matched Audible data: ASIN, description and photo (use when match is incorrect)
 
 ### Author Photos
 
-- **grimmory_search_author_photos** - Search for author photos from metadata providers
+- **grimmory_search_author_photos** - Search the web for author photos (DuckDuckGo image search, through Grimmory); returns image URLs
 
-- **grimmory_set_author_photo_url** - Set author photo via URL
+- **grimmory_set_author_photo_url** - Set author photo via URL. Refused when the photo is locked.
 
 ## Common Use Cases
 
@@ -62,7 +66,7 @@ Manage authors in Grimmory: search, update, match with metadata providers, and m
 ### Metadata Matching
 ```
 "Search for metadata for author 303"
-"Match author 404 to Google Books entry GB-ABC123"
+"Match author 404 to Audible ASIN B00ABC1234"
 "Auto-match all unmatched authors"
 "This author is matched to the wrong person - unmatch them"
 "Quick match author 505"
@@ -77,19 +81,18 @@ Manage authors in Grimmory: search, update, match with metadata providers, and m
 
 ## Metadata Providers
 
-- **google-books** - Google Books API
-- **open-library** - Open Library (Internet Archive)
-- **goodreads** - Goodreads (if configured)
-- **comicvine** - Comic Vine (for comics)
+- **Audible** (through Audnexus) - the source for author matching. The region input picks the Audible store: "us" (default), "uk", "de", "fr" and others; grimmory_auto_match_authors always uses "us"
+- **DuckDuckGo image search** - used by grimmory_search_author_photos
+- Google Books, Open Library, Goodreads and Comic Vine are book metadata providers (see **grimmory-metadata**), not author sources
 
 ## Best Practices
 
 ### Author Matching
 1. Search metadata first to see available options
 2. Use quick_match for clear cases
-3. Use manual match when you know the exact provider ID
+3. Use manual match when you know the exact ASIN
 4. Unmatch if the automatic match is wrong
-5. Run auto-match periodically for new authors
+5. Run auto-match periodically for new authors, at most 25 per call
 
 ### Name Consistency
 - Use consistent naming (e.g., "J.R.R. Tolkien" vs "Tolkien, J.R.R.")
@@ -98,7 +101,7 @@ Manage authors in Grimmory: search, update, match with metadata providers, and m
 
 ### Photo Guidelines
 - Prefer provider photos for consistency
-- Ensure URLs are permanent (avoid temporary hosting)
+- Grimmory downloads the image when the tool runs, so the URL must be reachable from the Grimmory server
 - Use photos that clearly show the author's face
 - Respect copyright when using custom URLs
 
@@ -109,5 +112,5 @@ Manage authors in Grimmory: search, update, match with metadata providers, and m
 
 ## Related Skills
 
-- Use **grimmory-library** to find book and author IDs
+- Use **grimmory-library** to find book IDs
 - Use **grimmory-metadata** for book-level metadata operations

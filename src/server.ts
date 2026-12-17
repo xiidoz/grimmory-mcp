@@ -17,6 +17,11 @@ import { registerShelfTools } from './tools/shelves.js';
 import { registerSidecarTools } from './tools/sidecar.js';
 import { registerStatsTools } from './tools/stats.js';
 
+/**
+ * The name and version the server reports to clients: package.json's. They are written out rather than read at run
+ * time, so that the library works wherever it is copied or bundled to; tests/server.test.ts and the smoke test check
+ * that they match package.json, and the release workflow checks the tag against it.
+ */
 export const SERVER_NAME = 'grimmory-mcp-server';
 export const SERVER_VERSION = '0.1.0';
 

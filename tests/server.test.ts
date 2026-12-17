@@ -3,8 +3,10 @@
 // (fetch is stubbed; no Grimmory is contacted)
 // ============================================================================
 
+import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
 import { createHarness, type Harness } from "./helpers/fake-grimmory.js";
+import { SERVER_NAME, SERVER_VERSION } from "../src/server.js";
 import { OPT_IN_TOOLS, parseEnabledTools } from "../src/tools/common.js";
 
 let h: Harness | undefined;
@@ -27,6 +29,16 @@ const READ_ONLY = [
 async function listTools(harness: Harness) {
   return (await harness.mcp.listTools()).tools;
 }
+
+describe("server info", () => {
+  it("reports the name and version in package.json", () => {
+    const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as {
+      name: string;
+      version: string;
+    };
+    expect({ name: SERVER_NAME, version: SERVER_VERSION }).toEqual({ name: pkg.name, version: pkg.version });
+  });
+});
 
 describe("opt-in gate", () => {
   it("lists no opt-in write tool unless it is enabled", async () => {

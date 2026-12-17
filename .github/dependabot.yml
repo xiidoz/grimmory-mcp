@@ -1,0 +1,55 @@
+version: 2
+
+# The commit messages follow Conventional Commits like all others (see CONTRIBUTING.md); the type decides whether
+# an update leads to a release. "include: scope" adds (deps) or (deps-dev).
+updates:
+  # The MCP SDK and zod ship with the server, so their updates are released as a patch version ("fix"); the
+  # development tools are not released ("build").
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: fix
+      prefix-development: build
+      include: scope
+    groups:
+      modelcontextprotocol:
+        patterns:
+          - '@modelcontextprotocol/*'
+      dev-dependencies:
+        dependency-type: development
+        update-types:
+          - minor
+          - patch
+    ignore:
+      # Node.js 24 is the oldest supported version, and the types follow it.
+      - dependency-name: '@types/node'
+        update-types: ['version-update:semver-major']
+
+  # Workflows only: no release.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: ci
+      include: scope
+    groups:
+      github-actions:
+        patterns:
+          - '*'
+
+  # The Node.js base image in the Dockerfile. The base image is part of what is shipped, so an update of it is
+  # released as a patch version ("fix"). A new major is taken by hand, LTS lines only, together with .node-version
+  # and the matrix in ci.yml.
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: fix
+      include: scope
+    ignore:
+      - dependency-name: node
+        update-types: ['version-update:semver-major']

@@ -2,64 +2,49 @@
 // Grimmory MCP Server — Book Tools
 // ============================================================================
 
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { GrimmoryClient } from '../services/grimmory-client.js';
-import { ResponseFormatter } from '../services/response-formatter.js';
-import { ListBooksInputSchema, GetBookInputSchema } from '../schemas/index.js';
-import type { Book, Page } from '../types.js';
+import type { GrimmoryClient } from '../services/grimmory-client.js';
+import { apiPath } from '../services/grimmory-client.js';
+import type { ResponseFormatter } from '../services/response-formatter.js';
+import { GetBookInputSchema, ListBooksInputSchema } from '../schemas/index.js';
+import type { Book, BrowsePage } from '../types.js';
+import { failure, READ_ONLY, type ToolServer } from './common.js';
 
-// ---------------------------------------------------------------------------
-// Annotations
-// ---------------------------------------------------------------------------
-
-const BOOK_TOOL_ANNOTATIONS = {
-  readOnlyHint: true,
-  destructiveHint: false,
-  idempotentHint: true,
-  openWorldHint: false,
-} as const;
-
-// ---------------------------------------------------------------------------
-// Registration
-// ---------------------------------------------------------------------------
+/** Grimmory's sort parameter: the key, with `-` in front for descending. */
+export function sortParam(sort: string, dir: 'asc' | 'desc'): string {
+  return dir === 'desc' ? `-${sort}` : sort;
+}
 
 /**
  * Register all book-related tools on the MCP server.
- *
- * @param server   — The MCP server instance.
- * @param client   — Authenticated Grimmory API client.
- * @param formatter — Response formatter for JSON / Markdown output.
  */
-export function registerBookTools(
-  server: McpServer,
-  client: GrimmoryClient,
-  formatter: ResponseFormatter,
-): void {
+export function registerBookTools(server: ToolServer, client: GrimmoryClient, formatter: ResponseFormatter): void {
   // -- grimmory_list_books --------------------------------------------------
 
   server.registerTool(
     'grimmory_list_books',
     {
-      description: 'List books with pagination and optional filters',
+      description:
+        'List or search the books this account can see, one page at a time. Optionally limit to one library ' +
+        'or search by text; sort by any of Grimmory\'s sort keys. Returns a short summary per book with its ID; ' +
+        'use grimmory_get_book for the full record.',
       inputSchema: ListBooksInputSchema,
-      annotations: BOOK_TOOL_ANNOTATIONS,
+      annotations: READ_ONLY,
     },
-    async (args) => {
-      const { response_format, libraryId, search, page, size, sort, dir } = args;
-
-      const params: Record<string, unknown> = { page, size };
-      if (sort) params.sort = sort;
-      if (dir) params.dir = dir;
-      if (libraryId) params.libraryId = libraryId;
-      if (search) params.search = search;
-
-      const result = await client.get<Page<Book>>('books', params);
-
-      if (!result.success) {
-        return formatter.formatError(result.error);
-      }
-
-      return formatter.formatBookList(result.data, response_format);
+    async (args, extra) => {
+      // Sending `sort` makes Grimmory use its browse mode, which pages in a defined order.
+      const result = await client.get<BrowsePage<Book>>(
+        'books/page',
+        {
+          page: args.page,
+          size: args.size,
+          sort: sortParam(args.sort, args.dir),
+          facet: args.libraryId !== undefined ? [`library:${args.libraryId}`] : undefined,
+          query: args.search,
+        },
+        { signal: extra.signal },
+      );
+      if (!result.success) return failure(formatter, result);
+      return formatter.formatBookPage(result.data, args.response_format, 'Books');
     },
   );
 
@@ -68,20 +53,18 @@ export function registerBookTools(
   server.registerTool(
     'grimmory_get_book',
     {
-      description: 'Get detailed information about a specific book',
+      description:
+        'Get the full record of one book: metadata with description, files, reading status, progress, ' +
+        'personal rating and shelves.',
       inputSchema: GetBookInputSchema,
-      annotations: BOOK_TOOL_ANNOTATIONS,
+      annotations: READ_ONLY,
     },
-    async (args) => {
-      const { bookId, response_format } = args;
-
-      const result = await client.get<Book>(`books/${bookId}`);
-
+    async (args, extra) => {
+      const result = await client.get<Book>(apiPath`books/${args.bookId}`, { withDescription: true }, { signal: extra.signal });
       if (!result.success) {
-        return formatter.formatError(result.error);
+        return failure(formatter, result, { notFound: `No book with ID ${args.bookId}` });
       }
-
-      return formatter.formatBook(result.data, response_format);
+      return formatter.formatBook(result.data, args.response_format);
     },
   );
 }

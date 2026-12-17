@@ -18,14 +18,16 @@
     {
       "id": 2,
       "prompt": "Find authors matching 'Asimov'",
-      "expected_output": "Call grimmory_find_author_by_name with name: 'Asimov'",
+      "expected_output": "Call grimmory_list_authors with search: 'Asimov' (grimmory_find_author_by_name needs the exact full name)",
       "files": [],
       "assertions": [
         {
           "name": "searches_by_name",
-          "description": "Should use find_author_by_name",
-          "type": "tool_call",
-          "tool_name": "grimmory_find_author_by_name"
+          "description": "Should search with grimmory_list_authors, since 'Asimov' is only part of a name",
+          "type": "parameter_check",
+          "tool_name": "grimmory_list_authors",
+          "parameter": "search",
+          "contains": "Asimov"
         }
       ]
     },
@@ -75,14 +77,14 @@
     {
       "id": 6,
       "prompt": "Auto-match all unmatched authors in my library",
-      "expected_output": "Call grimmory_auto_match_authors",
+      "expected_output": "List authors with grimmory_list_authors, take those without an ASIN, then call grimmory_auto_match_authors with their authorIds, at most 25 per call",
       "files": [],
       "assertions": [
         {
           "name": "auto_matches_authors",
-          "description": "Should trigger auto-match for all authors",
-          "type": "tool_call",
-          "tool_name": "grimmory_auto_match_authors"
+          "description": "Should find the unmatched authors first, then auto-match them by ID",
+          "type": "sequence",
+          "tools": ["grimmory_list_authors", "grimmory_auto_match_authors"]
         }
       ]
     },

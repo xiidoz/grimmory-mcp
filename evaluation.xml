@@ -10,7 +10,7 @@
     <qa_pair id="1">
       <question>List all libraries in my Grimmory instance</question>
       <expected_tool>grimmory_list_libraries</expected_tool>
-      <expected_result>List of libraries with names, paths, and book counts</expected_result>
+      <expected_result>List of libraries with names, IDs, and folders</expected_result>
     </qa_pair>
     
     <qa_pair id="2">
@@ -20,7 +20,7 @@
     </qa_pair>
     
     <qa_pair id="3">
-      <question>Get details for book ID 550e8400-e29b-41d4-a716-446655440000</question>
+      <question>Get details for book ID 42</question>
       <expected_tool>grimmory_get_book</expected_tool>
       <expected_result>Book details including title, author, status, rating, description, and metadata</expected_result>
     </qa_pair>
@@ -52,7 +52,7 @@
     <qa_pair id="8">
       <question>Get my reading statistics and book counts</question>
       <expected_tool>grimmory_get_stats</expected_tool>
-      <expected_result>Dashboard statistics with book counts by status and rating distribution</expected_result>
+      <expected_result>Reading statistics with book counts by read status and by personal rating (1-10), and the progress where unfinished books were left</expected_result>
     </qa_pair>
     
     <qa_pair id="9">
@@ -62,9 +62,9 @@
     </qa_pair>
     
     <qa_pair id="10">
-      <question>Get book recommendations based on my reading history</question>
-      <expected_tool>grimmory_get_recommendations</expected_tool>
-      <expected_result>List of recommended books based on reading patterns</expected_result>
+      <question>Get book recommendations similar to book 42</question>
+      <expected_tool>grimmory_get_similar_books</expected_tool>
+      <expected_result>List of books Grimmory considers similar to the given book (10 by default)</expected_result>
     </qa_pair>
   </qa_pairs>
 </evaluation>

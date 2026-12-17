@@ -1,91 +1,54 @@
-/**
- * Grimmory MCP Server — Library Tools
- *
- * Tools for listing and retrieving libraries from the Grimmory API.
- */
+// ============================================================================
+// Grimmory MCP Server — Library Tools
+// ============================================================================
 
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import type { Page, Library } from '../types.js';
-import { GrimmoryClient } from '../services/grimmory-client.js';
-import { ResponseFormatter } from '../services/response-formatter.js';
-import {
-  ListLibrariesInputSchema,
-  GetLibraryInputSchema,
-} from '../schemas/index.js';
-import { logError } from '../utils.js';
-
-// ---------------------------------------------------------------------------
-// Registration
-// ---------------------------------------------------------------------------
+import type { GrimmoryClient } from '../services/grimmory-client.js';
+import { apiPath } from '../services/grimmory-client.js';
+import type { ResponseFormatter } from '../services/response-formatter.js';
+import { GetLibraryInputSchema, ListLibrariesInputSchema } from '../schemas/index.js';
+import type { Library } from '../types.js';
+import { asArray, failure, READ_ONLY, type ToolServer } from './common.js';
 
 /**
- * Register library-related tools on the MCP server.
+ * Register all library-related tools on the MCP server.
  */
-export function registerLibraryTools(
-  server: McpServer,
-  client: GrimmoryClient,
-  formatter: ResponseFormatter,
-): void {
-  // -- grimmory_list_libraries -----------------------------------------------
+export function registerLibraryTools(server: ToolServer, client: GrimmoryClient, formatter: ResponseFormatter): void {
+  // -- grimmory_list_libraries ----------------------------------------------
 
   server.registerTool(
     'grimmory_list_libraries',
     {
-      description: 'List all libraries in the Grimmory instance with optional pagination.',
+      description:
+        'List the libraries this account can see, with their IDs and folders. Admins see every library, ' +
+        'other accounts the libraries assigned to them.',
       inputSchema: ListLibrariesInputSchema,
-      annotations: {
-        readOnlyHint: true,
-        destructiveHint: false,
-        idempotentHint: true,
-        openWorldHint: false,
-      },
+      annotations: READ_ONLY,
     },
-    async (args) => {
-      const input = ListLibrariesInputSchema.parse(args);
-      const { response_format, ...pagination } = input;
-
-      const result = await client.get<Page<Library>>('libraries', {
-        page: pagination.page,
-        size: pagination.size,
-        sort: pagination.sort,
-        dir: pagination.dir,
-      });
-
-      if (!result.success) {
-        logError(`list_libraries failed: ${result.error}`);
-        return formatter.formatError(result.error);
-      }
-
-      return formatter.formatLibraryList(result.data, response_format);
+    async (args, extra) => {
+      const result = await client.get<Library[]>('libraries', undefined, { signal: extra.signal });
+      if (!result.success) return failure(formatter, result);
+      return formatter.formatLibraryList(asArray(result.data), args.response_format);
     },
   );
 
-  // -- grimmory_get_library --------------------------------------------------
+  // -- grimmory_get_library -------------------------------------------------
 
   server.registerTool(
     'grimmory_get_library',
     {
-      description: 'Get details for a specific library by its UUID.',
+      description: 'Get one library by its numeric ID: name, folders, allowed formats and settings.',
       inputSchema: GetLibraryInputSchema,
-      annotations: {
-        readOnlyHint: true,
-        destructiveHint: false,
-        idempotentHint: true,
-        openWorldHint: false,
-      },
+      annotations: READ_ONLY,
     },
-    async (args) => {
-      const input = GetLibraryInputSchema.parse(args);
-      const { libraryId, response_format } = input;
-
-      const result = await client.get<Library>(`libraries/${libraryId}`);
-
+    async (args, extra) => {
+      const result = await client.get<Library>(apiPath`libraries/${args.libraryId}`, undefined, { signal: extra.signal });
       if (!result.success) {
-        logError(`get_library failed: ${result.error}`);
-        return formatter.formatError(result.error);
+        return failure(formatter, result, {
+          notFound: `No library with ID ${args.libraryId}`,
+          forbidden: `Library ${args.libraryId} is not assigned to this account`,
+        });
       }
-
-      return formatter.formatLibrary(result.data, response_format);
+      return formatter.formatLibrary(result.data, args.response_format);
     },
   );
 }

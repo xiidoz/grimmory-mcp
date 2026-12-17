@@ -1,18 +1,28 @@
-import { stripHtml, truncateText } from '../utils.js';
+// ============================================================================
+// Grimmory MCP Server — Response formatting
+// ============================================================================
+//
+// JSON output is compact and never cut in the middle: lists lose items from
+// the end (and say how many), long strings are shortened. Markdown output is
+// built item by item in the same way.
+
+import { CHARACTER_LIMIT } from '../constants.js';
 import type {
+  AuthorDetails,
+  AuthorSummary,
   Book,
+  BookFile,
+  BookMetadata,
   BookNote,
   BookReview,
+  BrowsePage,
+  Distribution,
   Library,
-  Page,
+  NotebookEntry,
+  PagedModel,
   Shelf,
-  Author,
-  BooksSummary,
-  BookRecommendationLite,
-  RatingDistribution,
-  StatusDistribution,
-  SeriesEntry,
 } from '../types.js';
+import { fitItems, fitJson, stripHtml, truncateText } from '../utils.js';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -30,45 +40,114 @@ export interface FormattedResponse {
   [key: string]: unknown;
 }
 
+/** Paging facts shown with a list. */
+export interface PageInfo {
+  /** Zero-based page number. */
+  number: number;
+  size: number;
+  totalElements: number;
+  totalPages: number;
+}
+
+interface ListOptions<T> {
+  title: string;
+  /** One markdown block per item. */
+  markdown: (item: T) => string;
+  /** The JSON form of one item; defaults to the item itself. */
+  json?: (item: T) => unknown;
+  page?: PageInfo;
+  /** Extra lines under the title (markdown) or an extra `note` (JSON). */
+  note?: string;
+  empty?: string;
+}
+
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
 
-function stars(rating: number | null | undefined): string {
-  if (rating == null) return 'N/A';
-  const full = Math.round(rating);
-  return '★'.repeat(full) + '☆'.repeat(5 - full) + ` (${rating}/5)`;
+/** Personal ratings run from 1 to 10. */
+export function stars(rating: number | null | undefined): string {
+  if (rating == null || Number.isNaN(rating)) return 'not rated';
+  const full = Math.min(10, Math.max(0, Math.round(rating)));
+  return `${'★'.repeat(full)}${'☆'.repeat(10 - full)} ${rating}/10`;
 }
 
-function pct(progress: { percentage: number } | undefined | null): string | undefined {
-  return progress ? `${progress.percentage}%` : undefined;
+/** A book's title: Grimmory keeps it in the metadata, never in `Book.title`. */
+export function bookTitle(book: Book): string {
+  return book.metadata?.title || book.title || book.primaryFile?.fileName || `Book ${book.id ?? '?'}`;
 }
 
-function getProgress(book: Book): string | undefined {
-  return (
-    pct(book.epubProgress) ??
-    pct(book.pdfProgress) ??
-    pct(book.cbxProgress) ??
-    pct(book.audiobookProgress) ??
-    pct(book.koreaderProgress) ??
-    pct(book.koboProgress) ??
-    undefined
-  );
-}
-
-function metaLine(label: string, value: string | number | undefined | null): string | undefined {
-  if (value == null || value === '') return undefined;
-  return `- ${label}: ${value}`;
-}
-
-function formatPagination(page: Page<unknown>): string {
-  const lines = [
-    `Page ${page.page + 1} of ${page.totalPages}`,
-    `Showing ${page.content.length} of ${page.totalElements} items`,
+/** The reading progress Grimmory reports, as a percentage, or undefined. */
+export function bookProgress(book: Book): number | undefined {
+  const candidates = [
+    book.epubProgress,
+    book.pdfProgress,
+    book.cbxProgress,
+    book.audiobookProgress,
+    book.koreaderProgress,
+    book.koboProgress,
   ];
-  if (page.hasNext) lines.push('(next page available)');
-  if (page.hasPrevious) lines.push('(previous page available)');
-  return `---\n${lines.join(' | ')}`;
+  for (const progress of candidates) {
+    if (progress && typeof progress.percentage === 'number') return progress.percentage;
+  }
+  return undefined;
+}
+
+function seriesLabel(metadata: BookMetadata | undefined): string | undefined {
+  if (!metadata?.seriesName) return undefined;
+  return metadata.seriesNumber != null ? `${metadata.seriesName} #${metadata.seriesNumber}` : metadata.seriesName;
+}
+
+function fileLabel(file: BookFile | undefined): string | undefined {
+  if (!file) return undefined;
+  const parts = [file.bookType, file.fileName, file.fileSizeKb != null ? `${file.fileSizeKb} KB` : undefined];
+  const text = parts.filter(Boolean).join(', ');
+  return text || undefined;
+}
+
+function line(label: string, value: unknown): string | undefined {
+  if (value == null || value === '') return undefined;
+  if (Array.isArray(value)) return value.length ? `- **${label}:** ${value.join(', ')}` : undefined;
+  return `- **${label}:** ${String(value)}`;
+}
+
+function lines(...entries: Array<string | undefined | false>): string {
+  return entries.filter((entry): entry is string => typeof entry === 'string').join('\n');
+}
+
+function pageInfoFrom(page: { number: number; size: number; totalElements: number; totalPages: number }): PageInfo {
+  return { number: page.number, size: page.size, totalElements: page.totalElements, totalPages: page.totalPages };
+}
+
+/** Compact view of a book for lists. `get_book` returns the full record. */
+export function summariseBook(book: Book): Record<string, unknown> {
+  const m = book.metadata;
+  const summary: Record<string, unknown> = {
+    id: book.id,
+    title: bookTitle(book),
+    subtitle: m?.subtitle,
+    authors: m?.authors,
+    series: m?.seriesName ? { name: m.seriesName, number: m.seriesNumber } : undefined,
+    publishedDate: m?.publishedDate,
+    language: m?.language,
+    pageCount: m?.pageCount,
+    genres: m?.categories,
+    tags: m?.tags,
+    readStatus: book.readStatus,
+    personalRating: book.personalRating,
+    progressPercent: bookProgress(book),
+    library: book.libraryId != null ? { id: book.libraryId, name: book.libraryName } : undefined,
+    fileType: book.primaryFile?.bookType,
+    addedOn: book.addedOn,
+    lastReadTime: book.lastReadTime,
+    dateFinished: book.dateFinished,
+    seriesBookIds: book.seriesBookIds,
+  };
+  for (const key of Object.keys(summary)) {
+    const value = summary[key];
+    if (value === undefined || value === null || (Array.isArray(value) && value.length === 0)) delete summary[key];
+  }
+  return summary;
 }
 
 // ---------------------------------------------------------------------------
@@ -76,538 +155,398 @@ function formatPagination(page: Page<unknown>): string {
 // ---------------------------------------------------------------------------
 
 export class ResponseFormatter {
+  constructor(private readonly limit: number = CHARACTER_LIMIT) {}
+
   // -- generic ---------------------------------------------------------------
 
+  /**
+   * Format any value: compact JSON, or markdown from `markdown` (a JSON code
+   * block when no renderer is given).
+   */
   format<T>(
     data: T,
     format: ResponseFormat,
-    options?: { title?: string; isError?: boolean },
+    options?: { title?: string; markdown?: (data: T) => string; isError?: boolean },
   ): FormattedResponse {
-    // Handle undefined/null data
-    if (data == null) {
-      const emptyText = format === 'json' ? 'null' : 'No data available.';
-      const result: FormattedResponse = { content: [{ type: 'text', text: emptyText }] };
-      if (options?.isError) result.isError = true;
-      return result;
+    let text: string;
+    if (format === 'markdown') {
+      if (data == null) {
+        text = options?.title ? `# ${options.title}\n\nNo data.` : 'No data.';
+      } else if (options?.markdown) {
+        text = truncateText(options.markdown(data), this.limit);
+      } else {
+        const header = options?.title ? `# ${options.title}\n\n` : '';
+        const json = fitJson(data, this.limit - header.length - 12);
+        text = `${header}\`\`\`json\n${json}\n\`\`\``;
+      }
+    } else {
+      text = fitJson(data ?? null, this.limit);
     }
-
-    const text =
-      format === 'markdown'
-        ? this.toMarkdown(data, options?.title)
-        : truncateText(JSON.stringify(data, null, 2));
-
     const result: FormattedResponse = { content: [{ type: 'text', text }] };
     if (options?.isError) result.isError = true;
     return result;
   }
 
-  // -- error -----------------------------------------------------------------
+  /** Plain text, such as a confirmation. */
+  text(text: string): FormattedResponse {
+    return { content: [{ type: 'text', text: truncateText(text, this.limit) }] };
+  }
 
+  /** A tool error the model can read and act on. */
   formatError(error: string): FormattedResponse {
     return {
-      content: [{ type: 'text', text: truncateText(`Error: ${error}`) }],
+      content: [{ type: 'text', text: truncateText(`Error: ${error}`, this.limit) }],
       isError: true,
     };
   }
 
-  // -- book ------------------------------------------------------------------
+  /**
+   * Format a list, dropping items from the end when the output would be too
+   * long, and saying how many were left out.
+   */
+  list<T>(items: T[], format: ResponseFormat, options: ListOptions<T>): FormattedResponse {
+    const total = items.length;
+    const toJson = options.json ?? ((item: T) => item);
+
+    if (format === 'json') {
+      const text = fitItems(
+        total,
+        (count) => {
+          const body: Record<string, unknown> = { content: items.slice(0, count).map(toJson) };
+          if (options.page) {
+            body.page = options.page;
+            body.hasNext = options.page.number + 1 < options.page.totalPages;
+          }
+          if (count < total) {
+            body.omitted = total - count;
+            body.omittedNote = 'Output limit reached: ask for a smaller page size to see these items.';
+          }
+          if (options.note) body.note = options.note;
+          return fitJson(body, Number.MAX_SAFE_INTEGER);
+        },
+        this.limit,
+      );
+      return { content: [{ type: 'text', text }] };
+    }
+
+    const header = [`# ${options.title}`];
+    if (options.page) {
+      const { number, totalPages, totalElements } = options.page;
+      header.push(
+        `Page ${number + 1} of ${Math.max(totalPages, 1)} · ${totalElements} in total` +
+          (number + 1 < totalPages ? ` · next page: ${number + 1}` : ''),
+      );
+    }
+    if (options.note) header.push(options.note);
+
+    if (total === 0) {
+      return { content: [{ type: 'text', text: `${header.join('\n\n')}\n\n${options.empty ?? 'Nothing found.'}` }] };
+    }
+
+    const blocks = items.map((item) => options.markdown(item));
+    const text = fitItems(
+      total,
+      (count) => {
+        const parts = [header.join('\n\n'), blocks.slice(0, count).join('\n')];
+        if (count < total) {
+          parts.push(`… ${total - count} more not shown (output limit). Ask for a smaller page size to see them.`);
+        }
+        return parts.join('\n\n');
+      },
+      this.limit,
+    );
+    return { content: [{ type: 'text', text }] };
+  }
+
+  // -- books -----------------------------------------------------------------
 
   formatBook(book: Book, format: ResponseFormat): FormattedResponse {
-    if (format === 'json') {
-      return this.format(book, 'json');
-    }
-    return {
-      content: [
-        {
-          type: 'text',
-          text: truncateText(this.bookToMarkdown(book)),
-        },
-      ],
-    };
+    return this.format(book, format, { markdown: (b) => this.bookToMarkdown(b) });
   }
 
-  formatBookList(page: Page<Book>, format: ResponseFormat): FormattedResponse {
-    if (format === 'json') {
-      return this.format(page, 'json');
-    }
-    const books = page.content.map((b) => this.bookToMarkdown(b));
-    return {
-      content: [
-        {
-          type: 'text',
-          text: truncateText(books.join('\n\n---\n\n') + '\n\n' + formatPagination(page)),
-        },
-      ],
-    };
+  formatBookPage(page: BrowsePage<Book>, format: ResponseFormat, title = 'Books', note?: string): FormattedResponse {
+    return this.list(page.content ?? [], format, {
+      title,
+      page: pageInfoFrom(page.page),
+      json: summariseBook,
+      markdown: (book) => this.bookLine(book),
+      empty: 'No books found.',
+      ...(note ? { note } : {}),
+    });
   }
 
-  // -- library ---------------------------------------------------------------
+  formatBookList(books: Book[], format: ResponseFormat, title = 'Books', note?: string): FormattedResponse {
+    return this.list(books, format, {
+      title,
+      json: summariseBook,
+      markdown: (book) => this.bookLine(book),
+      empty: 'No books found.',
+      ...(note ? { note } : {}),
+    });
+  }
+
+  formatMetadata(metadata: BookMetadata | null | undefined, format: ResponseFormat, title: string, empty: string): FormattedResponse {
+    if (metadata == null || (typeof metadata === 'object' && Object.keys(metadata).length === 0)) {
+      return format === 'json' ? this.format({ metadata: null, note: empty }, 'json') : this.text(`# ${title}\n\n${empty}`);
+    }
+    return this.format(metadata, format, { title, markdown: (m) => this.metadataToMarkdown(m, title) });
+  }
+
+  formatMetadataList(results: BookMetadata[], format: ResponseFormat, title: string, note?: string): FormattedResponse {
+    return this.list(results, format, {
+      title,
+      markdown: (m) => this.metadataToMarkdown(m, m.title ?? 'Untitled result', '##'),
+      empty: 'No results.',
+      ...(note ? { note } : {}),
+    });
+  }
+
+  // -- libraries and shelves -------------------------------------------------
 
   formatLibrary(library: Library, format: ResponseFormat): FormattedResponse {
-    if (format === 'json') {
-      return this.format(library, 'json');
-    }
-    return {
-      content: [
-        {
-          type: 'text',
-          text: truncateText(this.libraryToMarkdown(library)),
-        },
-      ],
-    };
+    return this.format(library, format, { markdown: (lib) => this.libraryToMarkdown(lib) });
   }
 
-  formatLibraryList(page: Page<Library>, format: ResponseFormat): FormattedResponse {
-    if (format === 'json') {
-      return this.format(page, 'json');
-    }
-    const libs = page.content.map((l) => this.libraryToMarkdown(l));
-    return {
-      content: [
-        {
-          type: 'text',
-          text: truncateText(libs.join('\n\n---\n\n') + '\n\n' + formatPagination(page)),
-        },
-      ],
-    };
+  formatLibraryList(libraries: Library[], format: ResponseFormat): FormattedResponse {
+    return this.list(libraries, format, {
+      title: 'Libraries',
+      markdown: (lib) => `- **${lib.name ?? 'Unnamed'}** (ID ${lib.id})${lib.paths?.length ? ` · ${lib.paths.length} folder(s)` : ''}`,
+      empty: 'No libraries are visible to this account.',
+    });
   }
 
-  // -- shelf -----------------------------------------------------------------
-
-  formatShelf(shelf: Shelf, format: ResponseFormat): FormattedResponse {
-    if (format === 'json') {
-      return this.format(shelf, 'json');
-    }
-    return {
-      content: [
-        {
-          type: 'text',
-          text: truncateText(this.shelfToMarkdown(shelf)),
-        },
-      ],
-    };
+  formatShelfList(shelves: Shelf[], format: ResponseFormat): FormattedResponse {
+    return this.list(shelves, format, {
+      title: 'Shelves',
+      markdown: (shelf) =>
+        `- **${shelf.name ?? 'Unnamed'}** (ID ${shelf.id})` +
+        `${shelf.bookCount != null ? ` · ${shelf.bookCount} book(s)` : ''}` +
+        `${shelf.publicShelf ? ' · public' : ''}`,
+      empty: 'No shelves.',
+    });
   }
 
-  // -- author ----------------------------------------------------------------
+  // -- authors ---------------------------------------------------------------
 
-  formatAuthor(author: Author, format: ResponseFormat): FormattedResponse {
-    if (format === 'json') {
-      return this.format(author, 'json');
-    }
-    return {
-      content: [
-        {
-          type: 'text',
-          text: truncateText(this.authorToMarkdown(author)),
-        },
-      ],
-    };
+  formatAuthor(author: AuthorDetails, format: ResponseFormat): FormattedResponse {
+    return this.format(author, format, {
+      markdown: (a) =>
+        lines(
+          `# ${a.name ?? `Author ${a.id}`}`,
+          '',
+          line('ID', a.id),
+          line('ASIN', a.asin),
+          line(
+            'Locked',
+            [a.nameLocked && 'name', a.descriptionLocked && 'description', a.asinLocked && 'ASIN', a.photoLocked && 'photo'].filter(
+              Boolean,
+            ) as string[],
+          ),
+          a.description ? `\n## Description\n\n${stripHtml(a.description)}` : undefined,
+        ),
+    });
   }
 
-  formatAuthorList(page: Page<Author>, format: ResponseFormat): FormattedResponse {
-    if (format === 'json') {
-      return this.format(page, 'json');
-    }
-    const authors = page.content.map((a) => this.authorToMarkdown(a));
-    return {
-      content: [
-        {
-          type: 'text',
-          text: truncateText(authors.join('\n\n---\n\n') + '\n\n' + formatPagination(page)),
-        },
-      ],
-    };
+  formatAuthorPage(page: BrowsePage<AuthorSummary>, format: ResponseFormat): FormattedResponse {
+    return this.list(page.content ?? [], format, {
+      title: 'Authors',
+      page: pageInfoFrom(page.page),
+      markdown: (a) =>
+        `- **${a.name ?? 'Unnamed'}** (ID ${a.id})` +
+        `${a.bookCount != null ? ` · ${a.bookCount} book(s)` : ''}` +
+        `${a.asin ? ` · ASIN ${a.asin}` : ''}` +
+        `${a.hasPhoto ? ' · photo' : ''}`,
+      empty: 'No authors found.',
+    });
   }
 
-  // -- note ------------------------------------------------------------------
+  // -- notes, reviews, notebook ------------------------------------------------
 
   formatNote(note: BookNote, format: ResponseFormat): FormattedResponse {
-    if (format === 'json') {
-      return this.format(note, 'json');
-    }
-    return {
-      content: [
-        {
-          type: 'text',
-          text: truncateText(this.noteToMarkdown(note)),
-        },
-      ],
-    };
+    return this.format(note, format, { markdown: (n) => this.noteToMarkdown(n, '#') });
   }
 
-  // -- review ----------------------------------------------------------------
-
-  formatReview(review: BookReview, format: ResponseFormat): FormattedResponse {
-    if (format === 'json') {
-      return this.format(review, 'json');
-    }
-    return {
-      content: [
-        {
-          type: 'text',
-          text: truncateText(this.reviewToMarkdown(review)),
-        },
-      ],
-    };
+  formatNoteList(notes: BookNote[], format: ResponseFormat, bookId: number): FormattedResponse {
+    return this.list(notes, format, {
+      title: `Notes on book ${bookId}`,
+      markdown: (n) => this.noteToMarkdown(n, '##'),
+      empty: 'No notes.',
+    });
   }
 
-  // -- stats -----------------------------------------------------------------
-
-  formatStats(
-    data: {
-      summary: BooksSummary;
-      ratingDistribution: RatingDistribution[];
-      statusDistribution: StatusDistribution[];
-    },
-    format: ResponseFormat,
-  ): FormattedResponse {
-    if (format === 'json') {
-      return this.format(data, 'json');
-    }
-    return {
-      content: [
-        {
-          type: 'text',
-          text: truncateText(this.statsToMarkdown(data)),
-        },
-      ],
-    };
+  formatReviewList(reviews: BookReview[], format: ResponseFormat, bookId: number): FormattedResponse {
+    return this.list(reviews, format, {
+      title: `Reviews of book ${bookId}`,
+      markdown: (r) => this.reviewToMarkdown(r),
+      empty: 'No reviews are stored for this book.',
+    });
   }
 
-  // -- recommendations -------------------------------------------------------
-
-  formatRecommendations(page: Page<BookRecommendationLite>, format: ResponseFormat): FormattedResponse {
-    if (format === 'json') {
-      return this.format(page, 'json');
-    }
-    const items = page.content.map((r) => this.recommendationToMarkdown(r));
-    return {
-      content: [
-        {
-          type: 'text',
-          text: truncateText(items.join('\n\n---\n\n') + '\n\n' + formatPagination(page)),
-        },
-      ],
-    };
+  formatNotebook(page: PagedModel<NotebookEntry>, format: ResponseFormat): FormattedResponse {
+    return this.list(page.content ?? [], format, {
+      title: 'Notebook',
+      page: pageInfoFrom(page.page),
+      markdown: (entry) =>
+        lines(
+          `## ${entry.type} · ${entry.bookTitle ?? `Book ${entry.bookId}`}${entry.chapterTitle ? ` · ${entry.chapterTitle}` : ''}`,
+          entry.text ? `> ${entry.text.replace(/\n/g, '\n> ')}` : undefined,
+          entry.note ? `Note: ${entry.note}` : undefined,
+          `_${entry.updatedAt ?? entry.createdAt ?? ''}_ (book ${entry.bookId}, entry ${entry.id})`,
+          '',
+        ),
+      empty: 'No highlights, notes or bookmarks found.',
+    });
   }
 
-  // -- notebook --------------------------------------------------------------
+  // -- statistics ------------------------------------------------------------
 
-  formatNotebook(page: Page<Book>, format: ResponseFormat): FormattedResponse {
-    if (format === 'json') {
-      return this.format(page, 'json');
-    }
-    const items = page.content.map((b) => this.notebookEntryToMarkdown(b));
-    return {
-      content: [
-        {
-          type: 'text',
-          text: truncateText(items.join('\n\n---\n\n') + '\n\n' + formatPagination(page)),
-        },
-      ],
-    };
+  formatDistributions(distributions: Record<string, Distribution>, format: ResponseFormat): FormattedResponse {
+    return this.format(distributions, format, {
+      markdown: (data) => {
+        const titles: Record<string, string> = {
+          status: 'Books by read status',
+          rating: 'Books by personal rating (1-10)',
+          stopped: 'Progress where reading stopped (percent)',
+        };
+        const parts = ['# Reading statistics'];
+        for (const [dimension, distribution] of Object.entries(data)) {
+          parts.push(`## ${titles[dimension] ?? dimension}`);
+          const rows = distribution.rows ?? [];
+          if (rows.length === 0) {
+            parts.push('No data.');
+            continue;
+          }
+          parts.push(
+            ['| Value | Books |', '|---|---|', ...rows.map((row) => `| ${row.value ?? 'none'} | ${row.books} |`)].join('\n'),
+          );
+          if (distribution.average != null) parts.push(`Average: ${distribution.average}`);
+        }
+        return parts.join('\n\n');
+      },
+    });
   }
 
-  // -- series ----------------------------------------------------------------
-
-  formatSeriesList(page: Page<SeriesEntry>, format: ResponseFormat): FormattedResponse {
-    if (format === 'json') {
-      return this.format(page, 'json');
-    }
-    const items = page.content.map((s) => this.seriesToMarkdown(s));
-    return {
-      content: [
-        {
-          type: 'text',
-          text: truncateText(items.join('\n\n---\n\n') + '\n\n' + formatPagination(page)),
-        },
-      ],
-    };
-  }
-
-  // -- sidecar ---------------------------------------------------------------
+  // -- sidecar files -----------------------------------------------------------
 
   formatSidecarContent(content: Record<string, unknown>, format: ResponseFormat): FormattedResponse {
-    if (format === 'json') {
-      return this.format(content, 'json');
-    }
-    return {
-      content: [
-        {
-          type: 'text',
-          text: truncateText(this.sidecarContentToMarkdown(content)),
-        },
-      ],
-    };
+    return this.format(content, format, { title: 'Sidecar metadata' });
   }
 
   formatSidecarStatus(status: Record<string, unknown>, format: ResponseFormat): FormattedResponse {
-    if (format === 'json') {
-      return this.format(status, 'json');
-    }
-    return {
-      content: [
-        {
-          type: 'text',
-          text: truncateText(this.sidecarStatusToMarkdown(status)),
-        },
-      ],
-    };
+    return this.format(status, format, {
+      markdown: (s) => `# Sidecar status\n\n${Object.entries(s).map(([key, value]) => `- **${key}:** ${String(value)}`).join('\n')}`,
+    });
   }
 
-  // -- filter options ---------------------------------------------------------
+  // -- markdown renderers ------------------------------------------------------
 
-  formatFilterOptions(options: Record<string, unknown>, format: ResponseFormat): FormattedResponse {
-    if (format === 'json') {
-      return this.format(options, 'json');
-    }
-    return {
-      content: [
-        {
-          type: 'text',
-          text: truncateText(this.filterOptionsToMarkdown(options)),
-        },
-      ],
-    };
-  }
-
-
-  // =========================================================================
-  // Private markdown generators
-  // =========================================================================
-  // Private markdown generators
-  // =========================================================================
-
-  private toMarkdown<T>(data: T, title?: string): string {
-    const header = title ? `# ${title}\n\n` : '';
-    return truncateText(header + '```json\n' + JSON.stringify(data, null, 2) + '\n```');
+  private bookLine(book: Book): string {
+    const m = book.metadata;
+    const parts = [`- **${bookTitle(book)}**`];
+    if (m?.authors?.length) parts.push(`by ${m.authors.join(', ')}`);
+    const facts = [`ID ${book.id}`];
+    const series = seriesLabel(m);
+    if (series) facts.push(series);
+    if (m?.publishedDate) facts.push(m.publishedDate.slice(0, 4));
+    if (book.readStatus && book.readStatus !== 'UNSET') facts.push(book.readStatus);
+    if (book.personalRating != null) facts.push(`${book.personalRating}/10`);
+    const progress = bookProgress(book);
+    if (progress != null && progress > 0) facts.push(`${progress}%`);
+    return `${parts.join(' ')} (${facts.join(' · ')})`;
   }
 
   private bookToMarkdown(book: Book): string {
     const m = book.metadata;
-    const title = m?.title ?? book.fileName ?? `Book #${book.id}`;
-    const authors = m?.authors?.join(', ') ?? 'Unknown';
-    const lines: string[] = [`# ${title}`, ''];
+    const progress = bookProgress(book);
+    return lines(
+      `# ${bookTitle(book)}`,
+      m?.subtitle ? `_${m.subtitle}_` : undefined,
+      '',
+      line('ID', book.id),
+      line('Authors', m?.authors),
+      line('Library', book.libraryName ? `${book.libraryName} (ID ${book.libraryId})` : book.libraryId),
+      line('Status', book.readStatus),
+      book.personalRating != null ? line('Personal rating', stars(book.personalRating)) : undefined,
+      line('Progress', progress != null ? `${progress}%` : undefined),
+      line('Finished', book.dateFinished),
+      line('Series', seriesLabel(m)),
+      line('Published', m?.publishedDate),
+      line('Publisher', m?.publisher),
+      line('Language', m?.language),
+      line('Pages', m?.pageCount),
+      line('ISBN', m?.isbn13 ?? m?.isbn10),
+      line('Genres', m?.categories),
+      line('Moods', m?.moods),
+      line('Tags', m?.tags),
+      line('Narrator', m?.narrator),
+      line('File', fileLabel(book.primaryFile)),
+      line('Other formats', book.alternativeFormats?.map((f) => f.bookType ?? f.extension ?? '?')),
+      line('Shelves', book.shelves?.map((s) => s.name ?? `#${s.id}`)),
+      line('Added', book.addedOn),
+      m?.description ? `\n## Description\n\n${stripHtml(m.description)}` : undefined,
+    );
+  }
 
-    lines.push(`**Author:** ${authors}`);
-    if (book.readStatus) lines.push(`**Status:** ${book.readStatus}`);
-    if (book.personalRating != null) lines.push(`**Rating:** ${stars(book.personalRating)}`);
-    if (m?.rating != null && book.personalRating == null) lines.push(`**Rating:** ${stars(m.rating)}`);
-
-    const progress = getProgress(book);
-    if (progress) lines.push(`**Progress:** ${progress}`);
-
-    lines.push('');
-
-    if (m?.description) {
-      lines.push('## Description');
-      lines.push('');
-      lines.push(stripHtml(m.description));
-      lines.push('');
-    }
-
-    const meta: string[] = [];
-    const push = (l: string, v: string | number | undefined | null) => {
-      const line = metaLine(l, v);
-      if (line) meta.push(line);
-    };
-
-    push('ISBN', m?.isbn13 ?? m?.isbn10);
-    push('Published', m?.publishedDate);
-    push('Pages', m?.pageCount);
-    push('Publisher', m?.publisher);
-    push('Language', m?.language);
-    push('Series', m?.seriesName ? `${m.seriesName}${m.seriesNumber != null ? ` #${m.seriesNumber}` : ''}` : undefined);
-    push('Format', m?.provider);
-    if (m?.categories?.length) push('Categories', m.categories.join(', '));
-    if (m?.tags?.length) push('Tags', m.tags.join(', '));
-
-    if (meta.length) {
-      lines.push('## Metadata');
-      lines.push('');
-      lines.push(meta.join('\n'));
-      lines.push('');
-    }
-
-    return lines.join('\n');
+  private metadataToMarkdown(m: BookMetadata, title: string, level = '#'): string {
+    return lines(
+      `${level} ${title}`,
+      '',
+      line('Title', m.title),
+      line('Subtitle', m.subtitle),
+      line('Authors', m.authors),
+      line('Provider', m.provider),
+      line('Series', seriesLabel(m)),
+      line('Published', m.publishedDate),
+      line('Publisher', m.publisher),
+      line('Language', m.language),
+      line('Pages', m.pageCount),
+      line('ISBN-13', m.isbn13),
+      line('ISBN-10', m.isbn10),
+      line('ASIN', m.asin),
+      line('Genres', m.categories),
+      line('Tags', m.tags),
+      line('Cover', m.thumbnailUrl),
+      m.comicMetadata ? line('Comic', [m.comicMetadata.volumeName, m.comicMetadata.issueNumber && `#${m.comicMetadata.issueNumber}`].filter(Boolean).join(' ')) : undefined,
+      m.description ? `\n${stripHtml(m.description)}\n` : undefined,
+    );
   }
 
   private libraryToMarkdown(lib: Library): string {
-    const lines: string[] = [`# ${lib.name}`, ''];
-    lines.push(`**ID:** ${lib.id}`);
-    lines.push(`**Watch:** ${lib.watch ? 'Yes' : 'No'}`);
-    if (lib.icon) lines.push(`**Icon:** ${lib.icon}`);
-    if (lib.metadataSource) lines.push(`**Metadata Source:** ${lib.metadataSource}`);
-    if (lib.organizationMode) lines.push(`**Organization:** ${lib.organizationMode}`);
-
-    if (lib.paths.length) {
-      lines.push('');
-      lines.push('## Paths');
-      lines.push('');
-      for (const p of lib.paths) {
-        lines.push(`- ${p.path}`);
-      }
-      lines.push('');
-    }
-
-    return lines.join('\n');
+    return lines(
+      `# ${lib.name ?? `Library ${lib.id}`}`,
+      '',
+      line('ID', lib.id),
+      line('Folders', lib.paths?.map((p) => p.path ?? `#${p.id}`)),
+      line('Watched for changes', lib.watch == null ? undefined : lib.watch ? 'yes' : 'no'),
+      line('Allowed formats', lib.allowedFormats),
+      line('Format priority', lib.formatPriority),
+      line('Organisation', lib.organizationMode),
+      line('Metadata source', lib.metadataSource),
+      line('File naming pattern', lib.fileNamingPattern),
+    );
   }
 
-  private shelfToMarkdown(shelf: Shelf): string {
-    const lines: string[] = [`# ${shelf.name}`, ''];
-    lines.push(`**ID:** ${shelf.id}`);
-    if (shelf.bookCount != null) lines.push(`**Book Count:** ${shelf.bookCount}`);
-    if (shelf.publicShelf != null) lines.push(`**Public:** ${shelf.publicShelf ? 'Yes' : 'No'}`);
-    return lines.join('\n');
-  }
-
-  private authorToMarkdown(author: Author): string {
-    const lines: string[] = [`# ${author.name}`, ''];
-    lines.push(`**ID:** ${author.id}`);
-    if ('bookCount' in author) lines.push(`**Book Count:** ${author.bookCount}`);
-    if ('description' in author && author.description) {
-      lines.push('');
-      lines.push('## Description');
-      lines.push('');
-      lines.push(stripHtml(author.description));
-      lines.push('');
-    }
-    if ('asin' in author && author.asin) {
-      lines.push(`**ASIN:** ${author.asin}`);
-    }
-    return lines.join('\n');
-  }
-
-  private noteToMarkdown(note: BookNote): string {
-    const lines: string[] = [`# ${note.title}`, ''];
-    lines.push(`**ID:** ${note.id}`);
-    lines.push(`**Book ID:** ${note.bookId}`);
-    lines.push(`**Created:** ${note.createdAt}`);
-    lines.push(`**Updated:** ${note.updatedAt}`);
-    lines.push('');
-    lines.push(note.content);
-    lines.push('');
-    return lines.join('\n');
+  private noteToMarkdown(note: BookNote, level: string): string {
+    return lines(
+      `${level} ${note.title?.trim() ? note.title : 'Untitled note'}`,
+      `_Note ${note.id} on book ${note.bookId}${note.updatedAt ?? note.createdAt ? ` · ${note.updatedAt ?? note.createdAt}` : ''}_`,
+      '',
+      note.content,
+      '',
+    );
   }
 
   private reviewToMarkdown(review: BookReview): string {
-    const lines: string[] = [];
-    if (review.title) {
-      lines.push(`# ${review.title}`, '');
-    }
-    if (review.reviewerName) lines.push(`**Reviewer:** ${review.reviewerName}`);
-    if (review.rating != null) lines.push(`**Rating:** ${stars(review.rating)}`);
-    if (review.date) lines.push(`**Date:** ${review.date}`);
-    if (review.metadataProvider) lines.push(`**Source:** ${review.metadataProvider}`);
-    if (review.country) lines.push(`**Country:** ${review.country}`);
-    if (review.followersCount != null) lines.push(`**Followers:** ${review.followersCount}`);
-
-    if (review.body) {
-      lines.push('');
-      lines.push(stripHtml(review.body));
-      lines.push('');
-    }
-
-    return lines.join('\n');
+    const head = [review.title?.trim() || 'Untitled review'];
+    return lines(
+      `## ${head.join('')}`,
+      `_${[review.reviewerName, review.metadataProvider, review.date, review.rating != null ? `rating ${review.rating}` : undefined, `review ${review.id}`]
+        .filter(Boolean)
+        .join(' · ')}_`,
+      review.spoiler ? '**Contains spoilers.**' : undefined,
+      '',
+      review.body ? stripHtml(review.body) : undefined,
+      '',
+    );
   }
-
-  private statsToMarkdown(data: {
-    summary: BooksSummary;
-    ratingDistribution: RatingDistribution[];
-    statusDistribution: StatusDistribution[];
-  }): string {
-    const { summary, ratingDistribution, statusDistribution } = data;
-    const lines: string[] = ['# Book Collection Statistics', ''];
-
-    lines.push('## Summary');
-    lines.push('');
-    lines.push(`**Total Books:** ${summary.totalBooks}`);
-    lines.push(`**Total Authors:** ${summary.totalAuthors}`);
-    lines.push(`**Total Series:** ${summary.totalSeries}`);
-    lines.push(`**Total Publishers:** ${summary.totalPublishers}`);
-    if (summary.totalSizeKb) lines.push(`**Total Size:** ${(summary.totalSizeKb / 1024).toFixed(1)} MB`);
-
-    if (ratingDistribution.length) {
-      lines.push('');
-      lines.push('## Rating Distribution');
-      lines.push('');
-      for (const r of ratingDistribution) {
-        lines.push(`- ${stars(r.rating)} — ${r.count} books`);
-      }
-    }
-
-    if (statusDistribution.length) {
-      lines.push('');
-      lines.push('## Status Distribution');
-      lines.push('');
-      for (const s of statusDistribution) {
-        lines.push(`- **${s.status}** — ${s.count} books`);
-      }
-    }
-
-    return lines.join('\n');
-  }
-
-  private recommendationToMarkdown(rec: BookRecommendationLite): string {
-    const lines: string[] = [`# ${rec.title}`, ''];
-    if (rec.authors?.length) lines.push(`**Author:** ${rec.authors.join(', ')}`);
-    lines.push(`**Similarity Score:** ${(rec.similarityScore * 100).toFixed(0)}%`);
-    lines.push(`**Book ID:** ${rec.bookId}`);
-    return lines.join('\n');
-  }
-
-  private notebookEntryToMarkdown(book: Book): string {
-    const m = book.metadata;
-    const title = m?.title ?? book.fileName ?? `Book #${book.id}`;
-    const authors = m?.authors?.join(', ') ?? 'Unknown';
-    const lines: string[] = [`# ${title}`, ''];
-
-    lines.push(`**Author:** ${authors}`);
-    if (book.readStatus) lines.push(`**Status:** ${book.readStatus}`);
-    if (book.personalRating != null) lines.push(`**Rating:** ${stars(book.personalRating)}`);
-    lines.push(`**Book ID:** ${book.id}`);
-
-    return lines.join('\n');
-  }
-
-  private seriesToMarkdown(entry: SeriesEntry): string {
-    const lines: string[] = [];
-    const name = String(entry.seriesName ?? entry.name ?? 'Unknown Series');
-    lines.push(`# ${name}`, '');
-    for (const [key, value] of Object.entries(entry)) {
-      if (key === 'seriesName' || key === 'name') continue;
-      lines.push(`- **${key}:** ${value}`);
-    }
-    return lines.join('\n');
-  }
-
-  private sidecarContentToMarkdown(content: Record<string, unknown>): string {
-    const lines: string[] = ['# Sidecar Content', ''];
-    for (const [key, value] of Object.entries(content)) {
-      const display = typeof value === 'object' ? JSON.stringify(value, null, 2) : String(value);
-      lines.push(`**${key}:** ${display}`);
-    }
-    return lines.join('\n');
-  }
-
-  private sidecarStatusToMarkdown(status: Record<string, unknown>): string {
-    const lines: string[] = ['# Sidecar Sync Status', ''];
-    for (const [key, value] of Object.entries(status)) {
-      lines.push(`- **${key}:** ${value}`);
-    }
-    return lines.join('\n');
-  }
-
-  private filterOptionsToMarkdown(options: Record<string, unknown>): string {
-    const lines: string[] = ['# Filter Options', ''];
-    for (const [key, value] of Object.entries(options)) {
-      if (Array.isArray(value)) {
-        lines.push(`**${key}:** ${value.join(', ')}`);
-      } else {
-        lines.push(`- **${key}:** ${value}`);
-      }
-    }
-    return lines.join('\n');
-  }
-
 }

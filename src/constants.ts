@@ -8,8 +8,31 @@ export const CHARACTER_LIMIT = 25000;
 /** Default page size for paginated API requests */
 export const DEFAULT_PAGE_SIZE = 20;
 
-/** Maximum page size allowed for API requests */
+/** Maximum page size Grimmory accepts on its browse endpoints */
 export const MAX_PAGE_SIZE = 100;
 
 /** Base path for the Grimmory API */
 export const API_BASE_PATH = '/api/v1';
+
+/** The Grimmory version this server was checked against */
+export const TESTED_GRIMMORY_VERSION = '3.6.0';
+
+/** Default timeout of one ordinary request (GRIMMORY_TIMEOUT_MS) */
+export const DEFAULT_TIMEOUT_MS = 30_000;
+
+/** Default timeout of event streams and other long requests (GRIMMORY_LONG_TIMEOUT_MS) */
+export const DEFAULT_LONG_TIMEOUT_MS = 50_000;
+
+/** Array caps for tool inputs */
+export const MAX_IDS_READ = 100;
+export const MAX_IDS_WRITE = 50;
+/** Writes that make Grimmory call outside services or move files */
+export const MAX_IDS_EXTERNAL_WRITE = 25;
+/** Loops the MCP server runs itself, one request per item */
+export const MAX_ITEMS_LOOP = 10;
+
+/** Grimmory caches recommendations with the first limit asked for, so always ask for the maximum */
+export const RECOMMENDATION_LIMIT = 25;
+
+/** Environment variable that enables opt-in tools by name */
+export const ENABLE_TOOLS_ENV = 'GRIMMORY_MCP_ENABLE_TOOLS';

@@ -1,81 +1,61 @@
 // ============================================================================
 // Grimmory MCP Server — Sidecar Tools
 // ============================================================================
+//
+// A sidecar is a JSON file Grimmory keeps next to a book file with the book's
+// metadata, so it survives a rescan or a move to another Grimmory.
 
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { GrimmoryClient } from '../services/grimmory-client.js';
-import { ResponseFormatter } from '../services/response-formatter.js';
+import type { GrimmoryClient } from '../services/grimmory-client.js';
+import { apiPath } from '../services/grimmory-client.js';
+import type { ResponseFormatter } from '../services/response-formatter.js';
 import {
-  GetSidecarContentInputSchema,
-  GetSidecarStatusInputSchema,
-  ExportSidecarInputSchema,
-  ImportSidecarInputSchema,
   BulkExportSidecarInputSchema,
   BulkImportSidecarInputSchema,
+  ExportSidecarInputSchema,
+  GetSidecarContentInputSchema,
+  GetSidecarStatusInputSchema,
+  ImportSidecarInputSchema,
 } from '../schemas/index.js';
+import type { Library, SidecarMetadata } from '../types.js';
+import { autoMoveRefusal, failure, READ_ONLY, RETRY_NOTE, type ToolServer, writeHints } from './common.js';
 
-// ---------------------------------------------------------------------------
-// Annotations
-// ---------------------------------------------------------------------------
-
-const READ_ONLY_ANNOTATIONS = {
-  readOnlyHint: true,
-  destructiveHint: false,
-  idempotentHint: true,
-  openWorldHint: false,
-} as const;
-
-const EXPORT_ANNOTATIONS = {
-  readOnlyHint: true,
-  destructiveHint: false,
-  idempotentHint: false,
-  openWorldHint: false,
-} as const;
-
-const DESTRUCTIVE_ANNOTATIONS = {
-  readOnlyHint: false,
-  destructiveHint: true,
-  idempotentHint: false,
-  openWorldHint: false,
-} as const;
-
-// ---------------------------------------------------------------------------
-// Registration
-// ---------------------------------------------------------------------------
+const EDIT_PERMISSION = 'Needs the "Edit Single Metadata" permission or admin.';
 
 /**
  * Register all sidecar-related tools on the MCP server.
- *
- * @param server   — The MCP server instance.
- * @param client   — Authenticated Grimmory API client.
- * @param formatter — Response formatter for JSON / Markdown output.
  */
-export function registerSidecarTools(
-  server: McpServer,
-  client: GrimmoryClient,
-  formatter: ResponseFormatter,
-): void {
+export function registerSidecarTools(server: ToolServer, client: GrimmoryClient, formatter: ResponseFormatter): void {
+  const bookHints = (bookId: number) => ({ notFound: `No book with ID ${bookId}, or it has no sidecar file` });
+
+  /** Grimmory does not check library access for the library-wide routes; this server does. */
+  const checkLibrary = async (libraryId: number, signal: AbortSignal) => {
+    const library = await client.get<Library>(apiPath`libraries/${libraryId}`, undefined, { signal });
+    if (library.success) return { ok: true as const, name: library.data?.name ?? `Library ${libraryId}` };
+    return {
+      ok: false as const,
+      response: failure(formatter, library, {
+        notFound: `No library with ID ${libraryId}`,
+        forbidden: `Library ${libraryId} is not assigned to this account`,
+      }),
+    };
+  };
+
   // -- grimmory_get_sidecar --------------------------------------------------
 
   server.registerTool(
     'grimmory_get_sidecar',
     {
-      description: 'Get the sidecar metadata file content for a book',
+      description: "Read a book's sidecar file: the metadata JSON Grimmory keeps next to the book file.",
       inputSchema: GetSidecarContentInputSchema,
-      annotations: READ_ONLY_ANNOTATIONS,
+      annotations: READ_ONLY,
     },
-    async (args) => {
-      const { bookId, response_format } = args;
-
-      const result = await client.get<Record<string, unknown>>(
-        `books/${bookId}/sidecar`,
-      );
-
-      if (!result.success) {
-        return formatter.formatError(result.error);
-      }
-
-      return formatter.formatSidecarContent(result.data, response_format);
+    async (args, extra) => {
+      const result = await client.get<SidecarMetadata>(apiPath`books/${args.bookId}/sidecar`, undefined, {
+        signal: extra.signal,
+      });
+      if (!result.success) return failure(formatter, result, bookHints(args.bookId));
+      if (result.data == null) return formatter.text(`Book ${args.bookId} has no sidecar file.`);
+      return formatter.formatSidecarContent(result.data as Record<string, unknown>, args.response_format);
     },
   );
 
@@ -84,22 +64,18 @@ export function registerSidecarTools(
   server.registerTool(
     'grimmory_get_sidecar_status',
     {
-      description: 'Check the sidecar file status for a book',
+      description:
+        "Compare a book's sidecar file with its metadata in Grimmory: IN_SYNC, OUTDATED, MISSING, CONFLICT or " +
+        'NOT_APPLICABLE.',
       inputSchema: GetSidecarStatusInputSchema,
-      annotations: READ_ONLY_ANNOTATIONS,
+      annotations: READ_ONLY,
     },
-    async (args) => {
-      const { bookId, response_format } = args;
-
-      const result = await client.get<Record<string, unknown>>(
-        `books/${bookId}/sidecar/status`,
-      );
-
-      if (!result.success) {
-        return formatter.formatError(result.error);
-      }
-
-      return formatter.formatSidecarStatus(result.data, response_format);
+    async (args, extra) => {
+      const result = await client.get<Record<string, unknown>>(apiPath`books/${args.bookId}/sidecar/status`, undefined, {
+        signal: extra.signal,
+      });
+      if (!result.success) return failure(formatter, result, { notFound: `No book with ID ${args.bookId}` });
+      return formatter.formatSidecarStatus(result.data ?? {}, args.response_format);
     },
   );
 
@@ -108,25 +84,18 @@ export function registerSidecarTools(
   server.registerTool(
     'grimmory_export_sidecar',
     {
-      description: 'Export the sidecar metadata file for a specific book',
+      description:
+        "Write a book's metadata from Grimmory into its sidecar file next to the book file, replacing the file " +
+        `that is there, and copy the cover next to it. ${EDIT_PERMISSION} ${RETRY_NOTE}`,
       inputSchema: ExportSidecarInputSchema,
-      annotations: EXPORT_ANNOTATIONS,
+      annotations: writeHints({ destructive: true, idempotent: true }),
     },
-    async (args) => {
-      const { bookId, response_format } = args;
-
-      const result = await client.post<Record<string, unknown>>(
-        `books/${bookId}/sidecar/export`,
-        undefined,
-      );
-
-      if (!result.success) {
-        return formatter.formatError(result.error);
-      }
-
-      return formatter.format(result.data, response_format, {
-        title: 'Sidecar Exported',
+    async (args, extra) => {
+      const result = await client.post<{ message?: string }>(apiPath`books/${args.bookId}/sidecar/export`, {}, {
+        signal: extra.signal,
       });
+      if (!result.success) return failure(formatter, result, { notFound: `No book with ID ${args.bookId}` });
+      return formatter.text(result.data?.message ?? `Exported the sidecar file of book ${args.bookId}.`);
     },
   );
 
@@ -135,25 +104,21 @@ export function registerSidecarTools(
   server.registerTool(
     'grimmory_import_sidecar',
     {
-      description: 'Import sidecar metadata content for a specific book',
+      description:
+        "Read a book's sidecar file from disk into Grimmory, replacing the book's metadata with it (locked fields " +
+        'stay). Grimmory may then rename the file; while "Auto-Move Files on Metadata Update" is on, this tool ' +
+        `refuses to run. ${EDIT_PERMISSION} ${RETRY_NOTE}`,
       inputSchema: ImportSidecarInputSchema,
-      annotations: DESTRUCTIVE_ANNOTATIONS,
+      annotations: writeHints({ destructive: true, idempotent: true }),
     },
-    async (args) => {
-      const { bookId, content, response_format } = args;
-
-      const result = await client.post<Record<string, unknown>>(
-        `books/${bookId}/sidecar/import`,
-        { content },
-      );
-
-      if (!result.success) {
-        return formatter.formatError(result.error);
-      }
-
-      return formatter.format(result.data, response_format, {
-        title: 'Sidecar Imported',
+    async (args, extra) => {
+      const refusal = await autoMoveRefusal(client, extra.signal);
+      if (refusal) return formatter.formatError(refusal);
+      const result = await client.post<{ message?: string }>(apiPath`books/${args.bookId}/sidecar/import`, {}, {
+        signal: extra.signal,
       });
+      if (!result.success) return failure(formatter, result, bookHints(args.bookId));
+      return formatter.text(result.data?.message ?? `Imported the sidecar file of book ${args.bookId}.`);
     },
   );
 
@@ -162,25 +127,25 @@ export function registerSidecarTools(
   server.registerTool(
     'grimmory_bulk_export_sidecar',
     {
-      description: 'Export sidecar files for all books in a library',
+      description:
+        'Write the sidecar file of every book in a library, replacing the files that are there. ' +
+        `${EDIT_PERMISSION} ${RETRY_NOTE}`,
       inputSchema: BulkExportSidecarInputSchema,
-      annotations: EXPORT_ANNOTATIONS,
+      annotations: writeHints({ destructive: true, idempotent: true }),
     },
-    async (args) => {
-      const { libraryId, response_format } = args;
-
-      const result = await client.post<Record<string, unknown>>(
-        `libraries/${libraryId}/sidecar/export-all`,
-        undefined,
+    async (args, extra) => {
+      const library = await checkLibrary(args.libraryId, extra.signal);
+      if (!library.ok) return library.response;
+      const result = await client.post<{ message?: string; exported?: number }>(
+        apiPath`libraries/${args.libraryId}/sidecar/export-all`,
+        {},
+        { signal: extra.signal, timeoutMs: client.config.longTimeoutMs },
       );
-
-      if (!result.success) {
-        return formatter.formatError(result.error);
-      }
-
-      return formatter.format(result.data, response_format, {
-        title: 'Bulk Sidecar Export',
-      });
+      if (!result.success) return failure(formatter, result);
+      const count = result.data?.exported;
+      return formatter.text(
+        `Exported sidecar files in "${library.name}"${count != null ? `: ${count} book(s)` : ''}.`,
+      );
     },
   );
 
@@ -189,25 +154,28 @@ export function registerSidecarTools(
   server.registerTool(
     'grimmory_bulk_import_sidecar',
     {
-      description: 'Import sidecar files for all books in a library',
+      description:
+        'Read the sidecar file of every book in a library into Grimmory, replacing their metadata. Runs as one long ' +
+        'job in Grimmory, which goes on even if this call is cancelled. While "Auto-Move Files on Metadata Update" is ' +
+        `on, this tool refuses to run. ${EDIT_PERMISSION} ${RETRY_NOTE}`,
       inputSchema: BulkImportSidecarInputSchema,
-      annotations: DESTRUCTIVE_ANNOTATIONS,
+      annotations: writeHints({ destructive: true, idempotent: true }),
     },
-    async (args) => {
-      const { libraryId, response_format } = args;
-
-      const result = await client.post<Record<string, unknown>>(
-        `libraries/${libraryId}/sidecar/import-all`,
-        undefined,
+    async (args, extra) => {
+      const library = await checkLibrary(args.libraryId, extra.signal);
+      if (!library.ok) return library.response;
+      const refusal = await autoMoveRefusal(client, extra.signal);
+      if (refusal) return formatter.formatError(refusal);
+      const result = await client.post<{ message?: string; imported?: number }>(
+        apiPath`libraries/${args.libraryId}/sidecar/import-all`,
+        {},
+        { signal: extra.signal, timeoutMs: client.config.longTimeoutMs },
       );
-
-      if (!result.success) {
-        return formatter.formatError(result.error);
-      }
-
-      return formatter.format(result.data, response_format, {
-        title: 'Bulk Sidecar Import',
-      });
+      if (!result.success) return failure(formatter, result);
+      const count = result.data?.imported;
+      return formatter.text(
+        `Imported sidecar files in "${library.name}"${count != null ? `: ${count} book(s)` : ''}.`,
+      );
     },
   );
 }

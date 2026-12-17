@@ -9,40 +9,39 @@ description: Use for interacting with Grimmory book libraries. Trigger on: libra
 
 ### Library Management
 - **grimmory_list_libraries** - List all libraries
-  - Pagination, sorting support
-  - Returns library UUIDs, names, metadata
+  - No paging: returns every library this account can see
+  - Returns library IDs, names and folders
 - **grimmory_get_library** - Get library details
-  - Requires libraryId (UUID or numeric ID)
-  - Returns library configuration and stats
+  - Requires libraryId
+  - Returns name, folders, allowed formats and settings
 
 ### Shelf Management
-- **grimmory_list_shelves** - List shelves with optional library filter
-  - Filter by libraryId
-  - Pagination and sorting support
-  - Returns shelf UUIDs, names, associated library
-- **grimmory_get_shelf** - Get shelf details
-  - Requires shelfId
-  - Returns shelf configuration and book count
+- **grimmory_list_shelves** - List your shelves and other users' public shelves
+  - No filter or paging: returns every shelf at once
+  - Returns shelf IDs, names and book counts
+  - Shelves belong to an account, not to a library
+  - Also the place for shelf details: there is no separate tool for one shelf
 - **grimmory_get_shelf_books** - Get books in a shelf
   - Requires shelfId
   - Pagination and sorting support
+  - Lists only books in libraries this account can see, so a shared shelf may show fewer books than its count
 
 ### Book Discovery
 - **grimmory_list_books** - List books with filtering
   - Filter by libraryId, search by keyword
   - Pagination (max 100 items per page)
   - Sorting by various fields
-  - Returns book list with metadata
+  - Returns a short summary per book with its ID
 - **grimmory_get_book** - Get book details
-  - Requires bookId (UUID or numeric ID)
-  - Returns: title, subtitle, summary, authors, reading status, progress, ratings, reviews, file info, tags, labels, custom metadata
+  - Requires bookId
+  - Returns: metadata (title, subtitle, description, authors, series, genres, tags and more), files, reading status, progress, personal rating (1-10) and shelves
 
 ## Common Use Cases
 
 ### Exploring Your Collection
 ```
 "Show me all my libraries"
-"List the shelves in my main library"
+"List my shelves"
 "What books are in my 'Favorites' shelf?"
 ```
 
@@ -70,13 +69,14 @@ Use markdown for conversational responses.
 
 ## Pagination Best Practices
 
+- Paged tools: grimmory_list_books and grimmory_get_shelf_books. grimmory_list_libraries and grimmory_list_shelves return everything at once
 - Default page size: 20, max: 100
 - Page numbers start at 0
-- Check if more results exist (compare count to size)
-- Common sort fields: createdAt, updatedAt, title, addedAt
+- Check if more results exist: `hasNext` in JSON, the page line in markdown
+- Common sort keys: title (default), addedOn, authorName, seriesName, publishedDate, personalRating, lastReadTime, dateFinished; dir is "asc" (default) or "desc"
 
 ## Working with IDs
 
-- Book, library, and shelf IDs can be UUIDs or numeric IDs
+- Book, library, and shelf IDs are positive whole numbers, such as 42 (never UUIDs)
 - Obtain IDs from list operations
 - When users mention books by name, search first then use the ID

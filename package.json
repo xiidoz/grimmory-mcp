@@ -29,6 +29,7 @@
     "test:coverage": "vitest run --coverage",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.test.json",
     "lint": "eslint .",
+    "smoke": "node scripts/smoke.mjs",
     "prepare": "husky && npm run build"
   },
   "repository": {

@@ -39,12 +39,43 @@ jobs:
       - run: npm run test:coverage
       - run: npm pack --dry-run
 
+  docker:
+    name: Docker image
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      IMAGE: grimmory-mcp:ci
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          cache-image: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build the image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          load: true
+          tags: ${{ env.IMAGE }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      # As release.yml builds it, but not pushed; amd64 comes from the cache.
+      - name: Build for every platform
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: false
+          cache-from: type=gha
+
   # The one check that the rule protecting main asks for, so that it need not name the jobs above, which change
   # with the versions of Node.js. It runs also when one of them failed or was cancelled, and then fails itself: a
   # check that was skipped would count as passed.
   passed:
     name: CI passed
-    needs: [check]
+    needs: [check, docker]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     steps:

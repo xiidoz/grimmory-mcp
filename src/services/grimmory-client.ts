@@ -842,7 +842,8 @@ function untilAborted<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> 
  */
 export async function readEventStream<T>(response: Response, signal?: AbortSignal): Promise<SseResult<T>> {
   const result: SseResult<T> = { events: [], complete: true, malformed: 0 };
-  const reader = response.body?.getReader();
+  // fetch's body yields bytes; Node's types leave the chunk type open.
+  const reader = (response.body as ReadableStream<Uint8Array> | null)?.getReader();
   if (!reader) return result;
 
   const decoder = new TextDecoder();

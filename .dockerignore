@@ -1,0 +1,18 @@
+# Only what the image build needs goes into the build context. Everything else stays out, among it
+# .git, .github, .local, node_modules, dist, coverage, tests, scripts, skills, docs and editor folders.
+*
+!LICENSE
+!package.json
+!package-lock.json
+!tsconfig.json
+!src/
+
+# Never sent, not even from inside src/.
+**/.env
+**/.env.*
+**/*.log
+**/.vscode
+**/.idea
+**/*.swp
+**/.DS_Store
+**/Thumbs.db

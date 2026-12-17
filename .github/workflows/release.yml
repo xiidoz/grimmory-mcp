@@ -1,0 +1,180 @@
+name: Release
+
+# On every push to main:
+#
+# 1. release-please keeps a "release pull request" up to date. It works out the next version from the commit
+#    messages since the last release (see CONTRIBUTING.md), sets it in package.json and src/server.ts and writes
+#    CHANGELOG.md. Merging that pull request is the release: release-please then tags the commit vX.Y.Z and
+#    publishes a GitHub release with the new section of the changelog. Whatever the push was, the pull request
+#    ends up on top of it (see "Keep the release pull request on top of main").
+# 2. The image is built and pushed to ghcr.io/<owner>/grimmory-mcp: always as "edge", and for a release also as
+#    "latest", X.Y.Z, X.Y and, from 1.0.0 on, X. So "latest" is the newest release and "edge" is main.
+# 3. For a release, the package is published to npm, once the repository variable NPM_PUBLISH is "true" (see
+#    "Publishing to npm" in CONTRIBUTING.md).
+#
+# It can also be started by hand, for main: should GitHub start no workflow for a push, the release pull request
+# would otherwise stay one merge behind until the next push.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One at a time: two runs must not both decide on a release.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release-please:
+    name: Release pull request
+    # Forks inherit this file but do not make releases of their own. Started by hand for another branch, there is
+    # nothing to release either.
+    if: github.repository == 'xiidoz/grimmory-mcp' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+    outputs:
+      release_created: ${{ steps.release.outputs.release_created }}
+      version: ${{ steps.release.outputs.version }}
+    steps:
+      - id: release
+        uses: googleapis/release-please-action@551209b7dd10cb61b2fbcdce28aa097d1e689759 # v5.0.3
+        with:
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+          # GitHub starts no workflows for what a workflow does with its own token, so with the default one CI does
+          # not run on the release pull request. A personal access token or app token in this secret changes that;
+          # without the secret everything else works the same.
+          token: ${{ secrets.RELEASE_PLEASE_TOKEN || secrets.GITHUB_TOKEN }}
+
+      # release-please writes its pull request anew only when a push adds something to the notes. After any other
+      # push (docs, tests, CI) it leaves it as it is, behind main, and main takes no pull request that does not
+      # contain its latest commit. So it is put on top of main here, as release-please itself leaves it: the same
+      # change, moved. Version and changelog stay what release-please made them.
+      - name: Keep the release pull request on top of main
+        run: |
+          # the one release-please made: by its label and the name of its branch here, not in a fork
+          own='map(select((.isCrossRepository | not) and (.headRefName | startswith("release-please--")) and any(.labels[]; .name == "autorelease: pending")))[0].number // empty'
+          number=$(gh pr list --state open --base "$GITHUB_REF_NAME" --limit 100 --json number,headRefName,isCrossRepository,labels --jq "$own")
+          if [ -z "$number" ]; then
+            echo "No release pull request is open."
+            exit 0
+          fi
+          head=$(gh pr view "$number" --json headRefName --jq .headRefName)
+          behind=$(gh api "repos/$GH_REPO/compare/$head...$GITHUB_REF_NAME" --jq .ahead_by)
+          if [ "$behind" = 0 ]; then
+            echo "Pull request #$number contains the latest commit of $GITHUB_REF_NAME."
+            exit 0
+          fi
+          echo "Pull request #$number is behind $GITHUB_REF_NAME by $behind."
+          # Not worth a failed release run: until it is brought up to date by hand, the pull request just cannot
+          # be merged.
+          if ! gh pr update-branch "$number" --rebase; then
+            echo "::warning title=Release pull request left behind::Pull request #$number could not be put on top of $GITHUB_REF_NAME. Use \"Update branch\" on it before merging it."
+          fi
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN || secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+
+  image:
+    name: Container image
+    needs: release-please
+    # Not when the release-please job was skipped, as in a fork.
+    if: ${{ !cancelled() && needs.release-please.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    env:
+      RELEASE: ${{ needs.release-please.outputs.release_created == 'true' }}
+      VERSION: ${{ needs.release-please.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          cache-image: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        env:
+          # A multi-platform image shows its description and source from the index's annotations.
+          DOCKER_METADATA_ANNOTATIONS_LEVELS: manifest,index
+        with:
+          images: ghcr.io/${{ github.repository }}
+          # "latest" only for a release, never by itself.
+          flavor: latest=false
+          tags: |
+            type=raw,value=edge
+            type=raw,value=latest,enable=${{ env.RELEASE }}
+            type=semver,pattern={{version}},value=${{ env.VERSION }},enable=${{ env.RELEASE }}
+            type=semver,pattern={{major}}.{{minor}},value=${{ env.VERSION }},enable=${{ env.RELEASE }}
+            type=semver,pattern={{major}},value=${{ env.VERSION }},enable=${{ env.RELEASE == 'true' && !startsWith(env.VERSION, '0.') }}
+          # GitHub's licence detection would say GPL-3.0.
+          labels: |
+            org.opencontainers.image.licenses=GPL-3.0-only
+          annotations: |
+            org.opencontainers.image.licenses=GPL-3.0-only
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          annotations: ${{ steps.meta.outputs.annotations }}
+          provenance: mode=max
+          sbom: true
+
+  npm:
+    name: npm package
+    needs: release-please
+    if: ${{ needs.release-please.outputs.release_created == 'true' && vars.NPM_PUBLISH == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: release
+    permissions:
+      contents: read
+      # For trusted publishing and provenance; no npm token is stored.
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+      # Node 24.5.0 and later bundle npm 11.5.1 or later.
+      - name: Check that npm can publish with trusted publishing (11.5.1 or later)
+        run: |
+          version="$(npm -v)"
+          if [ "$(printf '%s\n' 11.5.1 "$version" | sort -V | head -n 1)" != 11.5.1 ]; then
+            echo "::error::npm $version is too old for trusted publishing, which needs 11.5.1 or later."
+            exit 1
+          fi
+      # No install scripts in a job that can publish, not even the package's own; npm publish runs prepare,
+      # which builds dist/.
+      - run: npm ci --ignore-scripts
+      - name: Publish
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          # npm publishes a prerelease such as 1.0.0-rc.1 only with an explicit --tag.
+          case "$version" in
+            *-*) npm publish --provenance --access public --tag next ;;
+            *) npm publish --provenance --access public ;;
+          esac

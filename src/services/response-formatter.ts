@@ -105,7 +105,7 @@ function fileLabel(file: BookFile | undefined): string | undefined {
   return text || undefined;
 }
 
-function line(label: string, value: unknown): string | undefined {
+function line(label: string, value: string | number | boolean | null | undefined | readonly unknown[]): string | undefined {
   if (value == null || value === '') return undefined;
   if (Array.isArray(value)) return value.length ? `- **${label}:** ${value.join(', ')}` : undefined;
   return `- **${label}:** ${String(value)}`;
@@ -340,7 +340,7 @@ export class ResponseFormatter {
             'Locked',
             [a.nameLocked && 'name', a.descriptionLocked && 'description', a.asinLocked && 'ASIN', a.photoLocked && 'photo'].filter(
               Boolean,
-            ) as string[],
+            ),
           ),
           a.description ? `\n## Description\n\n${stripHtml(a.description)}` : undefined,
         ),

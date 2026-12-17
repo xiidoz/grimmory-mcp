@@ -407,7 +407,7 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
       inputSchema: GetMetadataLockFieldsInputSchema,
       annotations: READ_ONLY,
     },
-    async (args) => {
+    (args) => {
       const fields = [...LOCK_FIELDS];
       return formatter.list(fields, args.response_format, {
         title: 'Metadata lock fields',

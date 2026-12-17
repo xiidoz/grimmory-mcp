@@ -36,7 +36,7 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/bannert1337/grimmory-mcp.git"
+    "url": "git+https://github.com/xiidoz/grimmory-mcp.git"
   },
   "keywords": [
     "mcp",
@@ -49,11 +49,14 @@
     "ai"
   ],
   "author": "bannert1337",
+  "contributors": [
+    "xiidoz (https://github.com/xiidoz)"
+  ],
   "license": "GPL-3.0-only",
   "bugs": {
-    "url": "https://github.com/bannert1337/grimmory-mcp/issues"
+    "url": "https://github.com/xiidoz/grimmory-mcp/issues"
   },
-  "homepage": "https://github.com/bannert1337/grimmory-mcp#readme",
+  "homepage": "https://github.com/xiidoz/grimmory-mcp#readme",
   "engines": {
     "node": ">=24"
   },

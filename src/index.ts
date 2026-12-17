@@ -1,8 +1,9 @@
+#!/usr/bin/env node
 /**
- * Grimmory MCP Server - Entry Point
+ * Grimmory MCP Server - Command-line entry
  *
- * MCP server for Grimmory book management via stdio transport.
- * Everything this process logs goes to stderr: stdout carries the protocol.
+ * Signs in to Grimmory and serves MCP over stdio. Everything this process logs goes to stderr: stdout carries the
+ * protocol. Programs that embed the server import lib.ts instead.
  */
 
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';

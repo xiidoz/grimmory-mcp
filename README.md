@@ -2,7 +2,7 @@
 
 A [Model Context Protocol (MCP)](https://modelcontextprotocol.io) server for [Grimmory](https://github.com/grimmory-tools/grimmory), the self-hosted book library. It lets AI assistants such as Claude read and manage a Grimmory library through 52 tools.
 
-[![GitHub](https://img.shields.io/badge/GitHub-bannert1337%2Fgrimmory--mcp-blue)](https://github.com/bannert1337/grimmory-mcp)
+This is a fork of [bannert1337/grimmory-mcp](https://github.com/bannert1337/grimmory-mcp), the original server by bannert1337, repaired and checked against Grimmory v3.6.0. Install it from this fork's `next` branch until the changes are available upstream.
 
 Tested with **Grimmory v3.6.0**.
 
@@ -16,13 +16,13 @@ Tested with **Grimmory v3.6.0**.
 
 ## Requirements
 
-- Node.js 24 or later
+- Node.js 24 or later, or Docker (see [Docker](#docker))
 - A Grimmory account with a username and password. Use an account made for the assistant, with only the permissions it needs (see [Permissions](#permissions)).
 
 ## Installation
 
 ```bash
-git clone https://github.com/bannert1337/grimmory-mcp.git
+git clone --branch next https://github.com/xiidoz/grimmory-mcp.git
 cd grimmory-mcp
 npm ci
 npm run build
@@ -46,19 +46,21 @@ The server reads its settings from environment variables, which you set in your 
 
 Your MCP client keeps these values in its configuration file, the password included. Keep that file private.
 
+The server signs in to Grimmory when it starts, and exits with a message on stderr if it cannot.
+
 ### Claude Code
 
 ```bash
-claude mcp add --transport stdio --scope user \
+claude mcp add grimmory --scope user \
   --env GRIMMORY_URL=https://books.example.org \
   --env GRIMMORY_USERNAME=reader \
   --env GRIMMORY_PASSWORD='your password' \
-  grimmory -- node /absolute/path/to/grimmory-mcp/dist/index.js
+  -- node /absolute/path/to/grimmory-mcp/dist/index.js
 ```
 
-In PowerShell, put it on one line, or end each line with a backtick (`` ` ``) instead of a backslash.
+The name `grimmory` comes first, because `--env` takes every value up to the `--`. In PowerShell, put the command on one line, or end each line with a backtick (`` ` ``) instead of a backslash. If you installed Claude Code with npm, also write the double dash as `'--'`: PowerShell drops a bare `--` when it runs npm's wrapper script.
 
-To turn on opt-in tools, add for example `--env GRIMMORY_MCP_ENABLE_TOOLS=update_rating,update_read_status`. Check the server with `claude mcp list`, or with `/mcp` in a session.
+To turn on opt-in tools, add for example `--env GRIMMORY_MCP_ENABLE_TOOLS=update_rating,update_read_status` before the `--`. Check the server with `claude mcp list`, or with `/mcp` in a session.
 
 ### Claude Desktop and other MCP clients
 
@@ -82,7 +84,37 @@ Clients that read a JSON configuration take an entry like this one. For Claude D
 
 On Windows, write the path with forward slashes or doubled backslashes, for example `C:/tools/grimmory-mcp/dist/index.js`.
 
-The server signs in to Grimmory when it starts, and exits with a message on stderr if it cannot.
+### Docker
+
+Instead of Node.js, you can run the server in a container. No image is published yet: clone the repository as in [Installation](#installation), skip the npm steps, and build the image in the clone:
+
+```bash
+docker build -t grimmory-mcp .
+```
+
+The build needs BuildKit, Docker's default builder since Docker Engine 23 (with the buildx plugin, which Docker Desktop and Docker's own packages include). If the build stops with "failed to parse platform", BuildKit is off.
+
+The client starts the container itself, with `-i` so that it can talk to the server over stdin and stdout. Never add `-t` (or `-it`): the client's stdin is a pipe, not a terminal, so Docker would refuse to start the container. `-e NAME` without a value hands the container the variable from the client's `env`, so the password does not appear in the command line:
+
+```json
+{
+  "mcpServers": {
+    "grimmory": {
+      "command": "docker",
+      "args": ["run", "-i", "--rm", "-e", "GRIMMORY_URL", "-e", "GRIMMORY_USERNAME", "-e", "GRIMMORY_PASSWORD", "grimmory-mcp"],
+      "env": {
+        "GRIMMORY_URL": "https://books.example.org",
+        "GRIMMORY_USERNAME": "reader",
+        "GRIMMORY_PASSWORD": "your password"
+      }
+    }
+  }
+}
+```
+
+With Claude Code, replace `-- node ...` at the end of the `claude mcp add` command above with `-- docker run -i --rm -e GRIMMORY_URL -e GRIMMORY_USERNAME -e GRIMMORY_PASSWORD grimmory-mcp`. Further variables, such as `GRIMMORY_MCP_ENABLE_TOOLS`, need both a value in the client's configuration and `-e NAME` in the `docker run` arguments.
+
+Inside the container, `localhost` is the container itself. If Grimmory runs on the same computer, use `http://host.docker.internal:<port>` with Docker Desktop. On Linux, add `--network host` to the `docker run` options, before the image name (in the JSON above: `"--network", "host"` after `"run"`).
 
 ## Permissions
 
@@ -251,23 +283,34 @@ Opt-in only decides whether the assistant sees a tool at all. Whether you are as
 - **403 or "Access denied".** The account lacks the permission the tool names, or the library is not assigned to it.
 - **Single sign-on.** The server signs in with username and password only. If your Grimmory allows only OIDC sign-in, password sign-in works only for admin accounts.
 - **A tool is missing.** It may be an opt-in tool; see [Opt-in tools](#opt-in-tools).
+- **No answers to requests piped in by hand.** The server stops as soon as its input closes, as MCP clients expect, and drops the requests it has not answered yet. With `echo ... | node dist/index.js`, the input closes at once. Keep it open until the answers arrive, or try the server with an MCP client such as the MCP Inspector.
 
 ## Development
 
 ```bash
-npm run dev        # compile on change
-npm test           # run the tests
-npm run typecheck  # type-check
-npm run build      # build dist/
+npm ci                 # install the locked dependencies
+npm run build          # build dist/
+npm run dev            # compile on change
+npm test               # run the tests
+npm run test:coverage  # run the tests and report coverage
+npm run typecheck      # type-check the source and the tests
+npm run lint           # lint with ESLint and typescript-eslint
+npm run smoke          # start the built server against a fake Grimmory
+npm run check:docs     # compare the README and the skills with the registered tools
+npm run check          # lint, typecheck, test:coverage, build, smoke and check:docs
 ```
 
-The tests replace `fetch` with a fake Grimmory, so they need no server. They check the method, path, query and body of every request.
+The tests replace `fetch` with a fake Grimmory, so they need no server. They check the method, path, query and body of every request. The smoke test starts `dist/index.js` against a small fake Grimmory on 127.0.0.1 and checks the protocol, the tool list, sign-in failure and shutdown. `SMOKE_IMAGE=grimmory-mcp npm run smoke` runs it against a Docker image instead; with Docker Desktop, also set `SMOKE_DOCKER_HOST=host.docker.internal`.
+
+GitHub Actions runs `npm ci`, these checks and `npm pack --dry-run` on Node.js 24 and 26, and smoke-tests the Docker image.
 
 ```
 src/
-├── index.ts                   # entry point: configuration, sign-in, stdio
+├── index.ts                   # command-line entry: configuration, sign-in, stdio, shutdown
+├── lib.ts                     # library entry: what other programs import
 ├── server.ts                  # builds the MCP server and registers the tools
 ├── constants.ts, enums.ts     # limits and Grimmory's enum values
+├── utils.ts                   # logging to stderr, HTML stripping, output limits
 ├── types.ts                   # Grimmory's request and response shapes
 ├── schemas/index.ts           # tool inputs (Zod)
 ├── services/
@@ -275,22 +318,24 @@ src/
 │   └── response-formatter.ts  # JSON and Markdown output
 └── tools/                     # one file per tool group; common.ts holds the opt-in gate
 tests/                         # Vitest tests against a fake Grimmory
+scripts/                       # smoke test and documentation check
 ```
 
 ## Contributing
 
 Contributions are welcome:
 
-1. Fork the repository and create a branch: `git checkout -b feature/my-feature`
-2. Make your changes and run `npm test`
+1. Fork the repository with its `next` branch, and branch from `next`: `git checkout -b feat/my-feature origin/next`
+2. Make your changes and run `npm run check`
 3. Commit with semantic messages: `feat:`, `fix:`, `refactor:` and so on
-4. Push and open a pull request
+4. Push and open a pull request against `next`
 
 ## License
 
-GPL-3.0. See [LICENSE](LICENSE).
+GPL-3.0-only. See [LICENSE](LICENSE).
 
 ## Acknowledgments
 
+- Written by [bannert1337](https://github.com/bannert1337/grimmory-mcp); this fork builds on their work
 - Built for [Grimmory](https://github.com/grimmory-tools/grimmory), a self-hosted book library
 - Uses the [Model Context Protocol](https://modelcontextprotocol.io)

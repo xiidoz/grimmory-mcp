@@ -17,7 +17,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "prepare": "husky"
   },
   "repository": {
     "type": "git",
@@ -50,10 +51,13 @@
     "zod": "3.25.76"
   },
   "devDependencies": {
+    "@commitlint/cli": "^21.3.0",
+    "@commitlint/config-conventional": "^21.3.0",
     "@eslint/js": "^10.0.1",
     "@types/node": "^24.19.5",
     "@vitest/coverage-v8": "^4.1.12",
     "eslint": "^10.17.0",
+    "husky": "^9.1.7",
     "typescript": "^5.9.3",
     "typescript-eslint": "^8.76.0",
     "vitest": "^4.1.12"

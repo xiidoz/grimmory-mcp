@@ -32,11 +32,12 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
           cache: npm
+      # Also builds dist/, through prepare.
       - run: npm ci
       - run: npm run lint
       - run: npm run typecheck
       - run: npm run test:coverage
-      - run: npm run build
+      - run: npm pack --dry-run
 
   # The one check that the rule protecting main asks for, so that it need not name the jobs above, which change
   # with the versions of Node.js. It runs also when one of them failed or was cancelled, and then fails itself: a

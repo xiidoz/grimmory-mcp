@@ -1,0 +1,54 @@
+name: CI
+
+on:
+  push:
+    # Other branches are tested through their pull request, not twice.
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    name: Check (${{ matrix.os }}, Node ${{ matrix.node }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # Developed on Windows, run on Linux in the image; every supported Node.js line.
+        os: [ubuntu-latest, windows-latest]
+        node: [24, 26]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run test:coverage
+      - run: npm run build
+
+  # The one check that the rule protecting main asks for, so that it need not name the jobs above, which change
+  # with the versions of Node.js. It runs also when one of them failed or was cancelled, and then fails itself: a
+  # check that was skipped would count as passed.
+  passed:
+    name: CI passed
+    needs: [check]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every job above succeeded
+        run: |
+          echo "$RESULTS"
+          ! echo "$RESULTS" | grep -q -E 'failure|cancelled|skipped'
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}

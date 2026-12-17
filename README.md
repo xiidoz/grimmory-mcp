@@ -9,7 +9,7 @@ Tested with **Grimmory v3.6.0**.
 ## Features
 
 - **52 tools** for books, libraries, shelves, authors, reading status, notes, reviews, metadata, sidecar files and statistics
-- **Write tools are marked as such**, so clients that honour MCP tool annotations can ask before each change; 14 of them stay off until you enable them
+- **Write tools are marked as such**, so clients that honour MCP tool annotations can ask before each change; 21 of them stay off until you enable them
 - **Signs in with username and password** and refreshes the session on its own
 - **JSON or Markdown** output, kept within a size limit
 - **Stdio transport**, for Claude Code, Claude Desktop and other MCP clients
@@ -103,11 +103,17 @@ All tool names start with `grimmory_`, left out here. Accounts that are not admi
 
 ## Opt-in tools
 
-These 14 write tools did not work with Grimmory until this fork repaired them for v3.6.0. They stay hidden from the assistant until you name them in `GRIMMORY_MCP_ENABLE_TOOLS`, so that an update of the server does not give the assistant working metadata, author and reading-state writes nobody asked for:
+These 21 write tools stay hidden from the assistant until you name them in `GRIMMORY_MCP_ENABLE_TOOLS`.
+
+Fourteen did not work with Grimmory until this fork repaired them for v3.6.0. They are opt-in so that an update of the server does not give the assistant working metadata, author and reading-state writes nobody asked for:
 
 `update_read_status`, `update_rating`, `update_progress`, `match_author`, `unmatch_authors`, `set_author_photo_url`, `delete_authors`, `auto_match_authors`, `update_book_metadata`, `bulk_edit_metadata`, `toggle_all_locks`, `toggle_field_locks`, `consolidate_metadata`, `delete_metadata_values`
 
-The other write tools are always on: `update_author`, `quick_match_author`, `create_note`, `delete_note`, `refresh_reviews`, `delete_review`, `delete_all_book_reviews`, `recalculate_match_scores`, and the four sidecar export and import tools.
+Seven delete data, or replace it with what Audible, the review providers or a sidecar file hold:
+
+`quick_match_author`, `refresh_reviews`, `delete_review`, `delete_all_book_reviews`, `delete_note`, `import_sidecar`, `bulk_import_sidecar`
+
+The other write tools are always on: `update_author`, `create_note`, `recalculate_match_scores`, `export_sidecar` and `bulk_export_sidecar`.
 
 Opt-in only decides whether the assistant sees a tool at all. Whether you are asked before each call is up to your MCP client: Claude Code, for example, asks by default before it runs an MCP tool you have not allowed. Every write tool is marked as one (`readOnlyHint: false`, and `destructiveHint: true` when it replaces or deletes data), so clients can ask before writes and let reads through.
 
@@ -157,7 +163,7 @@ Opt-in only decides whether the assistant sees a tool at all. Whether you are as
 | `grimmory_update_author` | Change an author's name, description or ASIN |
 | `grimmory_search_author_metadata` | Search Audible for an author's data |
 | `grimmory_match_author` | Opt-in. Link an author to an Audible entry by ASIN |
-| `grimmory_quick_match_author` | Link an author to the best Audible match |
+| `grimmory_quick_match_author` | Opt-in. Link an author to the best Audible match |
 | `grimmory_unmatch_authors` | Opt-in. Remove the matched Audible data from authors |
 | `grimmory_auto_match_authors` | Opt-in. Match up to 25 authors at once |
 | `grimmory_search_author_photos` | Search for author photos |
@@ -178,16 +184,16 @@ Opt-in only decides whether the assistant sees a tool at all. Whether you are as
 |---|---|
 | `grimmory_list_notes` | The notes on a book |
 | `grimmory_create_note` | Add a note to a book |
-| `grimmory_delete_note` | Delete a note |
+| `grimmory_delete_note` | Opt-in. Delete a note |
 
 ### Reviews
 
 | Tool | Description |
 |---|---|
 | `grimmory_list_reviews` | The stored reviews of a book |
-| `grimmory_refresh_reviews` | Download a book's reviews again from the providers |
-| `grimmory_delete_review` | Delete one review |
-| `grimmory_delete_all_book_reviews` | Delete all reviews of a book |
+| `grimmory_refresh_reviews` | Opt-in. Download a book's reviews again from the providers |
+| `grimmory_delete_review` | Opt-in. Delete one review |
+| `grimmory_delete_all_book_reviews` | Opt-in. Delete all reviews of a book |
 
 ### Metadata
 
@@ -214,9 +220,9 @@ Opt-in only decides whether the assistant sees a tool at all. Whether you are as
 | `grimmory_get_sidecar` | A book's sidecar file |
 | `grimmory_get_sidecar_status` | Whether the sidecar file matches Grimmory |
 | `grimmory_export_sidecar` | Write a book's sidecar file |
-| `grimmory_import_sidecar` | Read a book's sidecar file into Grimmory |
+| `grimmory_import_sidecar` | Opt-in. Read a book's sidecar file into Grimmory |
 | `grimmory_bulk_export_sidecar` | Write the sidecar files of a library |
-| `grimmory_bulk_import_sidecar` | Read the sidecar files of a library into Grimmory |
+| `grimmory_bulk_import_sidecar` | Opt-in. Read the sidecar files of a library into Grimmory |
 
 ### Statistics and discovery
 

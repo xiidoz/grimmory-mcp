@@ -15,11 +15,12 @@ import { logInfo } from '../utils.js';
 // ---------------------------------------------------------------------------
 
 /**
- * Write tools that did not work with Grimmory until they were repaired for
- * v3.6.0. They are registered only when named in GRIMMORY_MCP_ENABLE_TOOLS, so
- * an update does not hand every account working metadata, author and
- * reading-state writes unasked. Asking before each call is the client's job;
- * the annotations mark every write tool.
+ * Write tools registered only when named in GRIMMORY_MCP_ENABLE_TOOLS. The
+ * first fourteen did not work with Grimmory until they were repaired for
+ * v3.6.0, so an update does not hand every account working metadata, author
+ * and reading-state writes unasked. The other seven delete data, or replace it
+ * with what Audible, the review providers or a sidecar file hold. Asking before
+ * each call is the client's job; the annotations mark every write tool.
  */
 export const OPT_IN_TOOLS = [
   'grimmory_update_read_status',
@@ -36,6 +37,13 @@ export const OPT_IN_TOOLS = [
   'grimmory_toggle_field_locks',
   'grimmory_consolidate_metadata',
   'grimmory_delete_metadata_values',
+  'grimmory_quick_match_author',
+  'grimmory_refresh_reviews',
+  'grimmory_delete_review',
+  'grimmory_delete_all_book_reviews',
+  'grimmory_delete_note',
+  'grimmory_import_sidecar',
+  'grimmory_bulk_import_sidecar',
 ] as const;
 
 const OPT_IN = new Set<string>(OPT_IN_TOOLS);

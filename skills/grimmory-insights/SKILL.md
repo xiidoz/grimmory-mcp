@@ -8,6 +8,8 @@ Access reading analytics, recommendations of similar books, reviews, and your re
 
 ## Available Tools
 
+grimmory_refresh_reviews, grimmory_delete_review and grimmory_delete_all_book_reviews are opt-in: they must be named in `GRIMMORY_MCP_ENABLE_TOOLS`, otherwise they are missing from the tool list.
+
 ### Statistics
 
 - **grimmory_get_stats** - Get your reading statistics

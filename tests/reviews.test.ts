@@ -9,7 +9,7 @@ import { createBook, createReview } from "./helpers/factories.js";
 let h: Harness;
 
 beforeEach(async () => {
-  h = await createHarness();
+  h = await createHarness({ enable: "all" });
 });
 
 afterEach(async () => {

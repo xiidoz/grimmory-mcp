@@ -9,7 +9,7 @@ import { createBook, createLibrary } from "./helpers/factories.js";
 let h: Harness;
 
 beforeEach(async () => {
-  h = await createHarness();
+  h = await createHarness({ enable: "all" });
   h.fake.on("GET", "/api/v1/settings", {
     metadataPersistenceSettings: { moveFilesToLibraryPattern: false, sidecarSettings: { enabled: true } },
   });

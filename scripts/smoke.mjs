@@ -1,0 +1,725 @@
+#!/usr/bin/env node
+/**
+ * Smoke test of the built server, end to end: starts dist/index.js, or a Docker image, against a small fake
+ * Grimmory on 127.0.0.1 and talks MCP to it over stdio. Exits 1 if a check fails. Uses only Node built-ins.
+ *
+ *   npm run build && node scripts/smoke.mjs
+ *   SMOKE_IMAGE=grimmory-mcp node scripts/smoke.mjs
+ *     runs `docker run -i --rm --network host ... grimmory-mcp` instead of node (Linux)
+ *   SMOKE_IMAGE=grimmory-mcp SMOKE_DOCKER_HOST=host.docker.internal node scripts/smoke.mjs
+ *     for Docker Desktop, where --network host does not reach this computer's 127.0.0.1
+ *
+ * The expected tool list comes from dist/lib.js, so build first in either mode. GRIMMORY_* settings of the shell
+ * are dropped: the servers under test get only those for the fake.
+ */
+
+import { spawn, spawnSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { setTimeout as delay } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
+
+// Before anything loads dist/: should importing it start the server, it finds no real Grimmory to sign in to, and
+// every process started from here inherits the clean environment. This script itself sends no HTTP request; the
+// servers under test run as child processes, with their own fetch.
+for (const key of Object.keys(process.env)) {
+  if (key.toUpperCase().startsWith('GRIMMORY_')) delete process.env[key];
+}
+globalThis.fetch = () => Promise.reject(new Error('the smoke test talks only to its fake Grimmory'));
+
+const ROOT = fileURLToPath(new URL('..', import.meta.url));
+const PACKAGE = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+const SERVER_ENTRY = fileURLToPath(new URL('../dist/index.js', import.meta.url));
+const LIBRARY_ENTRY = new URL('../dist/lib.js', import.meta.url).href;
+
+const IMAGE = process.env.SMOKE_IMAGE?.trim() || undefined;
+const DOCKER_HOST = process.env.SMOKE_DOCKER_HOST?.trim() || undefined;
+
+/** The whole run: a hung server must not hang CI. */
+const TOTAL_LIMIT_MS = 120_000;
+/** One answer from the server, including the start of a container. */
+const REPLY_LIMIT_MS = 20_000;
+/** How soon the server must exit once stdin is closed or SIGTERM sent. */
+const EXIT_LIMIT_MS = 5_000;
+/** tools/list requests of the flush check: each answer is about 30 KB, together far more than a pipe holds. */
+const FLUSH_REQUESTS = 16;
+
+const USERNAME = 'smoke';
+const PASSWORD = 'smoke-password';
+const LIBRARY_NAME = 'Smoke Test Library';
+const INITIALIZE = {
+  protocolVersion: '2025-06-18',
+  capabilities: {},
+  clientInfo: { name: 'grimmory-mcp-smoke', version: PACKAGE.version },
+};
+
+/** What dist/lib.js must export. */
+const LIBRARY_EXPORTS = [
+  'createGrimmoryServer',
+  'SERVER_NAME',
+  'SERVER_VERSION',
+  'GrimmoryClient',
+  'ConfigurationError',
+  'readClientConfig',
+  'ResponseFormatter',
+  'OPT_IN_TOOLS',
+  'parseEnabledTools',
+  'ENABLE_TOOLS_ENV',
+  'TESTED_GRIMMORY_VERSION',
+];
+
+// ---------------------------------------------------------------------------
+// Report
+// ---------------------------------------------------------------------------
+
+let passed = 0;
+let failed = 0;
+const children = new Set();
+/** Containers that may still exist. Killing a docker run client does not stop its container. */
+const containers = new Set();
+
+/**
+ * Synchronous, so that it works right before process.exit too. Bounded, because it blocks the overall time limit:
+ * a Docker daemon that stopped answering must end the run, not hang it.
+ */
+function removeContainer(name) {
+  spawnSync('docker', ['rm', '-f', name], { stdio: 'ignore', timeout: 10_000, killSignal: 'SIGKILL' });
+  containers.delete(name);
+}
+
+/** Kill every process this script started and remove the containers that may still run. */
+function killAll() {
+  for (const child of children) child.kill('SIGKILL');
+  for (const name of containers) removeContainer(name);
+}
+
+function report(status, name, detail) {
+  console.log(`${status.padEnd(4)}  ${name}${detail ? `: ${detail}` : ''}`);
+}
+
+/** Run one check: `fn` returns a detail for the report, or throws. */
+async function check(name, fn) {
+  try {
+    report('ok', name, await fn());
+    passed += 1;
+    return true;
+  } catch (error) {
+    report('FAIL', name, error instanceof Error ? error.message : String(error));
+    failed += 1;
+    return false;
+  }
+}
+
+const overall = setTimeout(() => {
+  report('FAIL', 'time limit', `the smoke test did not finish within ${TOTAL_LIMIT_MS / 1000} s`);
+  killAll();
+  process.exit(1);
+}, TOTAL_LIMIT_MS);
+
+/** Wait for `promise`, failing with `message` after `ms` milliseconds. */
+async function within(promise, ms, message) {
+  let timer;
+  const limit = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(message)), ms);
+  });
+  try {
+    return await Promise.race([promise, limit]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function describeExit(exit) {
+  if (exit.error) return `could not start: ${exit.error.message}`;
+  return exit.signal ? `signal ${exit.signal}` : `code ${exit.code}`;
+}
+
+function excerpt(text) {
+  return JSON.stringify(text.length > 200 ? `${text.slice(0, 200)}…` : text);
+}
+
+// ---------------------------------------------------------------------------
+// Fake Grimmory
+// ---------------------------------------------------------------------------
+
+/** A JWT whose exp claim lies `seconds` ahead: the server reads the token's expiry from it, with 30 s to spare. */
+function jwt(seconds) {
+  const part = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
+  const exp = Math.floor(Date.now() / 1000) + seconds;
+  return `${part({ alg: 'HS256', typ: 'JWT' })}.${part({ sub: '1', exp })}.smoke`;
+}
+
+function sendJson(response, status, body) {
+  const text = JSON.stringify(body);
+  response.writeHead(status, { 'content-type': 'application/json', 'content-length': Buffer.byteLength(text) });
+  response.end(text);
+}
+
+/** Grimmory's error body. */
+function apiError(status, message) {
+  return { status, message, timestamp: new Date().toISOString() };
+}
+
+/**
+ * A fake Grimmory on 127.0.0.1 and a random port. It answers the sign-in the server sends at start (POST
+ * /api/v1/auth/login with the username and password) and GET /api/v1/libraries; everything else gets a JSON 404.
+ *
+ * @param {'accept' | 'refuse' | 'hold' | 'hold-libraries'} mode accept the sign-in, answer it with 401, or never
+ *   answer it; hold-libraries accepts it and never answers GET /api/v1/libraries
+ */
+async function startFake(mode) {
+  const accessToken = jwt(7200);
+  const requests = [];
+  const listeners = new Set();
+  const http = createServer((request, response) => {
+    const chunks = [];
+    request.on('data', (chunk) => chunks.push(chunk));
+    request.on('end', () => {
+      const path = new URL(request.url ?? '/', 'http://127.0.0.1').pathname;
+      const body = Buffer.concat(chunks).toString('utf8');
+      const recorded = { method: request.method, path, headers: request.headers, body };
+      requests.push(recorded);
+      for (const listener of listeners) listener(recorded);
+
+      if (request.method === 'POST' && path === '/api/v1/auth/login') {
+        if (mode === 'accept' || mode === 'hold-libraries') {
+          // `expires` is what Grimmory sends; the server goes by the token's exp claim.
+          sendJson(response, 200, { accessToken, refreshToken: jwt(86_400), expires: 7200, isDefaultPassword: false });
+        } else if (mode === 'refuse') {
+          sendJson(response, 401, apiError(401, 'Invalid username or password'));
+        }
+      } else if (request.method === 'GET' && path === '/api/v1/libraries') {
+        if (mode !== 'hold-libraries') {
+          sendJson(response, 200, [{ id: 1, name: LIBRARY_NAME, paths: [{ id: 1, path: '/books' }] }]);
+        }
+      } else {
+        sendJson(response, 404, apiError(404, 'Resource not found.'));
+      }
+    });
+  });
+  await new Promise((resolve, reject) => {
+    http.once('error', reject);
+    http.listen(0, '127.0.0.1', resolve);
+  });
+
+  return {
+    port: http.address().port,
+    accessToken,
+    requests,
+    /** Resolves with the first request, past or future, that passes `test`. */
+    waitFor(test) {
+      const seen = requests.find(test);
+      if (seen) return Promise.resolve(seen);
+      return new Promise((resolve) => {
+        const listener = (request) => {
+          if (!test(request)) return;
+          listeners.delete(listener);
+          resolve(request);
+        };
+        listeners.add(listener);
+      });
+    },
+    close() {
+      http.closeAllConnections();
+      return new Promise((resolve) => http.close(() => resolve()));
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// The server under test, with a minimal JSON-RPC client on its stdio
+// ---------------------------------------------------------------------------
+
+function isJsonRpc(message) {
+  if (!message || typeof message !== 'object' || Array.isArray(message) || message.jsonrpc !== '2.0') return false;
+  if (typeof message.method === 'string') return true;
+  const id = message.id;
+  const validId = typeof id === 'number' || typeof id === 'string' || id === null;
+  return validId && ('result' in message || 'error' in message);
+}
+
+/** Names the containers of this run. The pid alone may repeat: run in a container, this script may be pid 1. */
+const RUN_ID = `${process.pid}-${randomBytes(4).toString('hex')}`;
+let containerCount = 0;
+
+class ServerProcess {
+  constructor(fake) {
+    const host = IMAGE && DOCKER_HOST ? DOCKER_HOST : '127.0.0.1';
+    // The only GRIMMORY_* settings: those of this shell are gone (see the top), and GRIMMORY_MCP_ENABLE_TOOLS and the
+    // like would change the tool list.
+    const env = {
+      ...process.env,
+      GRIMMORY_URL: `http://${host}:${fake.port}`,
+      GRIMMORY_USERNAME: USERNAME,
+      GRIMMORY_PASSWORD: PASSWORD,
+    };
+    // Named, so that it can be removed: killing the docker run client leaves the container running.
+    this.container = IMAGE ? `grimmory-mcp-smoke-${RUN_ID}-${++containerCount}` : undefined;
+    const [command, args] = IMAGE
+      ? [
+          'docker',
+          [
+            'run',
+            '-i',
+            '--rm',
+            ...(DOCKER_HOST ? [] : ['--network', 'host']),
+            '-e',
+            'GRIMMORY_URL',
+            '-e',
+            'GRIMMORY_USERNAME',
+            '-e',
+            'GRIMMORY_PASSWORD',
+            '--name',
+            this.container,
+            IMAGE,
+          ],
+        ]
+      : [process.execPath, [SERVER_ENTRY]];
+
+    this.child = spawn(command, args, { cwd: ROOT, env, stdio: 'pipe' });
+    children.add(this.child);
+    if (this.container) containers.add(this.container);
+    this.stdout = '';
+    this.stderr = '';
+    this.lines = 0;
+    this.invalid = [];
+    this.unfinished = '';
+    this.waiting = new Map();
+    /** Every answer by its id. */
+    this.answers = new Map();
+    this.nextId = 1;
+
+    this.exited = new Promise((resolve) => {
+      this.child.once('exit', (code, signal) => resolve({ code, signal, at: Date.now() }));
+      this.child.once('error', (error) => resolve({ code: null, signal: null, error, at: Date.now() }));
+    });
+    // A docker run client that ends without a signal leaves no container: it stopped, or never started.
+    if (this.container) {
+      void this.exited.then((exit) => exit.signal === null && containers.delete(this.container));
+    }
+    this.closed = new Promise((resolve) => {
+      this.child.once('close', resolve);
+      this.child.once('error', resolve);
+    }).then(() => children.delete(this.child));
+
+    this.child.stdin.on('error', () => {
+      // The server may exit before it reads everything.
+    });
+    this.child.stdout.setEncoding('utf8');
+    this.child.stdout.on('data', (text) => this.onStdout(text));
+    this.child.stderr.setEncoding('utf8');
+    this.child.stderr.on('data', (text) => {
+      this.stderr += text;
+    });
+  }
+
+  onStdout(text) {
+    this.stdout += text;
+    this.unfinished += text;
+    let end;
+    while ((end = this.unfinished.indexOf('\n')) !== -1) {
+      const line = this.unfinished.slice(0, end).replace(/\r$/, '');
+      this.unfinished = this.unfinished.slice(end + 1);
+      this.onLine(line);
+    }
+  }
+
+  onLine(line) {
+    this.lines += 1;
+    let message;
+    try {
+      message = JSON.parse(line);
+    } catch {
+      message = undefined;
+    }
+    if (!isJsonRpc(message)) {
+      this.invalid.push(line);
+      return;
+    }
+    if (typeof message.method === 'string') return;
+    this.answers.set(message.id, message);
+    if (this.waiting.has(message.id)) {
+      this.waiting.get(message.id)(message);
+      this.waiting.delete(message.id);
+    }
+  }
+
+  send(message) {
+    this.child.stdin.write(`${JSON.stringify(message)}\n`);
+  }
+
+  /** Send a request and wait for its answer; an error answer throws. */
+  async request(method, params) {
+    const id = this.nextId++;
+    const answer = new Promise((resolve) => this.waiting.set(id, resolve));
+    this.send({ jsonrpc: '2.0', id, method, params });
+    const message = await within(
+      Promise.race([answer, this.exited.then((exit) => ({ exit }))]),
+      REPLY_LIMIT_MS,
+      `no answer to ${method} within ${REPLY_LIMIT_MS / 1000} s`,
+    );
+    if (message.exit) throw new Error(`the server exited (${describeExit(message.exit)}) before it answered ${method}`);
+    if (message.error) throw new Error(`${method} answered with error ${message.error.code}: ${message.error.message}`);
+    return message.result;
+  }
+
+  closeStdin() {
+    this.child.stdin.end();
+  }
+
+  kill() {
+    if (this.child.exitCode !== null || this.child.signalCode !== null) return;
+    this.child.kill('SIGKILL');
+    if (this.container && containers.has(this.container)) removeContainer(this.container);
+  }
+
+  /** Wait at most `ms` for the exit, then for the output to end; kills the process if it does not exit. */
+  async waitExit(ms, since = Date.now()) {
+    let timer;
+    const exit = await Promise.race([
+      this.exited,
+      new Promise((resolve) => {
+        timer = setTimeout(resolve, ms, null);
+      }),
+    ]);
+    clearTimeout(timer);
+    if (!exit) {
+      this.kill();
+      throw new Error(`still running ${ms / 1000} s later`);
+    }
+    if (exit.error) throw new Error(describeExit(exit));
+    await within(this.closed, ms, 'its output did not end after it exited');
+    return { ...exit, ms: exit.at - since };
+  }
+
+  /** Why stdout is not purely JSON-RPC 2.0 messages, one per line, or undefined. */
+  stdoutProblem() {
+    if (this.invalid.length > 0) return `a line that is not a JSON-RPC 2.0 message: ${excerpt(this.invalid[0])}`;
+    if (this.unfinished) return `an unfinished last line: ${excerpt(this.unfinished)}`;
+    return undefined;
+  }
+
+  showStderr() {
+    const lines = this.stderr.trimEnd().split(/\r?\n/).filter(Boolean).slice(-20);
+    if (lines.length > 0) console.log(lines.map((line) => `      | ${line}`).join('\n'));
+  }
+}
+
+/** Start a fake Grimmory and the server, run `body`, and clean up; on a failure, show the server's stderr. */
+async function withServer(mode, body) {
+  const fake = await startFake(mode);
+  const server = new ServerProcess(fake);
+  const failedBefore = failed;
+  try {
+    await body(server, fake);
+  } finally {
+    server.kill();
+    await server.closed;
+    await fake.close();
+    if (failed > failedBefore) server.showStderr();
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Checks
+// ---------------------------------------------------------------------------
+
+/** Every tool dist/lib.js registers, and those on by default: all but OPT_IN_TOOLS. */
+async function expectedTools() {
+  const lib = await import(LIBRARY_ENTRY);
+  // Registration only keeps the client; it sends nothing.
+  const client = new lib.GrimmoryClient({ baseUrl: 'http://127.0.0.1', username: USERNAME, password: PASSWORD });
+  const { registered } = lib.createGrimmoryServer(client).tools;
+  const unknown = lib.OPT_IN_TOOLS.filter((name) => !registered.includes(name));
+  if (unknown.length > 0) throw new Error(`OPT_IN_TOOLS names tools that are not registered: ${unknown.join(', ')}`);
+  return { all: registered, defaults: registered.filter((name) => !lib.OPT_IN_TOOLS.includes(name)) };
+}
+
+/**
+ * dist/lib.js prints nothing and starts nothing on import, and exports the API. Returns whether the import in a child
+ * process passed: only then may this process import it.
+ */
+async function checkLibrary() {
+  let imported = false;
+  await check('library entry', async () => {
+    const args = ['--input-type=module', '-e', 'await import(process.argv[1]);', LIBRARY_ENTRY];
+    const child = spawn(process.execPath, args, { cwd: ROOT, stdio: 'pipe' });
+    let output = '';
+    child.stdout.on('data', (chunk) => (output += chunk));
+    child.stderr.on('data', (chunk) => (output += chunk));
+    const exit = await within(
+      new Promise((resolve) => {
+        child.once('close', (code, signal) => resolve({ code, signal }));
+        child.once('error', (error) => resolve({ error }));
+      }),
+      REPLY_LIMIT_MS,
+      'importing dist/lib.js keeps the process running',
+    ).finally(() => child.kill('SIGKILL'));
+    if (exit.code !== 0) throw new Error(`importing dist/lib.js failed (${describeExit(exit)}): ${excerpt(output)}`);
+    if (output) throw new Error(`importing dist/lib.js printed ${excerpt(output)}`);
+    imported = true;
+
+    const lib = await import(LIBRARY_ENTRY);
+    const missing = LIBRARY_EXPORTS.filter((name) => lib[name] === undefined);
+    if (missing.length > 0) throw new Error(`dist/lib.js does not export ${missing.join(', ')}`);
+    if (lib.SERVER_VERSION !== PACKAGE.version) {
+      throw new Error(`SERVER_VERSION is ${lib.SERVER_VERSION}, package.json has ${PACKAGE.version}`);
+    }
+    return 'exports the API; the import prints nothing and leaves nothing running';
+  });
+  return imported;
+}
+
+async function checkCommandLineEntry() {
+  await check('command-line entry', async () => {
+    const first = readFileSync(SERVER_ENTRY, 'utf8').split(/\r?\n/, 1)[0];
+    if (first !== '#!/usr/bin/env node') throw new Error(`dist/index.js starts with ${excerpt(first)}`);
+    return 'dist/index.js starts with #!/usr/bin/env node';
+  });
+}
+
+/** initialize, tools/list and tools/call, then closing stdin; stdout must hold only JSON-RPC 2.0 messages. */
+async function checkSession(tools) {
+  await withServer('accept', async (server, fake) => {
+    // Sent at once: the server keeps what arrives during its sign-in and answers once it is connected.
+    let answered = false;
+    await check('initialize', async () => {
+      const info = (await server.request('initialize', INITIALIZE))?.serverInfo ?? {};
+      answered = true;
+      if (info.name !== PACKAGE.name || info.version !== PACKAGE.version) {
+        const expected = `${PACKAGE.name} ${PACKAGE.version}`;
+        throw new Error(`serverInfo is ${info.name} ${info.version}, package.json has ${expected}`);
+      }
+      return `${info.name} ${info.version}`;
+    });
+    if (answered) {
+      server.send({ jsonrpc: '2.0', method: 'notifications/initialized' });
+
+      await check('tools/list', async () => {
+        if (tools instanceof Error) throw new Error(`no expected tool list: ${tools.message}`);
+        const names = [];
+        let cursor;
+        do {
+          const page = await server.request('tools/list', cursor === undefined ? {} : { cursor });
+          names.push(...page.tools.map((tool) => tool.name));
+          cursor = page.nextCursor;
+        } while (cursor !== undefined);
+        const missing = tools.defaults.filter((name) => !names.includes(name));
+        const extra = names.filter((name) => !tools.defaults.includes(name));
+        const twice = names.filter((name, index) => names.indexOf(name) !== index);
+        if (missing.length > 0 || extra.length > 0 || twice.length > 0) {
+          const parts = [
+            missing.length > 0 && `missing ${missing.join(', ')}`,
+            extra.length > 0 && `not expected ${extra.join(', ')}`,
+            twice.length > 0 && `listed twice ${twice.join(', ')}`,
+          ];
+          throw new Error(parts.filter(Boolean).join('; '));
+        }
+        return `the ${names.length} default tools; the ${tools.all.length - names.length} opt-in tools are off`;
+      });
+
+      await check('tools/call grimmory_list_libraries', async () => {
+        const result = await server.request('tools/call', { name: 'grimmory_list_libraries', arguments: {} });
+        const text = (result?.content ?? []).map((part) => part.text ?? '').join('\n');
+        if (result?.isError) throw new Error(`the tool answered with an error: ${excerpt(text)}`);
+        if (!text.includes(LIBRARY_NAME)) throw new Error(`the answer lacks the fake library: ${excerpt(text)}`);
+        return 'lists the fake library';
+      });
+
+      await check('sign-in', async () => {
+        const login = fake.requests.find((r) => r.method === 'POST' && r.path === '/api/v1/auth/login');
+        if (!login) throw new Error('the server never signed in');
+        let body;
+        try {
+          body = JSON.parse(login.body);
+        } catch {
+          body = undefined;
+        }
+        if (body?.username !== USERNAME || body?.password !== PASSWORD) {
+          throw new Error(`the sign-in sent ${excerpt(login.body)}`);
+        }
+        const libraries = fake.requests.find((r) => r.method === 'GET' && r.path === '/api/v1/libraries');
+        if (libraries?.headers.authorization !== `Bearer ${fake.accessToken}`) {
+          throw new Error('GET /api/v1/libraries did not carry the access token');
+        }
+        return 'username and password to /api/v1/auth/login, then the access token';
+      });
+
+      await check('stdin closed', async () => {
+        const since = Date.now();
+        server.closeStdin();
+        const exit = await server.waitExit(EXIT_LIMIT_MS, since);
+        if (exit.code !== 0) throw new Error(`exited with ${describeExit(exit)}`);
+        return `exit 0 after ${exit.ms} ms`;
+      });
+    }
+
+    await check('stdout', async () => {
+      server.kill();
+      await server.closed;
+      const problem = server.stdoutProblem();
+      if (problem) throw new Error(problem);
+      return `${server.lines} lines, each a JSON-RPC 2.0 message`;
+    });
+  });
+}
+
+/**
+ * Answers already written must arrive although the client closes stdin right away. On Linux and macOS Node writes to
+ * a pipe asynchronously: while nothing reads them, the answers wait in the server's memory, and an exit that does not
+ * wait for them cuts them off. On Windows pipe writes are synchronous, so this passes there either way.
+ */
+async function checkAnswersAtExit() {
+  await withServer('accept', async (server) => {
+    await check('answers written before stdin closed', async () => {
+      await server.request('initialize', INITIALIZE);
+      server.send({ jsonrpc: '2.0', method: 'notifications/initialized' });
+      const ids = [];
+      for (let n = 0; n < FLUSH_REQUESTS; n += 1) {
+        const id = server.nextId++;
+        ids.push(id);
+        server.send({ jsonrpc: '2.0', id, method: 'tools/list', params: {} });
+      }
+      // Deliberate pauses: the server writes its answers while nothing reads them, then stdin ends.
+      server.child.stdout.pause();
+      await delay(500);
+      const since = Date.now();
+      server.closeStdin();
+      await delay(300);
+      server.child.stdout.resume();
+      const exit = await server.waitExit(EXIT_LIMIT_MS, since);
+      const lost = ids.filter((id) => !server.answers.has(id));
+      if (lost.length > 0) throw new Error(`${lost.length} of ${ids.length} tools/list answers did not arrive`);
+      const wrong = ids.find((id) => !Array.isArray(server.answers.get(id).result?.tools));
+      if (wrong !== undefined) {
+        throw new Error(`tools/list answered ${excerpt(JSON.stringify(server.answers.get(wrong)))}`);
+      }
+      if (exit.code !== 0) throw new Error(`exited with ${describeExit(exit)}`);
+      const problem = server.stdoutProblem();
+      if (problem) throw new Error(`stdout has ${problem}`);
+      const kilobytes = Math.round(Buffer.byteLength(server.stdout) / 1024);
+      return `initialize and ${ids.length} tools/list answers, ${kilobytes} KB; exit 0 after ${exit.ms} ms`;
+    });
+  });
+}
+
+async function checkSigterm() {
+  if (process.platform === 'win32') {
+    report('skip', 'SIGTERM', 'Node cannot deliver SIGTERM gracefully on Windows');
+    return;
+  }
+  await withServer('accept', async (server) => {
+    await check('SIGTERM', async () => {
+      // Once initialize is answered, the server is connected and its signal handlers are in place.
+      await server.request('initialize', INITIALIZE);
+      const since = Date.now();
+      server.child.kill('SIGTERM');
+      const exit = await server.waitExit(EXIT_LIMIT_MS, since);
+      if (exit.code !== 0) throw new Error(`exited with ${describeExit(exit)}`);
+      const problem = server.stdoutProblem();
+      if (problem) throw new Error(`stdout has ${problem}`);
+      return `exit 0 after ${exit.ms} ms`;
+    });
+  });
+}
+
+async function checkLeavingDuringSignIn() {
+  await withServer('hold', async (server, fake) => {
+    await check('stdin closed during sign-in', async () => {
+      const signIn = await within(
+        Promise.race([
+          fake.waitFor((r) => r.method === 'POST' && r.path === '/api/v1/auth/login'),
+          server.exited.then((exit) => ({ exit })),
+        ]),
+        REPLY_LIMIT_MS,
+        `no sign-in within ${REPLY_LIMIT_MS / 1000} s`,
+      );
+      if (signIn.exit) throw new Error(`the server exited (${describeExit(signIn.exit)}) before it signed in`);
+      const since = Date.now();
+      server.closeStdin();
+      const exit = await server.waitExit(EXIT_LIMIT_MS, since);
+      if (exit.code !== 0) throw new Error(`exited with ${describeExit(exit)}`);
+      if (server.stdout) throw new Error(`wrote to stdout: ${excerpt(server.stdout)}`);
+      return `exit 0 after ${exit.ms} ms`;
+    });
+  });
+}
+
+/**
+ * An idle server may exit by itself once stdin ends. This one waits for Grimmory, so only its stdin handlers end it.
+ */
+async function checkLeavingDuringToolCall() {
+  await withServer('hold-libraries', async (server, fake) => {
+    await check('stdin closed during a tool call', async () => {
+      await server.request('initialize', INITIALIZE);
+      server.send({ jsonrpc: '2.0', method: 'notifications/initialized' });
+      // Not server.request: the answer should never come.
+      const id = server.nextId++;
+      const answer = new Promise((resolve) => server.waiting.set(id, resolve));
+      const params = { name: 'grimmory_list_libraries', arguments: {} };
+      server.send({ jsonrpc: '2.0', id, method: 'tools/call', params });
+      const call = await within(
+        Promise.race([
+          fake.waitFor((r) => r.method === 'GET' && r.path === '/api/v1/libraries'),
+          server.exited.then((exit) => ({ exit })),
+          answer.then((message) => ({ answer: message })),
+        ]),
+        REPLY_LIMIT_MS,
+        `no GET /api/v1/libraries within ${REPLY_LIMIT_MS / 1000} s`,
+      );
+      if (call.exit) throw new Error(`the server exited (${describeExit(call.exit)}) before it called Grimmory`);
+      if (call.answer) {
+        throw new Error(`tools/call was answered before it reached Grimmory: ${excerpt(JSON.stringify(call.answer))}`);
+      }
+      const since = Date.now();
+      server.closeStdin();
+      const exit = await server.waitExit(EXIT_LIMIT_MS, since);
+      if (exit.code !== 0) throw new Error(`exited with ${describeExit(exit)}`);
+      const problem = server.stdoutProblem();
+      if (problem) throw new Error(`stdout has ${problem}`);
+      return `exit 0 after ${exit.ms} ms`;
+    });
+  });
+}
+
+async function checkRefusedSignIn() {
+  await withServer('refuse', async (server) => {
+    await check('sign-in refused (401)', async () => {
+      // stdin stays open: closing it would shut the server down instead.
+      const exit = await server.waitExit(REPLY_LIMIT_MS);
+      if (exit.code !== 1) throw new Error(`exited with ${describeExit(exit)}, not code 1`);
+      if (server.stdout) throw new Error(`wrote to stdout: ${excerpt(server.stdout)}`);
+      if (!server.stderr.includes('Sign-in failed (401)')) throw new Error('stderr does not give the reason');
+      return 'exit 1, nothing on stdout, the reason on stderr';
+    });
+  });
+}
+
+// ---------------------------------------------------------------------------
+
+const target = IMAGE
+  ? `Docker image ${IMAGE}, ${DOCKER_HOST ? `Grimmory at ${DOCKER_HOST}` : 'with --network host'}`
+  : `node dist/index.js on Node ${process.version}`;
+console.log(`smoke: ${target}`);
+try {
+  // Imported into this process only once a child process has shown that the import starts nothing.
+  const tools = (await checkLibrary())
+    ? await expectedTools().catch((error) => (error instanceof Error ? error : new Error(String(error))))
+    : new Error('dist/lib.js failed the library check');
+  await checkCommandLineEntry();
+  await checkSession(tools);
+  await checkAnswersAtExit();
+  await checkSigterm();
+  await checkLeavingDuringSignIn();
+  await checkLeavingDuringToolCall();
+  await checkRefusedSignIn();
+} catch (error) {
+  report('FAIL', 'smoke test', error instanceof Error ? (error.stack ?? error.message) : String(error));
+  failed += 1;
+} finally {
+  clearTimeout(overall);
+  killAll();
+}
+console.log(failed > 0 ? `smoke: ${failed} of ${passed + failed} checks failed` : `smoke: all ${passed} checks passed`);
+process.exit(failed > 0 ? 1 : 0);

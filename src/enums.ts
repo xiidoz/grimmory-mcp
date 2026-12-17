@@ -1,0 +1,232 @@
+// ============================================================================
+// Grimmory MCP Server — Value lists taken from Grimmory v3.6.0
+// ============================================================================
+//
+// Each list names the Grimmory source it was read from, so it can be checked
+// again when Grimmory changes.
+
+/** model/enums/ReadStatus.java. UNSET clears the status. */
+export const READ_STATUSES = [
+  'UNREAD',
+  'READING',
+  'RE_READING',
+  'READ',
+  'PARTIALLY_READ',
+  'PAUSED',
+  'WONT_READ',
+  'ABANDONED',
+  'UNSET',
+] as const;
+
+/** model/enums/BookFileType.java */
+export const BOOK_FILE_TYPES = ['PDF', 'EPUB', 'CBX', 'FB2', 'MOBI', 'AZW3', 'AUDIOBOOK'] as const;
+
+/** model/enums/MetadataProvider.java (mixed case, exactly as Grimmory spells them) */
+export const METADATA_PROVIDERS = [
+  'OpenLibrary',
+  'Amazon',
+  'GoodReads',
+  'Google',
+  'Hardcover',
+  'Comicvine',
+  'Douban',
+  'Lubimyczytac',
+  'Ranobedb',
+  'Audible',
+  'AppleBooks',
+] as const;
+
+/** model/enums/MergeMetadataType.java */
+export const MERGE_METADATA_TYPES = [
+  'authors',
+  'categories',
+  'moods',
+  'tags',
+  'series',
+  'publishers',
+  'languages',
+] as const;
+
+/** model/entity/NotebookEntryView.java */
+export const NOTEBOOK_ENTRY_TYPES = ['HIGHLIGHT', 'NOTE', 'BOOKMARK'] as const;
+
+/** service/browse/BookSortRegistry.java, without `id` (rejected by SortParser). */
+export const BOOK_SORT_KEYS = [
+  'addedOn',
+  'title',
+  'subtitle',
+  'seriesName',
+  'seriesNumber',
+  'publisher',
+  'publishedDate',
+  'amazonRating',
+  'amazonReviewCount',
+  'goodreadsRating',
+  'goodreadsReviewCount',
+  'hardcoverRating',
+  'hardcoverReviewCount',
+  'ranobedbRating',
+  'lubimyczytacRating',
+  'audibleRating',
+  'audibleReviewCount',
+  'applebooksRating',
+  'applebooksReviewCount',
+  'narrator',
+  'pageCount',
+  'language',
+  'personalRating',
+  'lastReadTime',
+  'readStatus',
+  'dateFinished',
+  'authorName',
+  'authorSortName',
+  'readingProgress',
+] as const;
+// `random` is left out on purpose: Grimmory picks a new seed per request, so
+// page-based paging would repeat and skip books.
+
+/** service/browse/AuthorSortRegistry.java, without `id`. */
+export const AUTHOR_SORT_KEYS = [
+  'name',
+  'sortName',
+  'bookCount',
+  'seriesCount',
+  'addedOn',
+  'lastReadTime',
+  'personalRating',
+  'amazonRating',
+  'goodreadsRating',
+  'hardcoverRating',
+  'ranobedbRating',
+] as const;
+
+/**
+ * model/entity/BookMetadataEntity.java: the 49 lock properties that
+ * PUT /books/metadata/toggle-field-locks can set. Any other key makes
+ * Grimmory fail with 500 and save nothing.
+ */
+export const LOCK_FIELDS = [
+  'titleLocked',
+  'subtitleLocked',
+  'publisherLocked',
+  'publishedDateLocked',
+  'descriptionLocked',
+  'isbn13Locked',
+  'isbn10Locked',
+  'openlibraryIdLocked',
+  'asinLocked',
+  'pageCountLocked',
+  'languageLocked',
+  'amazonRatingLocked',
+  'amazonReviewCountLocked',
+  'goodreadsRatingLocked',
+  'goodreadsReviewCountLocked',
+  'hardcoverRatingLocked',
+  'hardcoverReviewCountLocked',
+  'coverLocked',
+  'audiobookCoverLocked',
+  'seriesNameLocked',
+  'seriesNumberLocked',
+  'seriesTotalLocked',
+  'authorsLocked',
+  'categoriesLocked',
+  'moodsLocked',
+  'tagsLocked',
+  'goodreadsIdLocked',
+  'hardcoverIdLocked',
+  'hardcoverBookIdLocked',
+  'googleIdLocked',
+  'comicvineIdLocked',
+  'lubimyczytacIdLocked',
+  'lubimyczytacRatingLocked',
+  'ranobedbIdLocked',
+  'ranobedbRatingLocked',
+  'audibleIdLocked',
+  'audibleRatingLocked',
+  'audibleReviewCountLocked',
+  'applebooksIdLocked',
+  'applebooksRatingLocked',
+  'applebooksReviewCountLocked',
+  'doubanIdLocked',
+  'doubanRatingLocked',
+  'doubanReviewCountLocked',
+  'reviewsLocked',
+  'narratorLocked',
+  'abridgedLocked',
+  'ageRatingLocked',
+  'contentRatingLocked',
+] as const;
+
+/** Alias Grimmory maps to coverLocked (service/metadata/BookMetadataService.java). */
+export const LOCK_FIELD_ALIASES = ['thumbnailLocked'] as const;
+
+/**
+ * model/MetadataClearFlags.java: the fields PUT /books/{id}/metadata can clear. Its cover and audiobookCover flags
+ * are left out: Grimmory v3.6.0 never reads them.
+ */
+export const CLEAR_FLAGS = [
+  'title',
+  'subtitle',
+  'publisher',
+  'publishedDate',
+  'description',
+  'seriesName',
+  'seriesNumber',
+  'seriesTotal',
+  'isbn13',
+  'isbn10',
+  'openlibraryId',
+  'asin',
+  'goodreadsId',
+  'comicvineId',
+  'hardcoverId',
+  'hardcoverBookId',
+  'googleId',
+  'pageCount',
+  'language',
+  'amazonRating',
+  'amazonReviewCount',
+  'goodreadsRating',
+  'goodreadsReviewCount',
+  'hardcoverRating',
+  'hardcoverReviewCount',
+  'lubimyczytacId',
+  'lubimyczytacRating',
+  'ranobedbId',
+  'ranobedbRating',
+  'audibleId',
+  'audibleRating',
+  'audibleReviewCount',
+  'applebooksId',
+  'applebooksRating',
+  'applebooksReviewCount',
+  'doubanId',
+  'doubanRating',
+  'doubanReviewCount',
+  'authors',
+  'categories',
+  'moods',
+  'tags',
+  'reviews',
+  'narrator',
+  'abridged',
+  'ageRating',
+  'contentRating',
+] as const;
+
+/** model/enums/ContentRating.java (BookMetadata.contentRating is a free string in Grimmory). */
+export const CONTENT_RATINGS = ['EVERYONE', 'TEEN', 'MATURE', 'ADULT', 'EXPLICIT'] as const;
+
+/** Dimensions of GET /api/v1/stats/reading/distribution/{dimension} (controller/ReadingStatsController.java). */
+export const READING_DISTRIBUTION_DIMENSIONS = ['status', 'rating', 'stopped'] as const;
+
+export type ReadStatus = (typeof READ_STATUSES)[number];
+export type BookFileType = (typeof BOOK_FILE_TYPES)[number];
+export type MetadataProvider = (typeof METADATA_PROVIDERS)[number];
+export type MergeMetadataType = (typeof MERGE_METADATA_TYPES)[number];
+export type NotebookEntryType = (typeof NOTEBOOK_ENTRY_TYPES)[number];
+export type BookSortKey = (typeof BOOK_SORT_KEYS)[number];
+export type AuthorSortKey = (typeof AUTHOR_SORT_KEYS)[number];
+export type LockField = (typeof LOCK_FIELDS)[number];
+export type ClearFlag = (typeof CLEAR_FLAGS)[number];
+export type ReadingDistributionDimension = (typeof READING_DISTRIBUTION_DIMENSIONS)[number];

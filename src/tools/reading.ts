@@ -1,71 +1,59 @@
 // ============================================================================
-// Grimmory MCP Server — Reading Tools
+// Grimmory MCP Server — Reading State Tools
 // ============================================================================
 
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { GrimmoryClient } from '../services/grimmory-client.js';
-import { ResponseFormatter } from '../services/response-formatter.js';
+import type { GrimmoryClient } from '../services/grimmory-client.js';
+import { apiPath } from '../services/grimmory-client.js';
+import type { ResponseFormatter } from '../services/response-formatter.js';
+import { bookTitle } from '../services/response-formatter.js';
 import {
-  UpdateReadStatusInputSchema,
-  UpdateRatingInputSchema,
   UpdateProgressInputSchema,
+  UpdateRatingInputSchema,
+  UpdateReadStatusInputSchema,
 } from '../schemas/index.js';
 import type {
+  Book,
   BookStatusUpdateResponse,
   PersonalRatingUpdateResponse,
-  ProgressUpdateResponse,
+  ReadProgressRequest,
 } from '../types.js';
+import { asArray, failure, RETRY_NOTE, type ToolServer, writeHints } from './common.js';
 
-// ---------------------------------------------------------------------------
-// Annotations
-// ---------------------------------------------------------------------------
-
-const READING_TOOL_ANNOTATIONS = {
-  readOnlyHint: false,
-  destructiveHint: true,
-  idempotentHint: false,
-  openWorldHint: false,
-} as const;
-
-// ---------------------------------------------------------------------------
-// Registration
-// ---------------------------------------------------------------------------
+/** Grimmory v3.6.0 answers an unknown book ID on these routes with 400, not 404. */
+function unknownBook(bookId: number) {
+  return {
+    notFound: `No book with ID ${bookId}`,
+    badRequest: `Grimmory refused the request; most likely no book has ID ${bookId}`,
+  };
+}
 
 /**
  * Register all reading-related tools on the MCP server.
- *
- * @param server   — The MCP server instance.
- * @param client   — Authenticated Grimmory API client.
- * @param formatter — Response formatter for JSON / Markdown output.
  */
-export function registerReadingTools(
-  server: McpServer,
-  client: GrimmoryClient,
-  formatter: ResponseFormatter,
-): void {
+export function registerReadingTools(server: ToolServer, client: GrimmoryClient, formatter: ResponseFormatter): void {
   // -- grimmory_update_read_status -------------------------------------------
 
   server.registerTool(
     'grimmory_update_read_status',
     {
-      description: 'Update the read status of a book (e.g. READING, READ, ABANDONED)',
+      description:
+        "Set this account's read status of a book. READ sets the finish date to now, also when the book is " +
+        `already READ; every other status clears the finish date. UNSET clears the status. ${RETRY_NOTE}`,
       inputSchema: UpdateReadStatusInputSchema,
-      annotations: READING_TOOL_ANNOTATIONS,
+      annotations: writeHints({ destructive: true, idempotent: false }),
     },
-    async (args) => {
-      const { bookId, status, response_format } = args;
-
-      const result = await client.put<BookStatusUpdateResponse>(
-        `books/${bookId}/status`,
-        status,
+    async (args, extra) => {
+      const result = await client.post<BookStatusUpdateResponse[]>(
+        'books/status',
+        { bookIds: [args.bookId], status: args.status },
+        { signal: extra.signal },
       );
-
-      if (!result.success) {
-        return formatter.formatError(result.error);
-      }
-
-      return formatter.format(result.data, response_format, {
-        title: `Read Status Updated`,
+      if (!result.success) return failure(formatter, result, unknownBook(args.bookId));
+      const update = asArray(result.data).find((entry) => entry.bookId === args.bookId) ?? asArray(result.data)[0];
+      return formatter.format(update ?? { bookId: args.bookId, readStatus: args.status }, args.response_format, {
+        markdown: (u) =>
+          `Read status of book ${u.bookId} is now ${u.readStatus ?? 'cleared'}` +
+          `${u.dateFinished ? `, finished ${u.dateFinished}` : ''}.`,
       });
     },
   );
@@ -75,52 +63,56 @@ export function registerReadingTools(
   server.registerTool(
     'grimmory_update_rating',
     {
-      description: 'Update the personal rating of a book (1-5)',
+      description:
+        "Set this account's personal rating of a book, a whole number from 1 to 10, replacing the rating that is " +
+        `there. ${RETRY_NOTE}`,
       inputSchema: UpdateRatingInputSchema,
-      annotations: READING_TOOL_ANNOTATIONS,
+      annotations: writeHints({ destructive: true, idempotent: true }),
     },
-    async (args) => {
-      const { bookId, rating, response_format } = args;
-
-      const result = await client.put<PersonalRatingUpdateResponse>(
-        `books/${bookId}/rating`,
-        rating,
+    async (args, extra) => {
+      const result = await client.put<PersonalRatingUpdateResponse[]>(
+        'books/personal-rating',
+        { ids: [args.bookId], rating: args.rating },
+        { signal: extra.signal },
       );
-
-      if (!result.success) {
-        return formatter.formatError(result.error);
-      }
-
-      return formatter.format(result.data, response_format, {
-        title: `Rating Updated`,
+      if (!result.success) return failure(formatter, result, unknownBook(args.bookId));
+      const update = asArray(result.data).find((entry) => entry.bookId === args.bookId) ?? asArray(result.data)[0];
+      return formatter.format(update ?? { bookId: args.bookId, personalRating: args.rating }, args.response_format, {
+        markdown: (u) => `Personal rating of book ${u.bookId} is now ${u.personalRating}/10.`,
       });
     },
   );
 
-  // -- grimmory_update_progress ----------------------------------------------
+  // -- grimmory_update_progress ------------------------------------------------
 
   server.registerTool(
     'grimmory_update_progress',
     {
-      description: 'Update the reading progress of a book (0-100)',
+      description:
+        "Set this account's reading progress of a book in percent, on the book's primary file. Grimmory derives " +
+        'the status from it: 99.5% or more sets READ; more than 0.1% sets READING and replaces any other status, ' +
+        'READ included; less keeps the status or sets UNREAD. The stored position (page, chapter or time) is ' +
+        "cleared: Grimmory's ebook reader reopens at the percentage, but its PDF and comic readers open at page 1 " +
+        'and audiobooks at the start. If the account syncs with Hardcover or KOReader, Grimmory passes the ' +
+        `progress on. ${RETRY_NOTE}`,
       inputSchema: UpdateProgressInputSchema,
-      annotations: READING_TOOL_ANNOTATIONS,
+      annotations: writeHints({ destructive: true, idempotent: true, external: true }),
     },
-    async (args) => {
-      const { bookId, progress, response_format } = args;
-
-      const result = await client.put<ProgressUpdateResponse>(
-        `books/${bookId}/progress`,
-        progress,
-      );
-
-      if (!result.success) {
-        return formatter.formatError(result.error);
+    async (args, extra) => {
+      // The progress is stored per file; take the file from the same book.
+      const book = await client.get<Book>(apiPath`books/${args.bookId}`, undefined, { signal: extra.signal });
+      if (!book.success) return failure(formatter, book, { notFound: `No book with ID ${args.bookId}` });
+      const fileId = book.data?.primaryFile?.id;
+      if (fileId == null) {
+        return formatter.formatError(`Book ${args.bookId} has no file, so it has no reading progress to set.`);
       }
-
-      return formatter.format(result.data, response_format, {
-        title: `Progress Updated`,
-      });
+      const body: ReadProgressRequest = {
+        bookId: args.bookId,
+        fileProgress: { bookFileId: fileId, progressPercent: args.progress },
+      };
+      const result = await client.post<void>('books/progress', body, { signal: extra.signal });
+      if (!result.success) return failure(formatter, result);
+      return formatter.text(`Progress of "${bookTitle(book.data)}" (book ${args.bookId}) set to ${args.progress}%.`);
     },
   );
 }

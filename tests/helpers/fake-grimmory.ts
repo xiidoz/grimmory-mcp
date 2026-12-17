@@ -1,0 +1,207 @@
+/**
+ * A stand-in for Grimmory's HTTP API, installed by stubbing `fetch`.
+ *
+ * Tests register routes, call tools through a real MCP client, and then
+ * assert the requests the server sent: method, path, query and body.
+ */
+
+import { vi } from "vitest";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { GrimmoryClient } from "../../src/services/grimmory-client.js";
+import { createGrimmoryServer } from "../../src/server.js";
+import { OPT_IN_TOOLS } from "../../src/tools/common.js";
+
+export const BASE_URL = "https://grimmory.example";
+
+/** A request as Grimmory would see it. */
+export interface RecordedRequest {
+  method: string;
+  /** Path below the host, such as /api/v1/books/page. */
+  path: string;
+  query: URLSearchParams;
+  /** Parsed JSON body, or undefined. */
+  body: unknown;
+  headers: Headers;
+  signal: AbortSignal | undefined;
+}
+
+type Handler = (request: RecordedRequest) => Response | Promise<Response>;
+
+interface Route {
+  method: string;
+  path: string | RegExp;
+  handler: Handler;
+}
+
+/** A JWT whose payload expires in an hour. */
+export function fakeJwt(expiresInSeconds = 3600): string {
+  const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
+  const exp = Math.floor(Date.now() / 1000) + expiresInSeconds;
+  return `${encode({ alg: "HS256", typ: "JWT" })}.${encode({ sub: "1", exp })}.signature`;
+}
+
+export function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+}
+
+/** An empty answer, as Grimmory gives for `ResponseEntity.ok().build()`. */
+export function empty(status = 200): Response {
+  return new Response(null, { status });
+}
+
+/** Grimmory's error body. */
+export function apiError(status: number, message: string): Response {
+  return json({ status, message, timestamp: "2026-01-01T00:00:00" }, status);
+}
+
+/** What Grimmory answers for a GET to a route it does not have: its web app. */
+export function webAppPage(): Response {
+  return new Response("<!doctype html><html><body>app</body></html>", {
+    status: 200,
+    headers: { "content-type": "text/html" },
+  });
+}
+
+/** A server-sent event stream with one `data:` line per event. */
+export function eventStream(events: unknown[], options: { trailingNewline?: boolean; raw?: string } = {}): Response {
+  let text = options.raw ?? events.map((event) => `data:${JSON.stringify(event)}\n\n`).join("");
+  if (options.trailingNewline === false) text = text.replace(/\n+$/, "");
+  return new Response(text, { status: 200, headers: { "content-type": "text/event-stream" } });
+}
+
+export class FakeGrimmory {
+  readonly requests: RecordedRequest[] = [];
+  private readonly routes: Route[] = [];
+  loginCount = 0;
+
+  constructor() {
+    this.on("POST", "/api/v1/auth/login", () => {
+      this.loginCount += 1;
+      return json({ accessToken: fakeJwt(), refreshToken: fakeJwt(86400), expires: 7200, isDefaultPassword: false });
+    });
+  }
+
+  /**
+   * Register a route; later registrations win. Give a handler, a Response
+   * (served as a copy each time) or a value to send as JSON.
+   */
+  on(method: string, path: string | RegExp, handler: Handler | Response | object | null): this {
+    const fn: Handler =
+      typeof handler === "function"
+        ? (handler as Handler)
+        : handler instanceof Response
+          ? () => handler.clone()
+          : () => json(handler);
+    this.routes.unshift({ method, path, handler: fn });
+    return this;
+  }
+
+  /** Requests other than sign-in. */
+  get apiRequests(): RecordedRequest[] {
+    return this.requests.filter((request) => !request.path.startsWith("/api/v1/auth/"));
+  }
+
+  /** The only API request; fails if there were more or fewer. */
+  single(): RecordedRequest {
+    const requests = this.apiRequests;
+    if (requests.length !== 1) {
+      throw new Error(`Expected one API request, got ${requests.length}: ${requests.map((r) => `${r.method} ${r.path}`).join(", ")}`);
+    }
+    return requests[0]!;
+  }
+
+  find(method: string, path: string): RecordedRequest | undefined {
+    return this.apiRequests.find((request) => request.method === method && request.path === path);
+  }
+
+  readonly fetch = vi.fn(async (input: string | URL | Request, init: RequestInit = {}): Promise<Response> => {
+    const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+    if (url.origin !== BASE_URL) throw new TypeError(`Unexpected host ${url.origin}`);
+    const rawBody = typeof init.body === "string" ? init.body : undefined;
+    const request: RecordedRequest = {
+      method: (init.method ?? "GET").toUpperCase(),
+      path: url.pathname,
+      query: url.searchParams,
+      body: rawBody === undefined ? undefined : JSON.parse(rawBody),
+      headers: new Headers(init.headers),
+      signal: init.signal ?? undefined,
+    };
+    this.requests.push(request);
+    if (request.signal?.aborted) throw request.signal.reason ?? new DOMException("Aborted", "AbortError");
+    const route = this.routes.find(
+      (candidate) =>
+        candidate.method === request.method &&
+        (typeof candidate.path === "string" ? candidate.path === request.path : candidate.path.test(request.path)),
+    );
+    if (!route) {
+      if (request.method === "GET") return webAppPage();
+      return apiError(404, "Resource not found.");
+    }
+    return route.handler(request);
+  });
+}
+
+export interface ToolResult {
+  isError: boolean;
+  text: string;
+  json<T = any>(): T;
+}
+
+export interface Harness {
+  fake: FakeGrimmory;
+  client: GrimmoryClient;
+  mcp: Client;
+  server: McpServer;
+  call(name: string, args?: Record<string, unknown>, options?: { signal?: AbortSignal }): Promise<ToolResult>;
+  close(): Promise<void>;
+}
+
+/**
+ * Start the real server with a fake Grimmory behind it.
+ *
+ * @param options.enable  opt-in tools to enable; "all" enables every one.
+ */
+export async function createHarness(
+  options: { enable?: string[] | "all"; timeoutMs?: number; longTimeoutMs?: number } = {},
+): Promise<Harness> {
+  const fake = new FakeGrimmory();
+  vi.stubGlobal("fetch", fake.fetch);
+
+  const client = new GrimmoryClient({
+    baseUrl: BASE_URL,
+    username: "reader",
+    password: "secret",
+    timeoutMs: options.timeoutMs ?? 2000,
+    longTimeoutMs: options.longTimeoutMs ?? 2000,
+  });
+  const enabled = new Set<string>(options.enable === "all" ? OPT_IN_TOOLS : (options.enable ?? []));
+  const { server } = createGrimmoryServer(client, { enabledTools: enabled });
+
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  const mcp = new Client({ name: "test-client", version: "0.0.1" });
+  await Promise.all([server.connect(serverTransport), mcp.connect(clientTransport)]);
+
+  return {
+    fake,
+    client,
+    mcp,
+    server,
+    async call(name, args = {}, callOptions = {}) {
+      const result = await mcp.callTool({ name, arguments: args }, undefined, callOptions.signal ? { signal: callOptions.signal } : undefined);
+      const content = (result.content ?? []) as Array<{ type: string; text?: string }>;
+      const text = content.filter((block) => block.type === "text").map((block) => block.text ?? "").join("\n");
+      return {
+        isError: result.isError === true,
+        text,
+        json: () => JSON.parse(text),
+      };
+    },
+    async close() {
+      await mcp.close();
+      await server.close();
+      vi.unstubAllGlobals();
+    },
+  };
+}

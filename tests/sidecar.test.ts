@@ -1,508 +1,181 @@
-/**
- * Tests for Sidecar tools (grimmory_get_sidecar, grimmory_get_sidecar_status,
- * grimmory_export_sidecar, grimmory_import_sidecar,
- * grimmory_bulk_export_sidecar, grimmory_bulk_import_sidecar).
- */
+// ============================================================================
+// Sidecar tools: requests sent to a fake Grimmory (fetch is stubbed)
+// ============================================================================
 
-import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest';
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { createTestMCPContext, cleanupMCPContext, callTool, listTools, type TestMCPContext } from './helpers/mcp-helpers.js';
-import { registerSidecarTools } from '../src/tools/sidecar.js';
-import { ResponseFormatter } from '../src/services/response-formatter.js';
-import type { GrimmoryClient } from '../src/services/grimmory-client.js';
-import type { ApiResponse } from '../src/services/grimmory-client.js';
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { apiError, createHarness, empty, json, type Harness } from "./helpers/fake-grimmory.js";
+import { createBook, createLibrary } from "./helpers/factories.js";
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
+let h: Harness;
 
-const BOOK_ID = '00000000-0000-0000-0000-000000000001';
-const LIBRARY_ID = '00000000-0000-0000-0000-000000000002';
+beforeEach(async () => {
+  h = await createHarness({ enable: "all" });
+  h.fake.on("GET", "/api/v1/settings", {
+    metadataPersistenceSettings: { moveFilesToLibraryPattern: false, sidecarSettings: { enabled: true } },
+  });
+});
 
-const mockSidecarContent: Record<string, unknown> = {
-  bookId: BOOK_ID,
-  lastModified: '2025-06-15T10:00:00Z',
-  fields: { title: 'Test Book', author: 'Test Author' },
-};
+afterEach(async () => {
+  await h.close();
+});
 
-const mockSidecarStatus: Record<string, unknown> = {
-  exists: true,
-  lastSynced: '2025-06-15T10:00:00Z',
-  syncStatus: 'SYNCED',
-};
+describe("sidecar reads", () => {
+  it("grimmory_get_sidecar reads the sidecar JSON", async () => {
+    h.fake.on("GET", "/api/v1/books/1/sidecar", { version: "1.0", generatedBy: "grimmory", metadata: { title: "Emma" } });
 
-const mockExportResponse: Record<string, unknown> = {
-  bookId: BOOK_ID,
-  exported: true,
-  content: '---\ntitle: Test Book\n...',
-};
+    const result = await h.call("grimmory_get_sidecar", { bookId: 1 });
 
-const mockImportResponse: Record<string, unknown> = {
-  bookId: BOOK_ID,
-  imported: true,
-  message: 'Sidecar imported successfully',
-};
-
-const mockBulkExportResponse: Record<string, unknown> = {
-  libraryId: LIBRARY_ID,
-  totalBooks: 10,
-  exported: 8,
-  failed: 2,
-};
-
-const mockBulkImportResponse: Record<string, unknown> = {
-  libraryId: LIBRARY_ID,
-  totalProcessed: 10,
-  imported: 9,
-  failed: 1,
-};
-
-function createMockClient(overrides?: {
-  getSidecar?: ApiResponse<Record<string, unknown>>;
-  getSidecarStatus?: ApiResponse<Record<string, unknown>>;
-  exportSidecar?: ApiResponse<Record<string, unknown>>;
-  importSidecar?: ApiResponse<Record<string, unknown>>;
-  bulkExportSidecar?: ApiResponse<Record<string, unknown>>;
-  bulkImportSidecar?: ApiResponse<Record<string, unknown>>;
-}): GrimmoryClient {
-  const defaults = {
-    getSidecar: { success: true, data: mockSidecarContent },
-    getSidecarStatus: { success: true, data: mockSidecarStatus },
-    exportSidecar: { success: true, data: mockExportResponse },
-    importSidecar: { success: true, data: mockImportResponse },
-    bulkExportSidecar: { success: true, data: mockBulkExportResponse },
-    bulkImportSidecar: { success: true, data: mockBulkImportResponse },
-  };
-
-  const opts = { ...defaults, ...overrides };
-
-  return {
-    get: vi.fn(<T>(path: string) => {
-      if (path.endsWith('/sidecar')) return Promise.resolve(opts.getSidecar) as Promise<ApiResponse<T>>;
-      if (path.endsWith('/sidecar/status')) return Promise.resolve(opts.getSidecarStatus) as Promise<ApiResponse<T>>;
-      return Promise.resolve({ success: false, error: 'Unknown path', isError: true }) as Promise<ApiResponse<T>>;
-    }),
-    post: vi.fn(<T>(path: string, _body: unknown) => {
-      if (path.endsWith('/sidecar/export')) return Promise.resolve(opts.exportSidecar) as Promise<ApiResponse<T>>;
-      if (path.endsWith('/sidecar/import')) return Promise.resolve(opts.importSidecar) as Promise<ApiResponse<T>>;
-      if (path.endsWith('/sidecar/export-all')) return Promise.resolve(opts.bulkExportSidecar) as Promise<ApiResponse<T>>;
-      if (path.endsWith('/sidecar/import-all')) return Promise.resolve(opts.bulkImportSidecar) as Promise<ApiResponse<T>>;
-      return Promise.resolve({ success: false, error: 'Unknown path', isError: true }) as Promise<ApiResponse<T>>;
-    }),
-  } as unknown as GrimmoryClient;
-}
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
-describe('Sidecar Tools', () => {
-  const formatter = new ResponseFormatter();
-  let ctx: TestMCPContext;
-  let mockClient: GrimmoryClient;
-
-  beforeAll(async () => {
-    mockClient = createMockClient();
-    ctx = await createTestMCPContext({
-      setup: (server) => {
-        registerSidecarTools(server, mockClient, formatter);
-      },
-    });
+    expect(h.fake.single().path).toBe("/api/v1/books/1/sidecar");
+    expect(result.json().metadata.title).toBe("Emma");
   });
 
-  afterAll(async () => {
-    await cleanupMCPContext(ctx);
+  it("grimmory_get_sidecar explains Grimmory's empty 404", async () => {
+    h.fake.on("GET", "/api/v1/books/1/sidecar", () => empty(404));
+
+    const result = await h.call("grimmory_get_sidecar", { bookId: 1 });
+
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain("has no sidecar file");
   });
 
-  // -- Registration ----------------------------------------------------------
+  it("grimmory_get_sidecar_status reads the status object", async () => {
+    h.fake.on("GET", "/api/v1/books/1/sidecar/status", { status: "OUTDATED" });
 
-  describe('tool registration', () => {
-    it('registers all six sidecar tools', async () => {
-      const tools = await listTools(ctx);
-      const names = tools.map((t) => t.name);
-      expect(names).toContain('grimmory_get_sidecar');
-      expect(names).toContain('grimmory_get_sidecar_status');
-      expect(names).toContain('grimmory_export_sidecar');
-      expect(names).toContain('grimmory_import_sidecar');
-      expect(names).toContain('grimmory_bulk_export_sidecar');
-      expect(names).toContain('grimmory_bulk_import_sidecar');
-    });
+    const result = await h.call("grimmory_get_sidecar_status", { bookId: 1 });
 
-    it('grimmory_get_sidecar has a description', async () => {
-      const tools = await listTools(ctx);
-      const tool = tools.find((t) => t.name === 'grimmory_get_sidecar');
-      expect(tool?.description).toContain('sidecar');
-    });
+    expect(result.json()).toEqual({ status: "OUTDATED" });
+  });
+});
 
-    it('grimmory_get_sidecar_status has a description', async () => {
-      const tools = await listTools(ctx);
-      const tool = tools.find((t) => t.name === 'grimmory_get_sidecar_status');
-      expect(tool?.description).toContain('sidecar');
-    });
+describe("sidecar writes", () => {
+  it("grimmory_export_sidecar checks the setting, exports and confirms the file through the status", async () => {
+    h.fake.on("POST", "/api/v1/books/1/sidecar/export", { message: "Sidecar metadata exported successfully" });
+    h.fake.on("GET", "/api/v1/books/1/sidecar/status", { status: "IN_SYNC" });
 
-    it('grimmory_export_sidecar has a description', async () => {
-      const tools = await listTools(ctx);
-      const tool = tools.find((t) => t.name === 'grimmory_export_sidecar');
-      expect(tool?.description?.toLowerCase()).toContain('export');
-    });
+    const result = await h.call("grimmory_export_sidecar", { bookId: 1 });
 
-    it('grimmory_import_sidecar has a description', async () => {
-      const tools = await listTools(ctx);
-      const tool = tools.find((t) => t.name === 'grimmory_import_sidecar');
-      expect(tool?.description?.toLowerCase()).toContain('import');
-    });
-
-    it('grimmory_bulk_export_sidecar has a description', async () => {
-      const tools = await listTools(ctx);
-      const tool = tools.find((t) => t.name === 'grimmory_bulk_export_sidecar');
-      expect(tool?.description?.toLowerCase()).toContain('export');
-    });
-
-    it('grimmory_bulk_import_sidecar has a description', async () => {
-      const tools = await listTools(ctx);
-      const tool = tools.find((t) => t.name === 'grimmory_bulk_import_sidecar');
-      expect(tool?.description?.toLowerCase()).toContain('import');
-    });
-
-    it('grimmory_import_sidecar has destructiveHint annotation', async () => {
-      const rawTools = await ctx.client.listTools();
-      const tool = rawTools.tools.find((t) => t.name === 'grimmory_import_sidecar');
-      expect(tool?.annotations?.destructiveHint).toBe(true);
-    });
-
-    it('grimmory_bulk_import_sidecar has destructiveHint annotation', async () => {
-      const rawTools = await ctx.client.listTools();
-      const tool = rawTools.tools.find((t) => t.name === 'grimmory_bulk_import_sidecar');
-      expect(tool?.annotations?.destructiveHint).toBe(true);
-    });
-
-    it('grimmory_get_sidecar has readOnlyHint annotation', async () => {
-      const rawTools = await ctx.client.listTools();
-      const tool = rawTools.tools.find((t) => t.name === 'grimmory_get_sidecar');
-      expect(tool?.annotations?.readOnlyHint).toBe(true);
-    });
-
-    it('grimmory_get_sidecar_status has readOnlyHint annotation', async () => {
-      const rawTools = await ctx.client.listTools();
-      const tool = rawTools.tools.find((t) => t.name === 'grimmory_get_sidecar_status');
-      expect(tool?.annotations?.readOnlyHint).toBe(true);
-    });
-
-    it('grimmory_export_sidecar has readOnlyHint annotation', async () => {
-      const rawTools = await ctx.client.listTools();
-      const tool = rawTools.tools.find((t) => t.name === 'grimmory_export_sidecar');
-      expect(tool?.annotations?.readOnlyHint).toBe(true);
-    });
+    expect(h.fake.apiRequests.map((r) => `${r.method} ${r.path}`)).toEqual([
+      "GET /api/v1/settings",
+      "POST /api/v1/books/1/sidecar/export",
+      "GET /api/v1/books/1/sidecar/status",
+    ]);
+    expect(result.text).toBe("Wrote the sidecar file of book 1.");
   });
 
-  // -- grimmory_get_sidecar --------------------------------------------------
+  it("grimmory_export_sidecar reports an export Grimmory accepted but did not write", async () => {
+    h.fake.on("POST", "/api/v1/books/1/sidecar/export", { message: "Sidecar metadata exported successfully" });
+    h.fake.on("GET", "/api/v1/books/1/sidecar/status", { status: "MISSING" });
 
-  describe('grimmory_get_sidecar', () => {
-    it('returns sidecar content as JSON by default', async () => {
-      const result = await callTool<Record<string, unknown>>(ctx, 'grimmory_get_sidecar', {
-        bookId: BOOK_ID,
-      });
-      expect(result.bookId).toBe(BOOK_ID);
-    });
+    const result = await h.call("grimmory_export_sidecar", { bookId: 1 });
 
-    it('returns sidecar content as markdown when requested', async () => {
-      const result = await callTool<string>(ctx, 'grimmory_get_sidecar', {
-        bookId: BOOK_ID,
-        response_format: 'markdown',
-      });
-      expect(result).toContain('Sidecar Content');
-    });
-
-    it('calls the API with correct GET path', async () => {
-      await callTool(ctx, 'grimmory_get_sidecar', { bookId: BOOK_ID });
-      expect(mockClient.get).toHaveBeenCalledWith(`books/${BOOK_ID}/sidecar`);
-    });
-
-    it('returns error when API fails', async () => {
-      const errorCtx = await createTestMCPContext({
-        setup: (server) => {
-          const errorClient = createMockClient({
-            getSidecar: { success: false, error: 'Book not found', isError: true },
-          });
-          registerSidecarTools(server, errorClient, formatter);
-        },
-      });
-
-      try {
-        const result = await errorCtx.client.callTool({
-          name: 'grimmory_get_sidecar',
-          arguments: { bookId: BOOK_ID },
-        });
-        expect(result.isError).toBe(true);
-        const text = result.content
-          .filter((c): c is { type: 'text'; text: string } => c.type === 'text')
-          .map((c) => c.text)
-          .join('\n');
-        expect(text).toContain('Book not found');
-      } finally {
-        await cleanupMCPContext(errorCtx);
-      }
-    });
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain("wrote no sidecar file for book 1 (status MISSING)");
   });
 
-  // -- grimmory_get_sidecar_status --------------------------------------------
-
-  describe('grimmory_get_sidecar_status', () => {
-    it('returns sidecar status as JSON by default', async () => {
-      const result = await callTool<Record<string, unknown>>(ctx, 'grimmory_get_sidecar_status', {
-        bookId: BOOK_ID,
-      });
-      expect(result.syncStatus).toBe('SYNCED');
+  it("grimmory_export_sidecar refuses while sidecar files are turned off", async () => {
+    h.fake.on("GET", "/api/v1/settings", {
+      metadataPersistenceSettings: { moveFilesToLibraryPattern: false, sidecarSettings: { enabled: false } },
     });
 
-    it('returns sidecar status as markdown when requested', async () => {
-      const result = await callTool<string>(ctx, 'grimmory_get_sidecar_status', {
-        bookId: BOOK_ID,
-        response_format: 'markdown',
-      });
-      expect(result).toContain('Sidecar Sync Status');
-    });
+    const result = await h.call("grimmory_export_sidecar", { bookId: 1 });
 
-    it('calls the API with correct GET path', async () => {
-      await callTool(ctx, 'grimmory_get_sidecar_status', { bookId: BOOK_ID });
-      expect(mockClient.get).toHaveBeenCalledWith(`books/${BOOK_ID}/sidecar/status`);
-    });
-
-    it('returns error when API fails', async () => {
-      const errorCtx = await createTestMCPContext({
-        setup: (server) => {
-          const errorClient = createMockClient({
-            getSidecarStatus: { success: false, error: 'Not found', isError: true },
-          });
-          registerSidecarTools(server, errorClient, formatter);
-        },
-      });
-
-      try {
-        const result = await errorCtx.client.callTool({
-          name: 'grimmory_get_sidecar_status',
-          arguments: { bookId: BOOK_ID },
-        });
-        expect(result.isError).toBe(true);
-        const text = result.content
-          .filter((c): c is { type: 'text'; text: string } => c.type === 'text')
-          .map((c) => c.text)
-          .join('\n');
-        expect(text).toContain('Not found');
-      } finally {
-        await cleanupMCPContext(errorCtx);
-      }
-    });
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain('"Enable Sidecar JSON"');
+    expect(h.fake.find("POST", "/api/v1/books/1/sidecar/export")).toBeUndefined();
   });
 
-  // -- grimmory_export_sidecar ------------------------------------------------
+  it("grimmory_import_sidecar reads the book and the file settings before importing", async () => {
+    h.fake.on("GET", "/api/v1/books/1", createBook());
+    h.fake.on("POST", "/api/v1/books/1/sidecar/import", { message: "Sidecar metadata imported successfully" });
 
-  describe('grimmory_export_sidecar', () => {
-    it('returns export response as JSON by default', async () => {
-      const result = await callTool<Record<string, unknown>>(ctx, 'grimmory_export_sidecar', {
-        bookId: BOOK_ID,
-      });
-      expect(result.exported).toBe(true);
-    });
+    const result = await h.call("grimmory_import_sidecar", { bookId: 1 });
 
-    it('returns export response as markdown when requested', async () => {
-      const result = await callTool<string>(ctx, 'grimmory_export_sidecar', {
-        bookId: BOOK_ID,
-        response_format: 'markdown',
-      });
-      expect(result).toContain('Sidecar Exported');
-    });
-
-    it('calls the API with correct POST path', async () => {
-      await callTool(ctx, 'grimmory_export_sidecar', { bookId: BOOK_ID });
-      expect(mockClient.post).toHaveBeenCalledWith(`books/${BOOK_ID}/sidecar/export`, undefined);
-    });
-
-    it('returns error when API fails', async () => {
-      const errorCtx = await createTestMCPContext({
-        setup: (server) => {
-          const errorClient = createMockClient({
-            exportSidecar: { success: false, error: 'Export failed', isError: true },
-          });
-          registerSidecarTools(server, errorClient, formatter);
-        },
-      });
-
-      try {
-        const result = await errorCtx.client.callTool({
-          name: 'grimmory_export_sidecar',
-          arguments: { bookId: BOOK_ID },
-        });
-        expect(result.isError).toBe(true);
-        const text = result.content
-          .filter((c): c is { type: 'text'; text: string } => c.type === 'text')
-          .map((c) => c.text)
-          .join('\n');
-        expect(text).toContain('Export failed');
-      } finally {
-        await cleanupMCPContext(errorCtx);
-      }
-    });
+    expect(result.isError).toBe(false);
+    expect(h.fake.apiRequests.map((r) => `${r.method} ${r.path}`)).toEqual([
+      "GET /api/v1/books/1",
+      "GET /api/v1/settings",
+      "POST /api/v1/books/1/sidecar/import",
+    ]);
   });
 
-  // -- grimmory_import_sidecar ------------------------------------------------
-
-  describe('grimmory_import_sidecar', () => {
-    const SIDECAR_CONTENT = '---\ntitle: Imported Book\n...';
-
-    it('returns import response as JSON by default', async () => {
-      const result = await callTool<Record<string, unknown>>(ctx, 'grimmory_import_sidecar', {
-        bookId: BOOK_ID,
-        content: SIDECAR_CONTENT,
-      });
-      expect(result.imported).toBe(true);
+  it("grimmory_import_sidecar refuses a .cbr comic while Grimmory writes into comics", async () => {
+    const book = createBook();
+    h.fake.on("GET", "/api/v1/books/1", { ...book, primaryFile: { ...book.primaryFile, fileName: "Little Nemo.cbr", extension: "cbr" } });
+    h.fake.on("GET", "/api/v1/settings", {
+      metadataPersistenceSettings: { moveFilesToLibraryPattern: false, saveToOriginalFile: { cbx: { enabled: true } } },
     });
 
-    it('returns import response as markdown when requested', async () => {
-      const result = await callTool<string>(ctx, 'grimmory_import_sidecar', {
-        bookId: BOOK_ID,
-        content: SIDECAR_CONTENT,
-        response_format: 'markdown',
-      });
-      expect(result).toContain('Sidecar Imported');
-    });
+    const result = await h.call("grimmory_import_sidecar", { bookId: 1 });
 
-    it('calls the API with correct POST path and body', async () => {
-      await callTool(ctx, 'grimmory_import_sidecar', {
-        bookId: BOOK_ID,
-        content: SIDECAR_CONTENT,
-      });
-      expect(mockClient.post).toHaveBeenCalledWith(
-        `books/${BOOK_ID}/sidecar/import`,
-        { content: SIDECAR_CONTENT },
-      );
-    });
-
-    it('returns error when API fails', async () => {
-      const errorCtx = await createTestMCPContext({
-        setup: (server) => {
-          const errorClient = createMockClient({
-            importSidecar: { success: false, error: 'Import failed', isError: true },
-          });
-          registerSidecarTools(server, errorClient, formatter);
-        },
-      });
-
-      try {
-        const result = await errorCtx.client.callTool({
-          name: 'grimmory_import_sidecar',
-          arguments: { bookId: BOOK_ID, content: SIDECAR_CONTENT },
-        });
-        expect(result.isError).toBe(true);
-        const text = result.content
-          .filter((c): c is { type: 'text'; text: string } => c.type === 'text')
-          .map((c) => c.text)
-          .join('\n');
-        expect(text).toContain('Import failed');
-      } finally {
-        await cleanupMCPContext(errorCtx);
-      }
-    });
+    expect(result.isError).toBe(true);
+    expect(h.fake.find("POST", "/api/v1/books/1/sidecar/import")).toBeUndefined();
   });
 
-  // -- grimmory_bulk_export_sidecar -------------------------------------------
+  it("grimmory_import_sidecar refuses content input, which Grimmory never read", async () => {
+    const result = await h.call("grimmory_import_sidecar", { bookId: 1, content: "{}" });
 
-  describe('grimmory_bulk_export_sidecar', () => {
-    it('returns bulk export response as JSON by default', async () => {
-      const result = await callTool<Record<string, unknown>>(ctx, 'grimmory_bulk_export_sidecar', {
-        libraryId: LIBRARY_ID,
-      });
-      expect(result.exported).toBe(8);
-      expect(result.totalBooks).toBe(10);
-    });
-
-    it('returns bulk export response as markdown when requested', async () => {
-      const result = await callTool<string>(ctx, 'grimmory_bulk_export_sidecar', {
-        libraryId: LIBRARY_ID,
-        response_format: 'markdown',
-      });
-      expect(result).toContain('Bulk Sidecar Export');
-    });
-
-    it('calls the API with correct POST path', async () => {
-      await callTool(ctx, 'grimmory_bulk_export_sidecar', { libraryId: LIBRARY_ID });
-      expect(mockClient.post).toHaveBeenCalledWith(`libraries/${LIBRARY_ID}/sidecar/export-all`, undefined);
-    });
-
-    it('returns error when API fails', async () => {
-      const errorCtx = await createTestMCPContext({
-        setup: (server) => {
-          const errorClient = createMockClient({
-            bulkExportSidecar: { success: false, error: 'Bulk export failed', isError: true },
-          });
-          registerSidecarTools(server, errorClient, formatter);
-        },
-      });
-
-      try {
-        const result = await errorCtx.client.callTool({
-          name: 'grimmory_bulk_export_sidecar',
-          arguments: { libraryId: LIBRARY_ID },
-        });
-        expect(result.isError).toBe(true);
-        const text = result.content
-          .filter((c): c is { type: 'text'; text: string } => c.type === 'text')
-          .map((c) => c.text)
-          .join('\n');
-        expect(text).toContain('Bulk export failed');
-      } finally {
-        await cleanupMCPContext(errorCtx);
-      }
-    });
+    expect(result.isError).toBe(true);
+    expect(h.fake.apiRequests).toHaveLength(0);
   });
 
-  // -- grimmory_bulk_import_sidecar -------------------------------------------
+  it("grimmory_bulk_export_sidecar checks the library first", async () => {
+    h.fake.on("GET", "/api/v1/libraries/1", createLibrary());
+    h.fake.on("POST", "/api/v1/libraries/1/sidecar/export-all", { message: "Bulk export completed", exported: 12 });
 
-  describe('grimmory_bulk_import_sidecar', () => {
-    it('returns bulk import response as JSON by default', async () => {
-      const result = await callTool<Record<string, unknown>>(ctx, 'grimmory_bulk_import_sidecar', {
-        libraryId: LIBRARY_ID,
-      });
-      expect(result.imported).toBe(9);
+    const result = await h.call("grimmory_bulk_export_sidecar", { libraryId: 1 });
+
+    expect(h.fake.apiRequests.map((r) => `${r.method} ${r.path}`)).toEqual([
+      "GET /api/v1/libraries/1",
+      "GET /api/v1/settings",
+      "POST /api/v1/libraries/1/sidecar/export-all",
+    ]);
+    expect(result.text).toContain('Asked Grimmory to write the sidecar files in "Classics"; it went through 12 book(s).');
+  });
+
+  it("grimmory_bulk_export_sidecar refuses while sidecar files were never turned on (null setting)", async () => {
+    h.fake.on("GET", "/api/v1/libraries/1", createLibrary());
+    h.fake.on("GET", "/api/v1/settings", { metadataPersistenceSettings: { sidecarSettings: null } });
+
+    const result = await h.call("grimmory_bulk_export_sidecar", { libraryId: 1 });
+
+    expect(result.isError).toBe(true);
+    expect(h.fake.find("POST", "/api/v1/libraries/1/sidecar/export-all")).toBeUndefined();
+  });
+
+  it("grimmory_bulk_export_sidecar refuses a library outside the account's assignments", async () => {
+    h.fake.on("GET", "/api/v1/libraries/2", apiError(403, "Access denied."));
+
+    const result = await h.call("grimmory_bulk_export_sidecar", { libraryId: 2 });
+
+    expect(result.isError).toBe(true);
+    expect(h.fake.find("POST", "/api/v1/libraries/2/sidecar/export-all")).toBeUndefined();
+  });
+
+  it("grimmory_bulk_import_sidecar checks library and auto-move, then imports", async () => {
+    h.fake.on("GET", "/api/v1/libraries/1", createLibrary());
+    h.fake.on("GET", "/api/v1/libraries/1/format-counts", { EPUB: 3 });
+    h.fake.on("POST", "/api/v1/libraries/1/sidecar/import-all", json({ message: "Bulk import completed", imported: 3 }));
+
+    const result = await h.call("grimmory_bulk_import_sidecar", { libraryId: 1 });
+
+    expect(result.text).toBe('Imported sidecar files in "Classics": 3 book(s).');
+    expect(h.fake.find("GET", "/api/v1/settings")).toBeDefined();
+  });
+
+  it.each([
+    ["has comics", { CBX: 2, EPUB: 3 }, true],
+    ["has no comics", { EPUB: 3 }, false],
+  ])("grimmory_bulk_import_sidecar, while Grimmory writes into comics, for a library that %s", async (_what, counts, refused) => {
+    h.fake.on("GET", "/api/v1/settings", {
+      metadataPersistenceSettings: { moveFilesToLibraryPattern: false, saveToOriginalFile: { cbx: { enabled: true } } },
     });
+    h.fake.on("GET", "/api/v1/libraries/1", createLibrary());
+    h.fake.on("GET", "/api/v1/libraries/1/format-counts", counts);
+    h.fake.on("POST", "/api/v1/libraries/1/sidecar/import-all", json({ message: "Bulk import completed", imported: 3 }));
 
-    it('returns bulk import response as markdown when requested', async () => {
-      const result = await callTool<string>(ctx, 'grimmory_bulk_import_sidecar', {
-        libraryId: LIBRARY_ID,
-        response_format: 'markdown',
-      });
-      expect(result).toContain('Bulk Sidecar Import');
-    });
+    const result = await h.call("grimmory_bulk_import_sidecar", { libraryId: 1 });
 
-    it('calls the API with correct POST path', async () => {
-      await callTool(ctx, 'grimmory_bulk_import_sidecar', { libraryId: LIBRARY_ID });
-      expect(mockClient.post).toHaveBeenCalledWith(`libraries/${LIBRARY_ID}/sidecar/import-all`, undefined);
-    });
-
-    it('returns error when API fails', async () => {
-      const errorCtx = await createTestMCPContext({
-        setup: (server) => {
-          const errorClient = createMockClient({
-            bulkImportSidecar: { success: false, error: 'Bulk import failed', isError: true },
-          });
-          registerSidecarTools(server, errorClient, formatter);
-        },
-      });
-
-      try {
-        const result = await errorCtx.client.callTool({
-          name: 'grimmory_bulk_import_sidecar',
-          arguments: { libraryId: LIBRARY_ID },
-        });
-        expect(result.isError).toBe(true);
-        const text = result.content
-          .filter((c): c is { type: 'text'; text: string } => c.type === 'text')
-          .map((c) => c.text)
-          .join('\n');
-        expect(text).toContain('Bulk import failed');
-      } finally {
-        await cleanupMCPContext(errorCtx);
-      }
-    });
+    expect(result.isError).toBe(refused);
+    expect(h.fake.find("POST", "/api/v1/libraries/1/sidecar/import-all") === undefined).toBe(refused);
   });
 });

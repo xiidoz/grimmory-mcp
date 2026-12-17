@@ -1,107 +1,88 @@
 // ============================================================================
-// Grimmory MCP Server — Stats, Recommendations & Notebook Tools
+// Grimmory MCP Server — Statistics, Recommendation and Notebook Tools
 // ============================================================================
 
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { GrimmoryClient } from '../services/grimmory-client.js';
-import { ResponseFormatter } from '../services/response-formatter.js';
-import {
-  GetStatsInputSchema,
-  GetRecommendationsInputSchema,
-  GetNotebookInputSchema,
-} from '../schemas/index.js';
-import type {
-  Book,
-  Page,
-  BooksSummary,
-  BookRecommendationLite,
-  RatingDistribution,
-  StatusDistribution,
-} from '../types.js';
-import { logError } from '../utils.js';
-
-// ---------------------------------------------------------------------------
-// Annotations
-// ---------------------------------------------------------------------------
-
-const READONLY_ANNOTATIONS = {
-  readOnlyHint: true,
-  destructiveHint: false,
-  idempotentHint: true,
-  openWorldHint: false,
-} as const;
-
-// ---------------------------------------------------------------------------
-// Registration
-// ---------------------------------------------------------------------------
+import type { GrimmoryClient } from '../services/grimmory-client.js';
+import { apiPath } from '../services/grimmory-client.js';
+import type { ResponseFormatter } from '../services/response-formatter.js';
+import { RECOMMENDATION_LIMIT } from '../constants.js';
+import { NOTEBOOK_ENTRY_TYPES, READING_DISTRIBUTION_DIMENSIONS } from '../enums.js';
+import { GetNotebookInputSchema, GetSimilarBooksInputSchema, GetStatsInputSchema } from '../schemas/index.js';
+import type { Book, Distribution, NotebookEntry, PagedModel } from '../types.js';
+import { asArray, failure, READ_ONLY, type ToolServer } from './common.js';
 
 /**
- * Register stats, recommendations, and notebook tools on the MCP server.
- *
- * @param server   — The MCP server instance.
- * @param client   — Authenticated Grimmory API client.
- * @param formatter — Response formatter for JSON / Markdown output.
+ * Register statistics, recommendation and notebook tools on the MCP server.
  */
-export function registerStatsTools(
-  server: McpServer,
-  client: GrimmoryClient,
-  formatter: ResponseFormatter,
-): void {
+export function registerStatsTools(server: ToolServer, client: GrimmoryClient, formatter: ResponseFormatter): void {
   // -- grimmory_get_stats ----------------------------------------------------
 
   server.registerTool(
     'grimmory_get_stats',
     {
-      description: 'Get dashboard statistics including book counts, rating distribution, and reading status breakdown',
+      description:
+        "Reading statistics of this account: books per read status, per personal rating (1-10), and the progress " +
+        'at which unfinished books were left. Needs the "View User Reading Statistics" permission or admin.',
       inputSchema: GetStatsInputSchema,
-      annotations: READONLY_ANNOTATIONS,
+      annotations: READ_ONLY,
     },
-    async (args) => {
-      const { response_format } = args;
-
-      const result = await client.get<{
-        summary: BooksSummary;
-        ratingDistribution: RatingDistribution[];
-        statusDistribution: StatusDistribution[];
-      }>('user-stats/reading/book-distributions');
-
-      if (!result.success) {
-        logError(`get_stats failed: ${result.error}`);
-        return formatter.formatError(result.error);
+    async (args, extra) => {
+      const results = await Promise.all(
+        READING_DISTRIBUTION_DIMENSIONS.map((dimension) =>
+          client.get<Distribution>(apiPath`stats/reading/distribution/${dimension}`, undefined, { signal: extra.signal }),
+        ),
+      );
+      const distributions: Record<string, Distribution> = {};
+      for (const [index, result] of results.entries()) {
+        if (!result.success) {
+          return failure(formatter, result, {
+            forbidden: 'This account may not see reading statistics (the "View User Reading Statistics" permission is missing)',
+          });
+        }
+        distributions[READING_DISTRIBUTION_DIMENSIONS[index]!] = result.data ?? { rows: [] };
       }
-
-      return formatter.formatStats(result.data, response_format);
+      return formatter.formatDistributions(distributions, args.response_format);
     },
   );
 
-  // -- grimmory_get_recommendations ------------------------------------------
+  // -- grimmory_get_similar_books (and its old name) --------------------------
+
+  const similarBooks = async (
+    args: { bookId: number; limit: number; response_format: 'json' | 'markdown' },
+    extra: { signal: AbortSignal },
+  ) => {
+    // Grimmory caches the result with the first limit asked for, so always ask for the maximum.
+    const result = await client.get<Book[]>(
+      apiPath`books/${args.bookId}/recommendations`,
+      { limit: RECOMMENDATION_LIMIT },
+      { signal: extra.signal },
+    );
+    if (!result.success) return failure(formatter, result, { notFound: `No book with ID ${args.bookId}` });
+    const books = asArray(result.data).slice(0, args.limit);
+    return formatter.formatBookList(books, args.response_format, `Books similar to book ${args.bookId}`);
+  };
+
+  const similarDescription =
+    "Find books in the library that Grimmory's recommender considers similar to a given book. Returns at most 25.";
+
+  server.registerTool(
+    'grimmory_get_similar_books',
+    {
+      description: similarDescription,
+      inputSchema: GetSimilarBooksInputSchema,
+      annotations: READ_ONLY,
+    },
+    similarBooks,
+  );
 
   server.registerTool(
     'grimmory_get_recommendations',
     {
-      description: 'Get personalized book recommendations based on your reading history',
-      inputSchema: GetRecommendationsInputSchema,
-      annotations: READONLY_ANNOTATIONS,
+      description: `Deprecated name of grimmory_get_similar_books; it will be removed in a later release. ${similarDescription}`,
+      inputSchema: GetSimilarBooksInputSchema,
+      annotations: READ_ONLY,
     },
-    async (args) => {
-      const { response_format, page, size, sort, dir } = args;
-
-      const params: Record<string, unknown> = { page, size };
-      if (sort) params.sort = sort;
-      if (dir) params.dir = dir;
-
-      const result = await client.get<Page<BookRecommendationLite>>(
-        'recommendations',
-        params,
-      );
-
-      if (!result.success) {
-        logError(`get_recommendations failed: ${result.error}`);
-        return formatter.formatError(result.error);
-      }
-
-      return formatter.formatRecommendations(result.data, response_format);
-    },
+    similarBooks,
   );
 
   // -- grimmory_get_notebook -------------------------------------------------
@@ -109,27 +90,29 @@ export function registerStatsTools(
   server.registerTool(
     'grimmory_get_notebook',
     {
-      description: 'Get notebook entries — books with notes, highlights, and annotations',
+      description:
+        "This account's highlights, notes and bookmarks made in Grimmory's reader, across all books or for one " +
+        'book, newest first. Book notes from grimmory_create_note are not included; use grimmory_list_notes.',
       inputSchema: GetNotebookInputSchema,
-      annotations: READONLY_ANNOTATIONS,
+      annotations: READ_ONLY,
     },
-    async (args) => {
-      const { response_format, page, size, sort, dir, search, libraryId } = args;
-
-      const params: Record<string, unknown> = { page, size };
-      if (sort) params.sort = sort;
-      if (dir) params.dir = dir;
-      if (search) params.search = search;
-      if (libraryId) params.libraryId = libraryId;
-
-      const result = await client.get<Page<Book>>('notebook', params);
-
-      if (!result.success) {
-        logError(`get_notebook failed: ${result.error}`);
-        return formatter.formatError(result.error);
-      }
-
-      return formatter.formatNotebook(result.data, response_format);
+    async (args, extra) => {
+      const result = await client.get<PagedModel<NotebookEntry>>(
+        'notebook',
+        {
+          page: args.page,
+          size: args.size,
+          // Without types Grimmory filters on an empty set and finds nothing.
+          types: args.types ?? [...NOTEBOOK_ENTRY_TYPES],
+          bookId: args.bookId,
+          search: args.search,
+          sort: args.dir,
+        },
+        { signal: extra.signal },
+      );
+      if (!result.success) return failure(formatter, result);
+      const page = result.data ?? { content: [], page: { number: args.page, size: args.size, totalElements: 0, totalPages: 0 } };
+      return formatter.formatNotebook(page, args.response_format);
     },
   );
 }

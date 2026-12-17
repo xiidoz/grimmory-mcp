@@ -1,128 +1,166 @@
 // ============================================================================
-// Grimmory MCP Server — Type Definitions
-// Based on Grimmory (Booklore) API Java DTOs and frontend Angular models.
+// Grimmory MCP Server — Response and request shapes of Grimmory v3.6.0
 // Source: https://github.com/grimmory-tools/grimmory
 // ============================================================================
+//
+// Read from Grimmory's backend DTOs (backend/src/main/java/org/booklore/...),
+// not from its web app. Most DTOs leave out null fields, so nearly every
+// property is optional. Dates are ISO-8601 strings.
+
+import type {
+  BookFileType,
+  ClearFlag,
+  MergeMetadataType,
+  MetadataProvider,
+  NotebookEntryType,
+  ReadStatus,
+} from './enums.js';
+
+export type {
+  AuthorSortKey,
+  BookFileType,
+  BookSortKey,
+  ClearFlag,
+  LockField,
+  MergeMetadataType,
+  MetadataProvider,
+  NotebookEntryType,
+  ReadStatus,
+  ReadingDistributionDimension,
+} from './enums.js';
 
 // ---------------------------------------------------------------------------
-// Enums
+// Envelopes
 // ---------------------------------------------------------------------------
 
-/** Reading status of a book. Mirrors org.booklore.model.enums.ReadStatus */
-export type ReadStatus =
-  | "UNREAD"
-  | "READING"
-  | "RE_READING"
-  | "READ"
-  | "PARTIALLY_READ"
-  | "PAUSED"
-  | "WONT_READ"
-  | "ABANDONED"
-  | "UNSET";
-
-/** File / book format types. */
-export type BookType =
-  | "PDF"
-  | "EPUB"
-  | "CBX"
-  | "FB2"
-  | "MOBI"
-  | "AZW3"
-  | "AUDIOBOOK";
-
-/** How library metadata is sourced. */
-export type MetadataSource =
-  | "EMBEDDED"
-  | "SIDECAR"
-  | "PREFER_SIDECAR"
-  | "PREFER_EMBEDDED"
-  | "NONE";
-
-/** How books are organised on disk. */
-export type OrganizationMode =
-  | "BOOK_PER_FILE"
-  | "BOOK_PER_FOLDER"
-  | "AUTO_DETECT";
-
-/** Shelf icon type. */
-export type IconType = "PRIME_NG" | "CUSTOM_SVG";
-
-/** Additional file types attached to a book. */
-export type AdditionalFileType = "ALTERNATIVE_FORMAT" | "SUPPLEMENTARY";
-
-/** Metadata field lock flags. Mirrors org.booklore.model.enums.MetadataLockField */
-export type MetadataLockField =
-  | "TITLE"
-  | "SORT_TITLE"
-  | "AUTHORS"
-  | "DESCRIPTION"
-  | "PUBLISHER"
-  | "PUBLISHED_DATE"
-  | "ISBN_10"
-  | "ISBN_13"
-  | "LANGUAGE"
-  | "PAGE_COUNT"
-  | "CATEGORIES"
-  | "TAGS"
-  | "MOODS"
-  | "SERIES"
-  | "SERIES_INDEX"
-  | "COVER";
-// ---------------------------------------------------------------------------
-// Pagination — Spring Data Pageable response wrapper
-// ---------------------------------------------------------------------------
-
-/** Generic paginated response matching Grimmory's AppPageResponse. */
-export interface Page<T> {
+/** browse/BrowsePage.java: GET /books/page and GET /authors/page. */
+export interface BrowsePage<T> {
   content: T[];
-  page: number;
-  size: number;
-  totalElements: number;
-  totalPages: number;
-  hasNext: boolean;
-  hasPrevious: boolean;
+  page: {
+    number: number;
+    size: number;
+    /** With collapse_series=true: the number of series groups. */
+    totalElements: number;
+    totalPages: number;
+    cursor?: string;
+    /** Only with collapse_series=true: the number of books. */
+    totalMembers?: number;
+  };
+  links?: BrowseLink[];
 }
 
-// ---------------------------------------------------------------------------
-// Auth
-// ---------------------------------------------------------------------------
+/** browse/Link.java. `rel` is a bare string for one relation. */
+export interface BrowseLink {
+  rel: string | string[];
+  href: string;
+  type?: string;
+}
 
-/** JWT tokens returned by POST /api/v1/auth/login. */
+/** Spring Data PagedModel (config/WebMvcConfig.java): GET /notebook. */
+export interface PagedModel<T> {
+  content: T[];
+  page: { size: number; number: number; totalElements: number; totalPages: number };
+}
+
+/** exception/ErrorResponse.java */
+export interface ErrorBody {
+  status: number;
+  message: string;
+  timestamp?: string;
+  details?: string[];
+}
+
+/** model/dto/AccessTokenDto.java: POST /auth/login and /auth/refresh. */
 export interface AuthResponse {
   accessToken: string;
   refreshToken: string;
-  isDefaultPassword: string;
+  /** Lifetime in seconds (7200). */
+  expires?: number;
+  /** Only on login. */
+  isDefaultPassword?: boolean;
 }
 
 // ---------------------------------------------------------------------------
-// Book File
+// Libraries and shelves
 // ---------------------------------------------------------------------------
 
+export interface SortSpec {
+  field: string | null;
+  direction: 'ASCENDING' | 'DESCENDING' | null;
+}
+
+/** model/dto/Library.java */
+export interface Library {
+  id?: number;
+  name?: string;
+  sort?: SortSpec;
+  icon?: string;
+  iconType?: 'LUCIDE' | 'CUSTOM_SVG';
+  fileNamingPattern?: string;
+  watch?: boolean;
+  paths?: Array<{ id?: number; path?: string }>;
+  formatPriority?: BookFileType[];
+  allowedFormats?: BookFileType[];
+  organizationMode?: string;
+  metadataSource?: string;
+}
+
+/** model/dto/Shelf.java */
+export interface Shelf {
+  id?: number;
+  name?: string;
+  icon?: string;
+  iconType?: 'LUCIDE' | 'CUSTOM_SVG';
+  sort?: SortSpec;
+  /** The owner's user ID. */
+  userId?: number;
+  publicShelf?: boolean;
+  bookCount?: number;
+}
+
+// ---------------------------------------------------------------------------
+// Books
+// ---------------------------------------------------------------------------
+
+/** model/dto/BookFile.java. `isBook` is serialised as `book`. */
 export interface BookFile {
-  id: number;
-  bookId: number;
+  id?: number;
+  bookId?: number;
   fileName?: string;
   filePath?: string;
   fileSubPath?: string;
-  fileSizeKb?: number;
-  bookType?: BookType;
+  book?: boolean;
   folderBased?: boolean;
+  bookType?: BookFileType;
+  archiveType?: string;
+  fileSizeKb?: number;
   extension?: string;
+  description?: string;
   addedOn?: string;
 }
 
-export interface AdditionalFile extends BookFile {
-  additionalFileType?: AdditionalFileType;
-  description?: string;
+export interface PercentProgress {
+  percentage?: number | null;
 }
 
-// ---------------------------------------------------------------------------
-// Book Metadata
-// ---------------------------------------------------------------------------
+export interface PdfProgress extends PercentProgress {
+  page?: number | null;
+}
 
+export interface EpubProgress extends PercentProgress {
+  cfi?: string | null;
+  href?: string | null;
+}
+
+export interface AudiobookProgress extends PercentProgress {
+  positionMs?: number | null;
+  trackIndex?: number | null;
+}
+
+/** model/dto/BookReview.java */
 export interface BookReview {
   id?: number;
-  metadataProvider?: string;
+  metadataProvider?: MetadataProvider;
   reviewerName?: string;
   title?: string;
   rating?: number;
@@ -134,26 +172,7 @@ export interface BookReview {
   textReviewsCount?: number;
 }
 
-export interface AudiobookMetadata {
-  narrator?: string;
-  abridged?: boolean | null;
-  durationSeconds?: number;
-  bitrate?: number;
-  sampleRate?: number;
-  channels?: number;
-  codec?: string;
-  chapterCount?: number;
-  chapters?: AudiobookChapterInfo[];
-}
-
-export interface AudiobookChapterInfo {
-  index?: number;
-  title?: string;
-  startTimeMs?: number;
-  endTimeMs?: number;
-  durationMs?: number;
-}
-
+/** model/dto/ComicMetadata.java (only the fields this server shows). */
 export interface ComicMetadata {
   issueNumber?: string;
   volumeName?: string;
@@ -178,190 +197,135 @@ export interface ComicMetadata {
   locations?: string[];
   webLink?: string;
   notes?: string;
+  [key: string]: unknown;
 }
 
+/**
+ * model/dto/BookMetadata.java. The book's title lives here: `Book.title` is
+ * never filled. Genres are called `categories`. The `*Locked` flags are left
+ * out of this type; they come through as extra keys.
+ */
 export interface BookMetadata {
-  bookId: number;
+  bookId?: number;
   title?: string;
   subtitle?: string;
   publisher?: string;
   publishedDate?: string;
   description?: string;
   seriesName?: string;
-  seriesNumber?: number | null;
-  seriesTotal?: number | null;
+  seriesNumber?: number;
+  seriesTotal?: number;
   isbn13?: string;
   isbn10?: string;
+  pageCount?: number;
+  language?: string;
+  narrator?: string;
+  abridged?: boolean;
+  comicMetadata?: ComicMetadata;
+  openlibraryId?: string;
   asin?: string;
   goodreadsId?: string;
-  comicvineId?: string;
   hardcoverId?: string;
-  hardcoverBookId?: number | null;
   googleId?: string;
-  pageCount?: number | null;
-  language?: string;
-  rating?: number | null;
-  reviewCount?: number | null;
-  amazonRating?: number | null;
-  amazonReviewCount?: number | null;
-  goodreadsRating?: number | null;
-  goodreadsReviewCount?: number | null;
-  hardcoverRating?: number | null;
-  hardcoverReviewCount?: number | null;
-  lubimyczytacId?: string;
-  lubimyczytacRating?: number | null;
-  ranobedbId?: string;
-  ranobedbRating?: number | null;
-  audibleId?: string;
-  audibleRating?: number | null;
-  audibleReviewCount?: number | null;
-  narrator?: string;
-  abridged?: boolean | null;
-  audiobookMetadata?: AudiobookMetadata;
-  comicMetadata?: ComicMetadata;
-  coverUpdatedOn?: string;
-  audiobookCoverUpdatedOn?: string;
+  amazonRating?: number;
+  amazonReviewCount?: number;
+  goodreadsRating?: number;
+  goodreadsReviewCount?: number;
+  hardcoverRating?: number;
+  hardcoverReviewCount?: number;
   authors?: string[];
   categories?: string[];
   moods?: string[];
   tags?: string[];
-  provider?: string;
-  providerBookId?: string;
-  externalUrl?: string;
-  thumbnailUrl?: string | null;
-  reviews?: BookReview[];
-  ageRating?: number | null;
-  contentRating?: string | null;
+  /** Set on provider results, not on stored books. */
+  provider?: MetadataProvider;
+  /** Set on provider results: a cover URL. */
+  thumbnailUrl?: string;
+  bookReviews?: BookReview[];
+  rating?: number;
+  ageRating?: number;
+  contentRating?: string;
+  allMetadataLocked?: boolean;
+  [key: string]: unknown;
 }
 
-// ---------------------------------------------------------------------------
-// Progress Models
-// ---------------------------------------------------------------------------
-
-export interface EpubProgress {
-  cfi: string;
-  href?: string;
-  percentage: number;
-  ttsPositionCfi?: string;
-}
-
-export interface PdfProgress {
-  page: number;
-  percentage: number;
-}
-
-export interface CbxProgress {
-  page: number;
-  percentage: number;
-}
-
-export interface AudiobookProgress {
-  positionMs: number;
-  trackIndex?: number;
-  trackPositionMs?: number;
-  percentage: number;
-}
-
-export interface KoboProgress {
-  percentage: number;
-}
-
-export interface KoreaderProgress {
-  timestamp: number;
-  document: string;
-  percentage: number;
-  progress: string;
-  device: string;
-  deviceId: string;
-}
-
-// ---------------------------------------------------------------------------
-// Book
-// ---------------------------------------------------------------------------
-
+/**
+ * model/dto/Book.java: GET /books/{id}. Items of /books/page, /books/batch and
+ * /books/{id}/recommendations have the same shape with fewer metadata fields.
+ */
 export interface Book {
-  id: number;
-  libraryId: number;
-  libraryName: string;
-  primaryFile?: BookFile;
-  fileName?: string;
-  filePath?: string;
-  fileSubPath?: string;
-  fileSizeKb?: number;
-  metadata?: BookMetadata;
-  shelves?: Shelf[];
-  lastReadTime?: string;
-  addedOn?: string;
-  epubProgress?: EpubProgress;
-  pdfProgress?: PdfProgress;
-  cbxProgress?: CbxProgress;
-  audiobookProgress?: AudiobookProgress;
-  koreaderProgress?: KoreaderProgress;
-  koboProgress?: KoboProgress;
-  seriesCount?: number | null;
-  metadataMatchScore?: number | null;
-  personalRating?: number | null;
-  readStatus?: ReadStatus;
-  dateFinished?: string;
-  libraryPath?: LibraryPath;
-  alternativeFormats?: AdditionalFile[];
-  supplementaryFiles?: AdditionalFile[];
-  isPhysical?: boolean;
-}
-
-// ---------------------------------------------------------------------------
-// Library
-// ---------------------------------------------------------------------------
-
-export interface LibraryPath {
   id?: number;
   libraryId?: number;
-  path: string;
-}
-
-export interface Library {
-  id: number;
-  name: string;
-  icon?: string | null;
-  iconType?: IconType | null;
-  watch: boolean;
-  fileNamingPattern?: string;
-  paths: LibraryPath[];
-  formatPriority?: BookType[];
-  allowedFormats?: BookType[];
-  metadataSource?: MetadataSource;
-  organizationMode?: OrganizationMode;
-}
-
-// ---------------------------------------------------------------------------
-// Shelf
-// ---------------------------------------------------------------------------
-
-export interface Shelf {
-  id: number;
-  name: string;
-  icon?: string | null;
-  iconType?: IconType | null;
-  publicShelf?: boolean;
-  userId?: number;
-  bookCount?: number;
+  libraryName?: string;
+  primaryFile?: BookFile;
+  /** Never filled by Grimmory; use `metadata.title`. */
+  title?: string;
+  lastReadTime?: string;
+  addedOn?: string;
+  metadata?: BookMetadata;
+  metadataMatchScore?: number;
+  pdfProgress?: PdfProgress;
+  epubProgress?: EpubProgress;
+  cbxProgress?: PdfProgress;
+  audiobookProgress?: AudiobookProgress;
+  koreaderProgress?: PercentProgress;
+  koboProgress?: PercentProgress;
+  /** 1 to 10. */
+  personalRating?: number;
+  shelves?: Shelf[];
+  readStatus?: ReadStatus;
+  dateFinished?: string;
+  alternativeFormats?: BookFile[];
+  supplementaryFiles?: BookFile[];
+  isPhysical?: boolean;
+  /** Only with collapse_series=true. */
+  seriesBookIds?: number[];
 }
 
 // ---------------------------------------------------------------------------
-// Author
+// Reading state
 // ---------------------------------------------------------------------------
 
+/** model/dto/response/BookStatusUpdateResponse.java: items of POST /books/status. */
+export interface BookStatusUpdateResponse {
+  bookId: number;
+  readStatus: ReadStatus | null;
+  readStatusModifiedTime: string | null;
+  dateFinished: string | null;
+}
+
+/** model/dto/response/PersonalRatingUpdateResponse.java: items of PUT /books/personal-rating. */
+export interface PersonalRatingUpdateResponse {
+  bookId: number;
+  personalRating: number | null;
+}
+
+/** model/dto/request/ReadProgressRequest.java (only the parts this server sends). */
+export interface ReadProgressRequest {
+  bookId: number;
+  fileProgress: {
+    bookFileId: number;
+    progressPercent: number;
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Authors
+// ---------------------------------------------------------------------------
+
+/** model/dto/AuthorSummary.java: items of /authors/page and auto-match events. */
 export interface AuthorSummary {
-  id: number;
-  name: string;
+  id?: number;
+  name?: string;
   asin?: string;
-  bookCount: number;
-  hasPhoto: boolean;
+  bookCount?: number;
+  hasPhoto?: boolean;
 }
 
+/** model/dto/AuthorDetails.java: GET /authors/{id}, by-name, PUT, match. */
 export interface AuthorDetails {
-  id: number;
-  name: string;
+  id?: number;
+  name?: string;
   description?: string;
   asin?: string;
   nameLocked?: boolean;
@@ -370,149 +334,157 @@ export interface AuthorDetails {
   photoLocked?: boolean;
 }
 
-/** Union type for author responses (summary in lists, details on get). */
-export type Author = AuthorSummary | AuthorDetails;
-
-/** Generic record for author provider search results. */
+/** model/dto/AuthorSearchResult.java */
 export interface AuthorSearchResult {
-  [key: string]: unknown;
+  source: 'AUDNEXUS' | null;
+  asin: string | null;
+  name: string | null;
+  description: string | null;
+  imageUrl: string | null;
 }
+
+/** model/dto/CoverImage.java: events of the author photo search. */
+export interface CoverImage {
+  url: string | null;
+  width?: number;
+  height?: number;
+  index?: number;
+}
+
 // ---------------------------------------------------------------------------
-// Note
+// Notes and notebook
 // ---------------------------------------------------------------------------
 
+/** model/dto/BookNote.java: the older notes with a title, not the reader's notes. */
 export interface BookNote {
   id: number;
-  userId: number;
+  userId?: number;
   bookId: number;
-  title: string;
+  title: string | null;
   content: string;
-  createdAt: string;
-  updatedAt: string;
+  createdAt: string | null;
+  updatedAt: string | null;
 }
 
-export interface CreateBookNoteRequest {
-  id?: number;
-  bookId: number;
-  title: string;
-  content: string;
-}
-
-// ---------------------------------------------------------------------------
-// Review
-// ---------------------------------------------------------------------------
-// User
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// User
-// ---------------------------------------------------------------------------
-
-export interface UserPermissions {
-  isAdmin: boolean;
-  canUpload: boolean;
-  canDownload: boolean;
-  canEditMetadata: boolean;
-  canManageLibrary: boolean;
-  canSyncKoReader: boolean;
-  canSyncKobo: boolean;
-  canEmailBook: boolean;
-  canDeleteBook: boolean;
-  canAccessOpds: boolean;
-  canCreateBooks: boolean;
-  canManageShelves: boolean;
-  canManageBookdrops: boolean;
-  canManageUsers: boolean;
-  canManageSettings: boolean;
-  canUseBookDrop: boolean;
-  canUseDeviceSync: boolean;
-  canManageAuthors: boolean;
-  canViewAllLibraries: boolean;
-  canRead: boolean;
-  canManageSeries: boolean;
-  canManageBookLists: boolean;
-  canManageReadingLists: boolean;
-  canManageNotes: boolean;
-  canExportBooks: boolean;
-  canImportBooks: boolean;
-  canManageAnnotations: boolean;
-  canManageBookmarks: boolean;
-  canManageProgress: boolean;
-}
-
-export interface User {
+/** model/dto/NotebookEntry.java */
+export interface NotebookEntry {
   id: number;
-  username: string;
-  name?: string;
-  email?: string;
-  isDefaultPassword: boolean;
-  assignedLibraries?: Library[];
-  permissions?: UserPermissions;
-}
-
-// ---------------------------------------------------------------------------
-// Stats DTOs (used by stats tools)
-// ---------------------------------------------------------------------------
-
-export interface RatingDistribution {
-  rating: number;
-  count: number;
-}
-
-export interface StatusDistribution {
-  status: ReadStatus;
-  count: number;
-}
-
-export interface BookRecommendationLite {
+  type: NotebookEntryType;
   bookId: number;
-  title: string;
-  authors: string[];
-  thumbnailUrl?: string | null;
-  similarityScore: number;
-}
-
-export interface BooksSummary {
-  totalBooks: number;
-  totalSizeKb: number;
-  totalAuthors: number;
-  totalSeries: number;
-  totalPublishers: number;
+  bookTitle: string | null;
+  text: string | null;
+  note: string | null;
+  color: string | null;
+  style: string | null;
+  chapterTitle: string | null;
+  primaryBookType: string | null;
+  createdAt: string | null;
+  updatedAt: string | null;
 }
 
 // ---------------------------------------------------------------------------
-// Request / Response helpers
+// Metadata editing
 // ---------------------------------------------------------------------------
 
-export interface BookStatusUpdateResponse {
-  bookId: number;
-  readStatus: ReadStatus;
-  readStatusModifiedTime: string;
-  dateFinished?: string;
+export type MetadataClearFlags = Partial<Record<ClearFlag, boolean>>;
+
+/** model/dto/request/BulkMetadataUpdateRequest.java */
+export interface BulkMetadataUpdateRequest {
+  bookIds: number[];
+  authors?: string[];
+  clearAuthors?: boolean;
+  publisher?: string;
+  clearPublisher?: boolean;
+  language?: string;
+  clearLanguage?: boolean;
+  seriesName?: string;
+  clearSeriesName?: boolean;
+  seriesTotal?: number;
+  clearSeriesTotal?: boolean;
+  publishedDate?: string;
+  clearPublishedDate?: boolean;
+  genres?: string[];
+  clearGenres?: boolean;
+  moods?: string[];
+  clearMoods?: boolean;
+  tags?: string[];
+  clearTags?: boolean;
+  mergeCategories?: boolean;
+  mergeMoods?: boolean;
+  mergeTags?: boolean;
+  ageRating?: number;
+  clearAgeRating?: boolean;
+  contentRating?: string;
+  clearContentRating?: boolean;
 }
 
-export interface PersonalRatingUpdateResponse {
-  bookId: number;
-  personalRating?: number;
+/** model/dto/request/MergeMetadataRequest.java */
+export interface MergeMetadataRequest {
+  metadataType: MergeMetadataType;
+  targetValues: string[];
+  valuesToMerge: string[];
 }
 
-export interface ProgressUpdateResponse {
-  bookId: number;
-  epubProgress?: EpubProgress;
-  pdfProgress?: PdfProgress;
-  cbxProgress?: CbxProgress;
-  audiobookProgress?: AudiobookProgress;
+/** model/dto/request/DeleteMetadataRequest.java */
+export interface DeleteMetadataRequest {
+  metadataType: MergeMetadataType;
+  valuesToDelete: string[];
 }
 
-export interface SortOption {
-  field?: string;
-  direction?: string;
+/** model/dto/MetadataProviderDto.java: items of GET /metadata/providers. */
+export interface MetadataProviderStatus {
+  name?: MetadataProvider;
+  enabled: boolean;
 }
 
 // ---------------------------------------------------------------------------
-// Loose / Generic record types
+// Sidecar files
 // ---------------------------------------------------------------------------
 
-/** Generic record for series list items (API returns Page<Map<String, Object>>). */
-export interface SeriesEntry {
-  [key: string]: unknown;
+/** model/dto/sidecar/SidecarMetadata.java */
+export interface SidecarMetadata {
+  version?: string;
+  generatedAt?: string;
+  generatedBy?: string;
+  metadata?: Record<string, unknown>;
+  cover?: { source?: string; path?: string };
+}
+
+export type SidecarSyncStatus = 'IN_SYNC' | 'OUTDATED' | 'MISSING' | 'CONFLICT' | 'NOT_APPLICABLE';
+
+// ---------------------------------------------------------------------------
+// Statistics
+// ---------------------------------------------------------------------------
+
+/** model/dto/stats/StatsResponses.java: GET /stats/reading/distribution/{dimension}. */
+export interface Distribution {
+  rows: Array<{ value: string | number | null; books: number }>;
+  other?: number | null;
+  average?: number | null;
+}
+
+// ---------------------------------------------------------------------------
+// Settings (only what this server reads)
+// ---------------------------------------------------------------------------
+
+/**
+ * model/dto/settings/AppSettings.java. GET /settings returns secrets to
+ * admins, so its response is never passed on to the model.
+ */
+export interface AppSettingsSubset {
+  metadataPersistenceSettings?: {
+    moveFilesToLibraryPattern?: boolean;
+    saveToOriginalFile?: {
+      cbx?: { enabled?: boolean } | null;
+    } | null;
+    sidecarSettings?: {
+      enabled?: boolean;
+      includeCoverFile?: boolean;
+    } | null;
+  } | null;
+  metadataPublicReviewsSettings?: {
+    downloadEnabled?: boolean;
+    autoDownloadEnabled?: boolean;
+    providers?: Array<{ provider?: string; enabled?: boolean; maxReviews?: number }> | null;
+  } | null;
 }

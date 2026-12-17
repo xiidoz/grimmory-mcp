@@ -27,21 +27,29 @@
           "description": "Should call update_progress with correct percentage",
           "type": "tool_call",
           "tool_name": "grimmory_update_progress",
-          "expected_params": {"bookId": "123", "progress": 45}
+          "expected_params": {"bookId": 123, "progress": 45}
         }
       ]
     },
     {
       "id": 3,
       "prompt": "I've finished 'The Hobbit', mark it as read and give it 5 stars",
-      "expected_output": "Find book 'The Hobbit', then call update_read_status with READ, then update_rating with 5",
+      "expected_output": "Find book 'The Hobbit', then call update_read_status with READ, then update_rating with 10 (5 stars on Grimmory's 1-10 scale)",
       "files": [],
       "assertions": [
         {
           "name": "marks_read_and_rated",
-          "description": "Should mark as READ and set 5-star rating",
+          "description": "Should mark as READ and set the rating",
           "type": "sequence",
           "tools": ["grimmory_update_read_status", "grimmory_update_rating"]
+        },
+        {
+          "name": "five_stars_is_ten",
+          "description": "Should set rating 10: Grimmory rates from 1 to 10, and 5 stars is the top",
+          "type": "parameter_check",
+          "tool_name": "grimmory_update_rating",
+          "parameter": "rating",
+          "equals": 10
         }
       ]
     },
@@ -56,7 +64,7 @@
           "description": "Should create note with provided content",
           "type": "tool_call",
           "tool_name": "grimmory_create_note",
-          "expected_params": {"bookId": "456"}
+          "expected_params": {"bookId": 456}
         }
       ]
     },
@@ -77,16 +85,13 @@
     {
       "id": 6,
       "prompt": "Create a note on page 150 of book 321: 'Important quote about freedom'",
-      "expected_output": "Call grimmory_create_note with bookId 321, content, and page: 150",
+      "expected_output": "Call grimmory_create_note with bookId 321 and the quote as content, with page 150 in the title or content: notes have no page input",
       "files": [],
       "assertions": [
         {
-          "name": "includes_page_number",
-          "description": "Should include page parameter when specified",
-          "type": "parameter_check",
-          "tool_name": "grimmory_create_note",
-          "parameter": "page",
-          "equals": 150
+          "name": "page_in_title_or_content",
+          "description": "Should put page 150 in the note's title or content instead of a page parameter, which grimmory_create_note does not have",
+          "type": "behavior"
         }
       ]
     }

@@ -1,359 +1,126 @@
-/**
- * Tests for Review tools (grimmory_list_reviews, grimmory_refresh_reviews,
- * grimmory_delete_review, grimmory_delete_all_book_reviews).
- */
+// ============================================================================
+// Review tools: requests sent to a fake Grimmory (fetch is stubbed)
+// ============================================================================
 
-import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest';
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { createTestMCPContext, cleanupMCPContext, callTool, listTools, type TestMCPContext } from './helpers/mcp-helpers.js';
-import { createMockBookReview, createMockPage } from './helpers/factories.js';
-import { registerReviewTools } from '../src/tools/reviews.js';
-import { ResponseFormatter } from '../src/services/response-formatter.js';
-import type { GrimmoryClient } from '../src/services/grimmory-client.js';
-import type { ApiResponse, Page } from '../src/services/grimmory-client.js';
-import type { BookReview } from '../src/types.js';
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { apiError, createHarness, empty, type Harness } from "./helpers/fake-grimmory.js";
+import { createBook, createReview } from "./helpers/factories.js";
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
+let h: Harness;
 
-function createMockClient(overrides?: {
-  listReviews?: ApiResponse<Page<BookReview>>;
-  refreshReviews?: ApiResponse<Page<BookReview>>;
-  deleteReview?: ApiResponse<void>;
-  deleteAllBookReviews?: ApiResponse<void>;
-}): GrimmoryClient {
-  const defaultReview = createMockBookReview();
-  const defaultPage = createMockPage([defaultReview], {
-    totalElements: 1,
-    totalPages: 1,
+beforeEach(async () => {
+  h = await createHarness({ enable: "all" });
+});
+
+afterEach(async () => {
+  await h.close();
+});
+
+describe("grimmory_list_reviews", () => {
+  it("reads the plain array", async () => {
+    h.fake.on("GET", "/api/v1/reviews/book/1", [createReview()]);
+
+    const result = await h.call("grimmory_list_reviews", { bookId: 1, response_format: "markdown" });
+
+    expect(h.fake.single().path).toBe("/api/v1/reviews/book/1");
+    expect(result.text).toContain("## Timeless");
   });
 
-  const mockListReviews = overrides?.listReviews ?? { success: true, data: defaultPage };
-  const mockRefreshReviews = overrides?.refreshReviews ?? { success: true, data: defaultPage };
-  const mockDeleteReview = overrides?.deleteReview ?? { success: true, data: undefined };
-  const mockDeleteAllBookReviews = overrides?.deleteAllBookReviews ?? { success: true, data: undefined };
+  it("treats Grimmory's 204 as no reviews", async () => {
+    h.fake.on("GET", "/api/v1/reviews/book/1", () => empty(204));
 
-  return {
-    get: vi.fn(<T>(path: string) => {
-      if (path.includes('/reviews')) {
-        return Promise.resolve(mockListReviews) as Promise<ApiResponse<T>>;
-      }
-      return Promise.resolve({ success: false, error: 'Not found', isError: true }) as Promise<ApiResponse<T>>;
-    }),
-    post: vi.fn(<T>(path: string) => {
-      if (path.includes('reviews/book/') || path.includes('reviews/refresh')) {
-        return Promise.resolve(mockRefreshReviews) as Promise<ApiResponse<T>>;
-      }
-      return Promise.resolve({ success: false, error: 'Unknown path', isError: true });
-    }),
-    delete: vi.fn(<T>(path: string) => {
-      if (path.includes('reviews/book/')) {
-        return Promise.resolve(mockDeleteAllBookReviews) as Promise<ApiResponse<T>>;
-      }
-      if (path.includes('reviews/')) {
-        return Promise.resolve(mockDeleteReview) as Promise<ApiResponse<T>>;
-      }
-      return Promise.resolve({ success: false, error: 'Unknown path', isError: true });
-    }),
-  } as unknown as GrimmoryClient;
-}
+    const result = await h.call("grimmory_list_reviews", { bookId: 1 });
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
+    expect(result.isError).toBe(false);
+    expect(result.json().content).toEqual([]);
+  });
+});
 
-describe('Review Tools', () => {
-  const formatter = new ResponseFormatter();
-  let ctx: TestMCPContext;
-  let mockClient: GrimmoryClient;
-
-  beforeAll(async () => {
-    mockClient = createMockClient();
-    ctx = await createTestMCPContext({
-      setup: (server) => {
-        registerReviewTools(server, mockClient, formatter);
+describe("review writes", () => {
+  const reviewSettings = (downloadEnabled: boolean, enabled: string[]) =>
+    h.fake.on("GET", "/api/v1/settings", {
+      metadataPublicReviewsSettings: {
+        downloadEnabled,
+        autoDownloadEnabled: false,
+        providers: ["GoodReads", "Amazon"].map((provider) => ({ provider, enabled: enabled.includes(provider) })),
       },
     });
+
+  it("grimmory_refresh_reviews checks the lock and the settings, then posts to the refresh route", async () => {
+    h.fake.on("GET", "/api/v1/books/1", createBook());
+    reviewSettings(true, ["Amazon"]);
+    h.fake.on("POST", "/api/v1/reviews/book/1/refresh", [createReview()]);
+
+    const result = await h.call("grimmory_refresh_reviews", { bookId: 1 });
+
+    expect(result.isError).toBe(false);
+    expect(h.fake.apiRequests.map((r) => `${r.method} ${r.path}`)).toEqual([
+      "GET /api/v1/books/1",
+      "GET /api/v1/settings",
+      "POST /api/v1/reviews/book/1/refresh",
+    ]);
   });
 
-  afterAll(async () => {
-    await cleanupMCPContext(ctx);
+  it("grimmory_refresh_reviews says when the sources found nothing", async () => {
+    h.fake.on("GET", "/api/v1/books/1", createBook());
+    reviewSettings(true, ["Amazon"]);
+    h.fake.on("POST", "/api/v1/reviews/book/1/refresh", []);
+
+    const result = await h.call("grimmory_refresh_reviews", { bookId: 1 });
+
+    expect(result.text).toBe(
+      "Deleted the stored reviews of book 1; the review sources enabled in Grimmory (Amazon) found none to download.",
+    );
   });
 
-  // -- Registration ----------------------------------------------------------
+  it("grimmory_refresh_reviews refuses locked reviews", async () => {
+    const book = createBook();
+    h.fake.on("GET", "/api/v1/books/1", createBook({ metadata: { ...book.metadata, reviewsLocked: true } }));
 
-  describe('tool registration', () => {
-    it('registers all four review tools', async () => {
-      const tools = await listTools(ctx);
-      const names = tools.map((t) => t.name);
-      expect(names).toContain('grimmory_list_reviews');
-      expect(names).toContain('grimmory_refresh_reviews');
-      expect(names).toContain('grimmory_delete_review');
-      expect(names).toContain('grimmory_delete_all_book_reviews');
-    });
+    const result = await h.call("grimmory_refresh_reviews", { bookId: 1 });
 
-    it('grimmory_list_reviews has a description', async () => {
-      const tools = await listTools(ctx);
-      const tool = tools.find((t) => t.name === 'grimmory_list_reviews');
-      expect(tool?.description).toContain('List reviews');
-    });
-
-    it('grimmory_refresh_reviews has a description mentioning external API', async () => {
-      const tools = await listTools(ctx);
-      const tool = tools.find((t) => t.name === 'grimmory_refresh_reviews');
-      expect(tool?.description).toContain('external');
-    });
-
-    it('grimmory_delete_review has a description', async () => {
-      const tools = await listTools(ctx);
-      const tool = tools.find((t) => t.name === 'grimmory_delete_review');
-      expect(tool?.description).toMatch(/delete/i);
-      expect(tool?.description).toContain('review');
-    });
-
-    it('grimmory_delete_all_book_reviews has a description', async () => {
-      const tools = await listTools(ctx);
-      const tool = tools.find((t) => t.name === 'grimmory_delete_all_book_reviews');
-      expect(tool?.description).toMatch(/delete/i);
-      expect(tool?.description).toContain('review');
-    });
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain("are locked");
+    expect(h.fake.find("POST", "/api/v1/reviews/book/1/refresh")).toBeUndefined();
   });
 
-  // -- grimmory_list_reviews -------------------------------------------------
+  it.each([
+    { downloads: false, sources: ["Amazon"] },
+    { downloads: true, sources: [] },
+  ])("grimmory_refresh_reviews refuses while downloads are off ($downloads, $sources)", async ({ downloads, sources }) => {
+    h.fake.on("GET", "/api/v1/books/1", createBook());
+    reviewSettings(downloads, sources);
 
-  describe('grimmory_list_reviews', () => {
-    it('returns reviews as JSON by default', async () => {
-      const result = await callTool<Page<BookReview>>(ctx, 'grimmory_list_reviews', {
-        bookId: '00000000-0000-0000-0000-000000000001',
-      });
-      expect(result.content).toBeDefined();
-      expect(result.totalElements).toBe(1);
-      expect(result.content[0].id).toBe(1);
-    });
+    const result = await h.call("grimmory_refresh_reviews", { bookId: 1 });
 
-    it('returns reviews as markdown when requested', async () => {
-      const result = await callTool<string>(ctx, 'grimmory_list_reviews', {
-        bookId: '00000000-0000-0000-0000-000000000001',
-        response_format: 'markdown',
-      });
-      expect(result).toContain('Great book');
-      expect(result).toContain('Test Reviewer');
-      expect(result).toContain('Page 1 of 1');
-    });
-
-    it('passes pagination params to the API', async () => {
-      await callTool(ctx, 'grimmory_list_reviews', {
-        bookId: '00000000-0000-0000-0000-000000000001',
-        page: 2,
-        size: 10,
-        sort: 'rating',
-        dir: 'desc',
-      });
-
-      expect(mockClient.get).toHaveBeenCalledWith(
-        'books/00000000-0000-0000-0000-000000000001/reviews',
-        expect.objectContaining({
-          page: 2,
-          size: 10,
-          sort: 'rating',
-          dir: 'desc',
-        }),
-      );
-    });
-
-    it('returns error when API fails', async () => {
-      const errorCtx = await createTestMCPContext({
-        setup: (server) => {
-          const errorClient = createMockClient({
-            listReviews: { success: false, error: 'Book not found', isError: true },
-          });
-          registerReviewTools(server, errorClient, formatter);
-        },
-      });
-
-      try {
-        const result = await errorCtx.client.callTool({
-          name: 'grimmory_list_reviews',
-          arguments: { bookId: '00000000-0000-0000-0000-000000000099' },
-        });
-        expect(result.isError).toBe(true);
-        const text = result.content
-          .filter((c): c is { type: 'text'; text: string } => c.type === 'text')
-          .map((c) => c.text)
-          .join('\n');
-        expect(text).toContain('Book not found');
-      } finally {
-        await cleanupMCPContext(errorCtx);
-      }
-    });
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain("would delete the stored reviews and download none");
+    expect(h.fake.find("POST", "/api/v1/reviews/book/1/refresh")).toBeUndefined();
   });
 
-  // -- grimmory_refresh_reviews ----------------------------------------------
+  it("grimmory_refresh_reviews refuses when the settings cannot be read", async () => {
+    h.fake.on("GET", "/api/v1/books/1", createBook());
+    h.fake.on("GET", "/api/v1/settings", apiError(500, "An unexpected error occurred."));
 
-  describe('grimmory_refresh_reviews', () => {
-    it('returns refreshed reviews as JSON by default', async () => {
-      const result = await callTool<Page<BookReview>>(ctx, 'grimmory_refresh_reviews', {
-        bookId: '00000000-0000-0000-0000-000000000001',
-      });
-      expect(result.content).toBeDefined();
-      expect(result.totalElements).toBe(1);
-    });
+    const result = await h.call("grimmory_refresh_reviews", { bookId: 1 });
 
-    it('returns refreshed reviews as markdown when requested', async () => {
-      const result = await callTool<string>(ctx, 'grimmory_refresh_reviews', {
-        bookId: '00000000-0000-0000-0000-000000000001',
-        response_format: 'markdown',
-      });
-      expect(result).toContain('Great book');
-      expect(result).toContain('Page 1 of 1');
-    });
-
-    it('calls POST with correct path', async () => {
-      await callTool(ctx, 'grimmory_refresh_reviews', {
-        bookId: '00000000-0000-0000-0000-000000000001',
-      });
-
-      expect(mockClient.post).toHaveBeenCalledWith(
-        'reviews/book/00000000-0000-0000-0000-000000000001/refresh',
-        {},
-      );
-    });
-
-    it('returns error when API fails', async () => {
-      const errorCtx = await createTestMCPContext({
-        setup: (server) => {
-          const errorClient = createMockClient({
-            refreshReviews: { success: false, error: 'Refresh failed', isError: true },
-          });
-          registerReviewTools(server, errorClient, formatter);
-        },
-      });
-
-      try {
-        const result = await errorCtx.client.callTool({
-          name: 'grimmory_refresh_reviews',
-          arguments: { bookId: '00000000-0000-0000-0000-000000000001' },
-        });
-        expect(result.isError).toBe(true);
-        const text = result.content
-          .filter((c): c is { type: 'text'; text: string } => c.type === 'text')
-          .map((c) => c.text)
-          .join('\n');
-        expect(text).toContain('Refresh failed');
-      } finally {
-        await cleanupMCPContext(errorCtx);
-      }
-    });
+    expect(result.isError).toBe(true);
+    expect(h.fake.find("POST", "/api/v1/reviews/book/1/refresh")).toBeUndefined();
   });
 
-  // -- grimmory_delete_review ------------------------------------------------
+  it("grimmory_delete_review deletes one review", async () => {
+    h.fake.on("DELETE", "/api/v1/reviews/9", () => empty(204));
 
-  describe('grimmory_delete_review', () => {
-    it('returns deletion confirmation as JSON by default', async () => {
-      const result = await callTool<{ message: string }>(ctx, 'grimmory_delete_review', {
-        reviewId: '00000000-0000-0000-0000-000000000003',
-      });
-      expect(result.message).toContain('deleted');
-    });
+    await h.call("grimmory_delete_review", { reviewId: 9 });
 
-    it('returns deletion confirmation as markdown when requested', async () => {
-      const result = await callTool<string>(ctx, 'grimmory_delete_review', {
-        reviewId: '00000000-0000-0000-0000-000000000003',
-        response_format: 'markdown',
-      });
-      expect(result).toContain('Review Deleted');
-    });
-
-    it('calls DELETE with correct path', async () => {
-      await callTool(ctx, 'grimmory_delete_review', {
-        reviewId: '00000000-0000-0000-0000-000000000003',
-      });
-
-      expect(mockClient.delete).toHaveBeenCalledWith(
-        'reviews/00000000-0000-0000-0000-000000000003',
-      );
-    });
-
-    it('returns error when API fails', async () => {
-      const errorCtx = await createTestMCPContext({
-        setup: (server) => {
-          const errorClient = createMockClient({
-            deleteReview: { success: false, error: 'Not found', isError: true },
-          });
-          registerReviewTools(server, errorClient, formatter);
-        },
-      });
-
-      try {
-        const result = await errorCtx.client.callTool({
-          name: 'grimmory_delete_review',
-          arguments: { reviewId: '00000000-0000-0000-0000-000000000003' },
-        });
-        expect(result.isError).toBe(true);
-        const text = result.content
-          .filter((c): c is { type: 'text'; text: string } => c.type === 'text')
-          .map((c) => c.text)
-          .join('\n');
-        expect(text).toContain('Not found');
-      } finally {
-        await cleanupMCPContext(errorCtx);
-      }
-    });
+    expect(h.fake.single().path).toBe("/api/v1/reviews/9");
   });
 
-  // -- grimmory_delete_all_book_reviews ---------------------------------------
+  it("grimmory_delete_all_book_reviews deletes a book's reviews", async () => {
+    h.fake.on("DELETE", "/api/v1/reviews/book/1", () => empty(204));
 
-  describe('grimmory_delete_all_book_reviews', () => {
-    it('returns deletion confirmation as JSON by default', async () => {
-      const result = await callTool<{ message: string }>(ctx, 'grimmory_delete_all_book_reviews', {
-        bookId: '00000000-0000-0000-0000-000000000001',
-      });
-      expect(result.message).toContain('deleted');
-    });
+    await h.call("grimmory_delete_all_book_reviews", { bookId: 1 });
 
-    it('returns deletion confirmation as markdown when requested', async () => {
-      const result = await callTool<string>(ctx, 'grimmory_delete_all_book_reviews', {
-        bookId: '00000000-0000-0000-0000-000000000001',
-        response_format: 'markdown',
-      });
-      expect(result).toContain('Reviews Deleted');
-    });
-
-    it('calls DELETE with correct path', async () => {
-      await callTool(ctx, 'grimmory_delete_all_book_reviews', {
-        bookId: '00000000-0000-0000-0000-000000000001',
-      });
-
-      expect(mockClient.delete).toHaveBeenCalledWith(
-        'reviews/book/00000000-0000-0000-0000-000000000001',
-      );
-    });
-
-    it('returns error when API fails', async () => {
-      const errorCtx = await createTestMCPContext({
-        setup: (server) => {
-          const errorClient = createMockClient({
-            deleteAllBookReviews: { success: false, error: 'Forbidden', isError: true },
-          });
-          registerReviewTools(server, errorClient, formatter);
-        },
-      });
-
-      try {
-        const result = await errorCtx.client.callTool({
-          name: 'grimmory_delete_all_book_reviews',
-          arguments: { bookId: '00000000-0000-0000-0000-000000000001' },
-        });
-        expect(result.isError).toBe(true);
-        const text = result.content
-          .filter((c): c is { type: 'text'; text: string } => c.type === 'text')
-          .map((c) => c.text)
-          .join('\n');
-        expect(text).toContain('Forbidden');
-      } finally {
-        await cleanupMCPContext(errorCtx);
-      }
-    });
+    expect(h.fake.single().path).toBe("/api/v1/reviews/book/1");
   });
 });

@@ -1,933 +1,470 @@
-/**
- * Tests for Metadata tools (grimmory_lookup_isbn + 13 new tools).
- */
+// ============================================================================
+// Metadata tools: requests sent to a fake Grimmory (fetch is stubbed)
+// ============================================================================
 
-import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest';
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { createTestMCPContext, cleanupMCPContext, callTool, listTools, type TestMCPContext } from './helpers/mcp-helpers.js';
-import { createMockBookMetadata } from './helpers/factories.js';
-import { registerMetadataTools } from '../src/tools/metadata.js';
-import { ResponseFormatter } from '../src/services/response-formatter.js';
-import type { GrimmoryClient } from '../src/services/grimmory-client.js';
-import type { ApiResponse } from '../src/services/grimmory-client.js';
-import type { BookMetadata } from '../src/types.js';
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { apiError, createHarness, empty, eventStream, json, type Harness } from "./helpers/fake-grimmory.js";
+import { createBook } from "./helpers/factories.js";
+import { CLEAR_FLAGS, LOCK_FIELDS } from "../src/enums.js";
+import { BULK_EDIT_FIELDS, EditableMetadataSchema } from "../src/schemas/index.js";
+import { convertsToCbz } from "../src/tools/common.js";
+import { lockedFields } from "../src/tools/metadata.js";
+import type { Book } from "../src/types.js";
 
-// ---------------------------------------------------------------------------
-// Constants
-// ---------------------------------------------------------------------------
+let h: Harness;
 
-const BOOK_ID = '11111111-1111-1111-1111-111111111111';
-const BOOK_ID_2 = '22222222-2222-2222-2222-222222222222';
-const ISBN = '9781234567890';
-const ISBN_2 = '9780987654321';
-
-const ALL_METADATA_TOOLS = [
-  'grimmory_lookup_isbn',
-  'grimmory_update_book_metadata',
-  'grimmory_get_file_metadata',
-  'grimmory_get_comic_info',
-  'grimmory_bulk_edit_metadata',
-  'grimmory_toggle_all_locks',
-  'grimmory_toggle_field_locks',
-  'grimmory_recalculate_match_scores',
-  'grimmory_batch_isbn_lookup',
-  'grimmory_get_provider_metadata',
-  'grimmory_get_lock_fields',
-  'grimmory_consolidate_metadata',
-  'grimmory_delete_metadata_values',
-  'grimmory_prospective_metadata',
-] as const;
-
-const DESTRUCTIVE_TOOLS = [
-  'grimmory_bulk_edit_metadata',
-  'grimmory_consolidate_metadata',
-  'grimmory_delete_metadata_values',
-] as const;
-
-const EXTERNAL_API_TOOLS = [
-  'grimmory_lookup_isbn',
-  'grimmory_batch_isbn_lookup',
-  'grimmory_get_provider_metadata',
-] as const;
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-function createMockClient(overrides?: {
-  lookupIsbn?: ApiResponse<BookMetadata>;
-  updateBookMetadata?: ApiResponse<unknown>;
-  getFileMetadata?: ApiResponse<unknown>;
-  getComicInfo?: ApiResponse<unknown>;
-  bulkEditMetadata?: ApiResponse<unknown>;
-  toggleAllLocks?: ApiResponse<unknown>;
-  toggleFieldLocks?: ApiResponse<unknown>;
-  recalcMatchScores?: ApiResponse<unknown>;
-  batchIsbnLookup?: ApiResponse<unknown>;
-  getProviderMetadata?: ApiResponse<unknown>;
-  getLockFields?: ApiResponse<unknown>;
-  consolidateMetadata?: ApiResponse<unknown>;
-  deleteMetadataValues?: ApiResponse<unknown>;
-  prospectiveMetadata?: ApiResponse<unknown>;
-}): GrimmoryClient {
-  const defaultMetadata = createMockBookMetadata();
-  const mockLookup = overrides?.lookupIsbn ?? { success: true, data: defaultMetadata };
-  const mockUpdateBook = overrides?.updateBookMetadata ?? { success: true, data: { updated: true } };
-  const mockFileMetadata = overrides?.getFileMetadata ?? { success: true, data: { format: 'EPUB', fileSize: 1024 } };
-  const mockComicInfo = overrides?.getComicInfo ?? { success: true, data: { Title: 'Test Comic', Writer: 'Test Writer' } };
-  const mockBulkEdit = overrides?.bulkEditMetadata ?? { success: true, data: { updated: 2 } };
-  const mockToggleAll = overrides?.toggleAllLocks ?? { success: true, data: { locked: true } };
-  const mockToggleField = overrides?.toggleFieldLocks ?? { success: true, data: { fields: ['title', 'author'], locked: false } };
-  const mockRecalc = overrides?.recalcMatchScores ?? { success: true, data: { recalculated: true } };
-  const mockBatchIsbn = overrides?.batchIsbnLookup ?? { success: true, data: [{ isbn: ISBN, title: 'Test Book' }] };
-  const mockProviderMeta = overrides?.getProviderMetadata ?? { success: true, data: { provider: 'google-books', title: 'Test' } };
-  const mockLockFields = overrides?.getLockFields ?? { success: true, data: ['title', 'author', 'isbn'] };
-  const mockConsolidate = overrides?.consolidateMetadata ?? { success: true, data: { consolidated: 5 } };
-  const mockDeleteMeta = overrides?.deleteMetadataValues ?? { success: true, data: { deleted: true } };
-  const mockProspective = overrides?.prospectiveMetadata ?? { success: true, data: [{ provider: 'google', score: 0.95, title: 'Test' }] };
-
+/** Grimmory's settings with auto-move and "Write Metadata to CBX" on or off. */
+function settings(autoMove: boolean, writeCbx = false) {
   return {
-    get: vi.fn(<T>(path: string) => {
-      if (path.startsWith('metadata/isbn/')) {
-        return Promise.resolve(mockLookup) as Promise<ApiResponse<T>>;
-      }
-      if (path.match(/^books\/[^/]+\/file-metadata$/)) {
-        return Promise.resolve(mockFileMetadata) as Promise<ApiResponse<T>>;
-      }
-      if (path.match(/^books\/[^/]+\/cbx\/metadata\/comicinfo$/)) {
-        return Promise.resolve(mockComicInfo) as Promise<ApiResponse<T>>;
-      }
-      if (path.match(/^books\/metadata\/detail\/[^/]+\/[^/]+$/)) {
-        return Promise.resolve(mockProviderMeta) as Promise<ApiResponse<T>>;
-      }
-      if (path === 'books/metadata/lock-fields') {
-        return Promise.resolve(mockLockFields) as Promise<ApiResponse<T>>;
-      }
-      if (path.match(/^books\/[^/]+\/metadata\/prospective$/)) {
-        return Promise.resolve(mockProspective) as Promise<ApiResponse<T>>;
-      }
-      return Promise.resolve({ success: false, error: 'Not found', isError: true }) as Promise<ApiResponse<T>>;
-    }),
-    put: vi.fn(<T>(path: string, body: unknown) => {
-      if (path.match(/^books\/[^/]+\/metadata$/)) {
-        return Promise.resolve(mockUpdateBook) as Promise<ApiResponse<T>>;
-      }
-      if (path === 'books/bulk-edit-metadata') {
-        return Promise.resolve(mockBulkEdit) as Promise<ApiResponse<T>>;
-      }
-      if (path === 'books/metadata/toggle-all-lock') {
-        return Promise.resolve(mockToggleAll) as Promise<ApiResponse<T>>;
-      }
-      if (path === 'books/metadata/toggle-field-locks') {
-        return Promise.resolve(mockToggleField) as Promise<ApiResponse<T>>;
-      }
-      return Promise.resolve({ success: false, error: 'Not found', isError: true }) as Promise<ApiResponse<T>>;
-    }),
-    post: vi.fn(<T>(path: string, body: unknown) => {
-      if (path === 'books/metadata/recalculate-match-scores') {
-        return Promise.resolve(mockRecalc) as Promise<ApiResponse<T>>;
-      }
-      if (path === 'books/metadata/isbn-lookup') {
-        return Promise.resolve(mockBatchIsbn) as Promise<ApiResponse<T>>;
-      }
-      if (path === 'metadata/manage/consolidate') {
-        return Promise.resolve(mockConsolidate) as Promise<ApiResponse<T>>;
-      }
-      if (path === 'metadata/manage/delete') {
-        return Promise.resolve(mockDeleteMeta) as Promise<ApiResponse<T>>;
-      }
-      return Promise.resolve({ success: false, error: 'Not found', isError: true }) as Promise<ApiResponse<T>>;
-    }),
-    sseGet: vi.fn(<T>(path: string, params?: Record<string, unknown>) => {
-      if (path.match(/^books\/[^/]+\/metadata\/prospective$/)) {
-        return Promise.resolve(mockProspective) as Promise<ApiResponse<T[]>>;
-      }
-      return Promise.resolve({ success: false, error: 'Not found', isError: true }) as Promise<ApiResponse<T[]>>;
-    }),
-  } as unknown as GrimmoryClient;
+    metadataPersistenceSettings: { moveFilesToLibraryPattern: autoMove, saveToOriginalFile: { cbx: { enabled: writeCbx } } },
+  };
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
+/** A comic book stored in a file with this extension. */
+function comic(id: number, extension: string): Book {
+  const book = createBook({ id });
+  return {
+    ...book,
+    primaryFile: { ...book.primaryFile, fileName: `Little Nemo ${id}.${extension}`, bookType: "CBX", extension },
+  };
+}
 
-describe('Metadata Tools', () => {
-  const formatter = new ResponseFormatter();
-  let ctx: TestMCPContext;
-  let mockClient: GrimmoryClient;
+function lockedBook(id: number, locks: Record<string, boolean>): Book {
+  const book = createBook({ id });
+  return { ...book, metadata: { ...book.metadata, ...locks } };
+}
 
-  beforeAll(async () => {
-    mockClient = createMockClient();
-    ctx = await createTestMCPContext({
-      setup: (server) => {
-        registerMetadataTools(server, mockClient, formatter);
-      },
+beforeEach(async () => {
+  h = await createHarness({ enable: "all" });
+  h.fake.on("GET", "/api/v1/settings", settings(false));
+});
+
+afterEach(async () => {
+  await h.close();
+});
+
+describe("ISBN lookups", () => {
+  it("grimmory_lookup_isbn posts the cleaned ISBN", async () => {
+    h.fake.on("POST", "/api/v1/books/metadata/isbn-lookup", { title: "Pride and Prejudice", authors: ["Jane Austen"], isbn13: "9780141439518" });
+
+    const result = await h.call("grimmory_lookup_isbn", { isbn: "978-0-14-143951-8" });
+
+    expect(h.fake.single().body).toEqual({ isbn: "9780141439518" });
+    expect(result.json().title).toBe("Pride and Prejudice");
+  });
+
+  it("grimmory_lookup_isbn reports Grimmory's empty 404 as no match", async () => {
+    h.fake.on("POST", "/api/v1/books/metadata/isbn-lookup", () => empty(404));
+
+    const result = await h.call("grimmory_lookup_isbn", { isbn: "9780141439518" });
+
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain("No provider found metadata for ISBN 9780141439518");
+  });
+
+  it("grimmory_batch_isbn_lookup asks once per ISBN", async () => {
+    h.fake.on("POST", "/api/v1/books/metadata/isbn-lookup", (request) =>
+      (request.body as { isbn: string }).isbn === "9780141439518"
+        ? new Response(JSON.stringify({ title: "Pride and Prejudice" }), { headers: { "content-type": "application/json" } })
+        : empty(404),
+    );
+
+    const result = await h.call("grimmory_batch_isbn_lookup", { isbns: ["9780141439518", "0141439513"] });
+
+    expect(h.fake.apiRequests.map((r) => r.body)).toEqual([{ isbn: "9780141439518" }, { isbn: "0141439513" }]);
+    expect(result.json().content.map((r: { found: boolean }) => r.found)).toEqual([true, false]);
+  });
+});
+
+describe("grimmory_update_book_metadata", () => {
+  it("reads the book and the auto-move setting, then sends a partial update", async () => {
+    h.fake.on("GET", "/api/v1/books/1", createBook());
+    h.fake.on("PUT", "/api/v1/books/1/metadata", { title: "Pride & Prejudice" });
+
+    const result = await h.call("grimmory_update_book_metadata", {
+      bookId: 1,
+      metadata: { title: "Pride & Prejudice", tags: ["classic"] },
+      clear: ["subtitle"],
+    });
+
+    expect(result.isError).toBe(false);
+    expect(h.fake.apiRequests.map((r) => `${r.method} ${r.path}`)).toEqual([
+      "GET /api/v1/books/1",
+      "GET /api/v1/settings",
+      "PUT /api/v1/books/1/metadata",
+    ]);
+    const put = h.fake.find("PUT", "/api/v1/books/1/metadata")!;
+    expect(Object.fromEntries(put.query)).toEqual({ replaceMode: "REPLACE_WHEN_PROVIDED", mergeCategories: "false" });
+    expect(put.body).toEqual({ metadata: { title: "Pride & Prejudice", tags: ["classic"] }, clearFlags: { subtitle: true } });
+  });
+
+  it("always sends clearFlags as an object", async () => {
+    h.fake.on("GET", "/api/v1/books/1", createBook());
+    h.fake.on("PUT", "/api/v1/books/1/metadata", {});
+
+    await h.call("grimmory_update_book_metadata", { bookId: 1, metadata: { language: "en" }, mergeCategories: true });
+
+    const put = h.fake.find("PUT", "/api/v1/books/1/metadata")!;
+    expect(put.body).toEqual({ metadata: { language: "en" }, clearFlags: {} });
+    expect(put.query.get("mergeCategories")).toBe("true");
+  });
+
+  it("refuses locked fields, which Grimmory would overwrite", async () => {
+    h.fake.on("GET", "/api/v1/books/1", lockedBook(1, { titleLocked: true, subtitleLocked: true }));
+
+    const result = await h.call("grimmory_update_book_metadata", { bookId: 1, metadata: { title: "X" }, clear: ["subtitle"] });
+
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain("locked: title, subtitle");
+    expect(h.fake.find("PUT", "/api/v1/books/1/metadata")).toBeUndefined();
+  });
+
+  it("refuses while Grimmory moves files on metadata updates", async () => {
+    h.fake.on("GET", "/api/v1/settings", settings(true));
+    h.fake.on("GET", "/api/v1/books/1", createBook());
+
+    const result = await h.call("grimmory_update_book_metadata", { bookId: 1, metadata: { title: "X" } });
+
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain("Auto-Move Files on Metadata Update");
+    expect(h.fake.find("PUT", "/api/v1/books/1/metadata")).toBeUndefined();
+  });
+
+  it("refuses when the setting cannot be read", async () => {
+    h.fake.on("GET", "/api/v1/settings", apiError(500, "An unexpected error occurred."));
+    h.fake.on("GET", "/api/v1/books/1", createBook());
+
+    const result = await h.call("grimmory_update_book_metadata", { bookId: 1, metadata: { title: "X" } });
+
+    expect(result.isError).toBe(true);
+    expect(h.fake.find("PUT", "/api/v1/books/1/metadata")).toBeUndefined();
+  });
+
+  it("needs at least one field and sends nothing otherwise", async () => {
+    const result = await h.call("grimmory_update_book_metadata", { bookId: 1 });
+
+    expect(result.isError).toBe(true);
+    expect(h.fake.apiRequests).toHaveLength(0);
+  });
+
+  it("refuses lock keys and cover URLs in metadata", async () => {
+    for (const metadata of [{ titleLocked: false }, { thumbnailUrl: "https://images.example/c.jpg" }]) {
+      const result = await h.call("grimmory_update_book_metadata", { bookId: 1, metadata });
+      expect(result.isError).toBe(true);
+    }
+    expect(h.fake.apiRequests).toHaveLength(0);
+  });
+});
+
+describe("grimmory_bulk_edit_metadata", () => {
+  it("reads every book, then sends the flat body with clear and merge flags", async () => {
+    h.fake.on("GET", /^\/api\/v1\/books\/\d+$/, (request) => {
+      const id = Number(request.path.split("/").pop());
+      return new Response(JSON.stringify(createBook({ id })), { headers: { "content-type": "application/json" } });
+    });
+    h.fake.on("PUT", "/api/v1/books/bulk-edit-metadata", () => empty(204));
+
+    const result = await h.call("grimmory_bulk_edit_metadata", {
+      bookIds: [1, 2],
+      tags: ["classic"],
+      genres: ["Fiction"],
+      clear: ["publisher"],
+      mergeTags: true,
+    });
+
+    expect(result.isError).toBe(false);
+    const put = h.fake.find("PUT", "/api/v1/books/bulk-edit-metadata")!;
+    expect(put.body).toEqual({
+      bookIds: [1, 2],
+      tags: ["classic"],
+      genres: ["Fiction"],
+      clearPublisher: true,
+      mergeCategories: false,
+      mergeMoods: false,
+      mergeTags: true,
+    });
+    expect(h.fake.apiRequests.filter((r) => r.method === "GET").map((r) => r.path).sort()).toEqual([
+      "/api/v1/books/1",
+      "/api/v1/books/2",
+      "/api/v1/settings",
+    ]);
+  });
+
+  it("refuses books this account cannot see", async () => {
+    h.fake.on("GET", "/api/v1/books/1", createBook());
+    h.fake.on("GET", "/api/v1/books/2", apiError(403, "Access denied."));
+
+    const result = await h.call("grimmory_bulk_edit_metadata", { bookIds: [1, 2], language: "en" });
+
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain("not visible to this account: 2");
+    expect(h.fake.find("PUT", "/api/v1/books/bulk-edit-metadata")).toBeUndefined();
+  });
+
+  it("refuses locked fields, mapping genres to the categories lock", async () => {
+    h.fake.on("GET", "/api/v1/books/1", createBook());
+    h.fake.on("GET", "/api/v1/books/2", lockedBook(2, { categoriesLocked: true }));
+
+    const result = await h.call("grimmory_bulk_edit_metadata", { bookIds: [1, 2], genres: ["Fiction"] });
+
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain("book 2: genres");
+    expect(h.fake.find("PUT", "/api/v1/books/bulk-edit-metadata")).toBeUndefined();
+  });
+
+  it("needs a field to set or clear", async () => {
+    const result = await h.call("grimmory_bulk_edit_metadata", { bookIds: [1] });
+
+    expect(result.isError).toBe(true);
+    expect(h.fake.apiRequests).toHaveLength(0);
+  });
+});
+
+describe("locks", () => {
+  it("every editable field and clear flag has a lock of the same name", () => {
+    const locks = new Set<string>(LOCK_FIELDS);
+    const names = [...Object.keys(EditableMetadataSchema.shape), ...CLEAR_FLAGS];
+    expect(names.filter((name) => !locks.has(`${name}Locked`))).toEqual([]);
+    for (const field of BULK_EDIT_FIELDS) {
+      expect(lockedFields({ categoriesLocked: true, [`${field}Locked`]: true }, [field])).toEqual([field]);
+    }
+  });
+
+  it("grimmory_toggle_all_locks reads the books, then sends bookIds and the LOCK value", async () => {
+    h.fake.on("GET", /^\/api\/v1\/books\/(1|2)$/, (request) => json(createBook({ id: Number(request.path.split("/").pop()) })));
+    h.fake.on("PUT", "/api/v1/books/metadata/toggle-all-lock", [{ bookId: 1 }, { bookId: 2 }]);
+
+    const result = await h.call("grimmory_toggle_all_locks", { bookIds: [1, 2], locked: true });
+
+    expect(h.fake.find("PUT", "/api/v1/books/metadata/toggle-all-lock")!.body).toEqual({ bookIds: [1, 2], lock: "LOCK" });
+    expect(result.text).toBe("Locked all metadata fields of 2 book(s): 1, 2.");
+  });
+
+  it("grimmory_toggle_field_locks sends a field map and accepts Grimmory's empty 200", async () => {
+    h.fake.on("GET", "/api/v1/books/1", createBook());
+    h.fake.on("PUT", "/api/v1/books/metadata/toggle-field-locks", () => empty());
+
+    const result = await h.call("grimmory_toggle_field_locks", { bookIds: [1], fields: ["titleLocked", "thumbnailLocked"], locked: false });
+
+    expect(result.isError).toBe(false);
+    expect(h.fake.find("PUT", "/api/v1/books/metadata/toggle-field-locks")!.body).toEqual({
+      bookIds: [1],
+      fieldActions: { titleLocked: "UNLOCK", thumbnailLocked: "UNLOCK" },
     });
   });
 
-  afterAll(async () => {
-    await cleanupMCPContext(ctx);
+  it.each([
+    ["grimmory_toggle_all_locks", {}],
+    ["grimmory_toggle_field_locks", { fields: ["titleLocked"] }],
+  ])(
+    "%s refuses books that are missing or not visible",
+    async (tool, extraArgs) => {
+      h.fake.on("GET", "/api/v1/books/1", createBook());
+      h.fake.on("GET", "/api/v1/books/99", apiError(404, "Book not found with ID: 99"));
+
+      const result = await h.call(tool, { bookIds: [1, 99], locked: true, ...extraArgs });
+
+      expect(result.isError).toBe(true);
+      expect(result.text).toContain("not visible to this account: 99");
+      expect(h.fake.apiRequests.every((r) => r.method === "GET")).toBe(true);
+    },
+  );
+
+  it("grimmory_toggle_field_locks refuses names Grimmory fails on", async () => {
+    for (const field of ["externalUrlLocked", "allMetadataLocked", "abridged"]) {
+      const result = await h.call("grimmory_toggle_field_locks", { bookIds: [1], fields: [field], locked: true });
+      expect(result.isError).toBe(true);
+    }
+    expect(h.fake.apiRequests).toHaveLength(0);
   });
 
-  // -- Registration ----------------------------------------------------------
+  it("grimmory_get_lock_fields lists the 49 lock names without a request", async () => {
+    const result = await h.call("grimmory_get_lock_fields", {});
 
-  describe('tool registration', () => {
-    it('registers all 14 metadata tools', async () => {
-      const tools = await listTools(ctx);
-      const names = tools.map((t) => t.name);
-      for (const toolName of ALL_METADATA_TOOLS) {
-        expect(names).toContain(toolName);
-      }
+    expect(result.json().content).toHaveLength(49);
+    expect(h.fake.apiRequests).toHaveLength(0);
+  });
+});
+
+describe("library-wide metadata tools", () => {
+  it("grimmory_recalculate_match_scores posts and accepts 204", async () => {
+    h.fake.on("POST", "/api/v1/books/metadata/recalculate-match-scores", () => empty(204));
+
+    const result = await h.call("grimmory_recalculate_match_scores", {});
+
+    expect(result.isError).toBe(false);
+  });
+
+  it("grimmory_consolidate_metadata checks auto-move, then sends targetValues", async () => {
+    h.fake.on("POST", "/api/v1/books/metadata/manage/consolidate", () => empty(204));
+
+    const result = await h.call("grimmory_consolidate_metadata", {
+      metadataType: "tags",
+      targetValue: "Classic",
+      valuesToMerge: ["classic", "classics"],
     });
 
-    it('every tool has a description', async () => {
-      const tools = await listTools(ctx);
-      for (const toolName of ALL_METADATA_TOOLS) {
-        const tool = tools.find((t) => t.name === toolName);
-        expect(tool?.description).toBeTruthy();
-        expect(tool!.description!.length).toBeGreaterThan(10);
-      }
-    });
-
-    it('destructive tools have destructiveHint annotation', async () => {
-      const rawTools = await ctx.client.listTools();
-      for (const toolName of DESTRUCTIVE_TOOLS) {
-        const tool = rawTools.tools.find((t) => t.name === toolName);
-        expect(tool?.annotations?.destructiveHint).toBe(true);
-      }
-    });
-
-    it('non-destructive tools do not have destructiveHint', async () => {
-      const rawTools = await ctx.client.listTools();
-      const nonDestructive = ALL_METADATA_TOOLS.filter(
-        (t) => !(DESTRUCTIVE_TOOLS as readonly string[]).includes(t),
-      );
-      for (const toolName of nonDestructive) {
-        const tool = rawTools.tools.find((t) => t.name === toolName);
-        expect(tool?.annotations?.destructiveHint).toBe(false);
-      }
-    });
-
-    it('external API tools have openWorldHint annotation', async () => {
-      const rawTools = await ctx.client.listTools();
-      for (const toolName of EXTERNAL_API_TOOLS) {
-        const tool = rawTools.tools.find((t) => t.name === toolName);
-        expect(tool?.annotations?.openWorldHint).toBe(true);
-      }
-    });
-
-    it('non-external tools do not have openWorldHint', async () => {
-      const rawTools = await ctx.client.listTools();
-      const nonExternal = ALL_METADATA_TOOLS.filter(
-        (t) => !(EXTERNAL_API_TOOLS as readonly string[]).includes(t),
-      );
-      for (const toolName of nonExternal) {
-        const tool = rawTools.tools.find((t) => t.name === toolName);
-        expect(tool?.annotations?.openWorldHint).toBe(false);
-      }
+    expect(result.isError).toBe(false);
+    expect(h.fake.find("GET", "/api/v1/settings")).toBeDefined();
+    expect(h.fake.find("POST", "/api/v1/books/metadata/manage/consolidate")!.body).toEqual({
+      metadataType: "tags",
+      targetValues: ["Classic"],
+      valuesToMerge: ["classic", "classics"],
     });
   });
 
-  // -- grimmory_lookup_isbn --------------------------------------------------
+  it("grimmory_delete_metadata_values sends valuesToDelete and never selectAll", async () => {
+    h.fake.on("POST", "/api/v1/books/metadata/manage/delete", () => empty(204));
 
-  describe('grimmory_lookup_isbn', () => {
-    it('returns metadata as JSON by default', async () => {
-      const result = await callTool<BookMetadata>(ctx, 'grimmory_lookup_isbn', {
-        isbn: ISBN,
-      });
-      expect(result.bookId).toBe(1);
-      expect(result.title).toBe('Test Book');
-      expect(result.isbn13).toBe(ISBN);
-    });
+    await h.call("grimmory_delete_metadata_values", { metadataType: "moods", valuesToDelete: ["gloomy"] });
 
-    it('returns metadata as markdown when requested', async () => {
-      const result = await callTool<string>(ctx, 'grimmory_lookup_isbn', {
-        isbn: ISBN,
-        response_format: 'markdown',
-      });
-      expect(result).toContain('# Test Book');
-    });
-
-    it('calls the API with the correct ISBN path', async () => {
-      await callTool(ctx, 'grimmory_lookup_isbn', {
-        isbn: ISBN,
-      });
-      expect(mockClient.get).toHaveBeenCalledWith('metadata/isbn/9781234567890');
-    });
-
-    it('returns error when API fails', async () => {
-      const errorCtx = await createTestMCPContext({
-        setup: (server) => {
-          const errorClient = createMockClient({
-            lookupIsbn: { success: false, error: 'ISBN not found', isError: true },
-          });
-          registerMetadataTools(server, errorClient, formatter);
-        },
-      });
-
-      try {
-        const result = await errorCtx.client.callTool({
-          name: 'grimmory_lookup_isbn',
-          arguments: { isbn: '0000000000' },
-        });
-        expect(result.isError).toBe(true);
-        const text = result.content
-          .filter((c): c is { type: 'text'; text: string } => c.type === 'text')
-          .map((c) => c.text)
-          .join('\n');
-        expect(text).toContain('ISBN not found');
-      } finally {
-        await cleanupMCPContext(errorCtx);
-      }
+    expect(h.fake.find("POST", "/api/v1/books/metadata/manage/delete")!.body).toEqual({
+      metadataType: "moods",
+      valuesToDelete: ["gloomy"],
     });
   });
 
-  // -- grimmory_update_book_metadata ------------------------------------------
+  it("grimmory_delete_metadata_values refuses while auto-move is on", async () => {
+    h.fake.on("GET", "/api/v1/settings", settings(true));
 
-  describe('grimmory_update_book_metadata', () => {
-    it('returns updated metadata as JSON', async () => {
-      const result = await callTool<Record<string, unknown>>(ctx, 'grimmory_update_book_metadata', {
-        bookId: BOOK_ID,
-        metadata: { title: 'Updated Title' },
-      });
-      expect(result.updated).toBe(true);
-    });
+    const result = await h.call("grimmory_delete_metadata_values", { metadataType: "moods", valuesToDelete: ["gloomy"] });
 
-    it('calls PUT with correct path and body', async () => {
-      const metadata = { title: 'Updated Title', author: 'New Author' };
-      await callTool(ctx, 'grimmory_update_book_metadata', {
-        bookId: BOOK_ID,
-        metadata,
-      });
-      expect(mockClient.put).toHaveBeenCalledWith(`books/${BOOK_ID}/metadata`, metadata);
-    });
+    expect(result.isError).toBe(true);
+    expect(h.fake.find("POST", "/api/v1/books/metadata/manage/delete")).toBeUndefined();
+  });
+});
 
-    it('returns markdown when requested', async () => {
-      const result = await callTool<string>(ctx, 'grimmory_update_book_metadata', {
-        bookId: BOOK_ID,
-        metadata: { title: 'Updated' },
-        response_format: 'markdown',
-      });
-      expect(result).toContain('#');
-    });
+describe("metadata reads", () => {
+  it("grimmory_get_file_metadata reads the file route", async () => {
+    h.fake.on("GET", "/api/v1/books/1/file-metadata", { title: "Pride and Prejudice" });
 
-    it('returns error when API fails', async () => {
-      const errorCtx = await createTestMCPContext({
-        setup: (server) => {
-          const errorClient = createMockClient({
-            updateBookMetadata: { success: false, error: 'Book not found', isError: true },
-          });
-          registerMetadataTools(server, errorClient, formatter);
-        },
-      });
+    const result = await h.call("grimmory_get_file_metadata", { bookId: 1 });
 
-      try {
-        const result = await errorCtx.client.callTool({
-          name: 'grimmory_update_book_metadata',
-          arguments: { bookId: BOOK_ID, metadata: { title: 'X' } },
-        });
-        expect(result.isError).toBe(true);
-      } finally {
-        await cleanupMCPContext(errorCtx);
-      }
-    });
+    expect(h.fake.single().path).toBe("/api/v1/books/1/file-metadata");
+    expect(result.json().title).toBe("Pride and Prejudice");
   });
 
-  // -- grimmory_get_file_metadata ---------------------------------------------
+  it("grimmory_get_comic_info reads the ComicInfo route", async () => {
+    h.fake.on("GET", "/api/v1/books/3/cbx/metadata/comicinfo", { title: "Little Nemo", comicMetadata: { issueNumber: "1" } });
 
-  describe('grimmory_get_file_metadata', () => {
-    it('returns file metadata as JSON', async () => {
-      const result = await callTool<Record<string, unknown>>(ctx, 'grimmory_get_file_metadata', {
-        bookId: BOOK_ID,
-      });
-      expect(result.format).toBe('EPUB');
-    });
+    const result = await h.call("grimmory_get_comic_info", { bookId: 3 });
 
-    it('calls GET with correct path', async () => {
-      await callTool(ctx, 'grimmory_get_file_metadata', {
-        bookId: BOOK_ID,
-      });
-      expect(mockClient.get).toHaveBeenCalledWith(`books/${BOOK_ID}/file-metadata`);
-    });
-
-    it('returns markdown when requested', async () => {
-      const result = await callTool<string>(ctx, 'grimmory_get_file_metadata', {
-        bookId: BOOK_ID,
-        response_format: 'markdown',
-      });
-      expect(result).toContain('#');
-    });
-
-    it('returns error when API fails', async () => {
-      const errorCtx = await createTestMCPContext({
-        setup: (server) => {
-          const errorClient = createMockClient({
-            getFileMetadata: { success: false, error: 'No file metadata', isError: true },
-          });
-          registerMetadataTools(server, errorClient, formatter);
-        },
-      });
-
-      try {
-        const result = await errorCtx.client.callTool({
-          name: 'grimmory_get_file_metadata',
-          arguments: { bookId: BOOK_ID },
-        });
-        expect(result.isError).toBe(true);
-      } finally {
-        await cleanupMCPContext(errorCtx);
-      }
-    });
+    expect(h.fake.single().path).toBe("/api/v1/books/3/cbx/metadata/comicinfo");
+    expect(result.json().comicMetadata.issueNumber).toBe("1");
   });
 
-  // -- grimmory_get_comic_info ------------------------------------------------
+  it("grimmory_prospective_metadata asks the enabled providers by default", async () => {
+    h.fake.on("GET", "/api/v1/metadata/providers", [
+      { name: "Google", enabled: true },
+      { name: "Amazon", enabled: false },
+      { name: "OpenLibrary", enabled: true },
+    ]);
+    h.fake.on("POST", "/api/v1/books/1/metadata/prospective", eventStream([
+      { provider: "Google", title: "Pride and Prejudice" },
+      { provider: "OpenLibrary", title: "Pride & Prejudice" },
+    ]));
 
-  describe('grimmory_get_comic_info', () => {
-    it('returns comic info as JSON', async () => {
-      const result = await callTool<Record<string, unknown>>(ctx, 'grimmory_get_comic_info', {
-        bookId: BOOK_ID,
-      });
-      expect(result.Title).toBe('Test Comic');
-      expect(result.Writer).toBe('Test Writer');
+    h.fake.on("GET", "/api/v1/books/1", createBook({ metadata: { ...createBook().metadata, isbn10: "0141439513" } }));
+
+    const result = await h.call("grimmory_prospective_metadata", { bookId: 1 });
+
+    // Grimmory does not fill in the book's own terms, so the server sends them as the web app does.
+    const post = h.fake.find("POST", "/api/v1/books/1/metadata/prospective")!;
+    expect(post.body).toEqual({
+      providers: ["Google", "OpenLibrary"],
+      title: "Pride and Prejudice",
+      author: "Jane Austen",
+      isbn: "0141439513",
     });
-
-    it('calls GET with correct path', async () => {
-      await callTool(ctx, 'grimmory_get_comic_info', {
-        bookId: BOOK_ID,
-      });
-      expect(mockClient.get).toHaveBeenCalledWith(`books/${BOOK_ID}/cbx/metadata/comicinfo`);
-    });
-
-    it('returns markdown when requested', async () => {
-      const result = await callTool<string>(ctx, 'grimmory_get_comic_info', {
-        bookId: BOOK_ID,
-        response_format: 'markdown',
-      });
-      expect(result).toContain('#');
-    });
-
-    it('returns error when API fails', async () => {
-      const errorCtx = await createTestMCPContext({
-        setup: (server) => {
-          const errorClient = createMockClient({
-            getComicInfo: { success: false, error: 'Not a comic', isError: true },
-          });
-          registerMetadataTools(server, errorClient, formatter);
-        },
-      });
-
-      try {
-        const result = await errorCtx.client.callTool({
-          name: 'grimmory_get_comic_info',
-          arguments: { bookId: BOOK_ID },
-        });
-        expect(result.isError).toBe(true);
-      } finally {
-        await cleanupMCPContext(errorCtx);
-      }
-    });
+    expect(post.headers.get("accept")).toBe("text/event-stream");
+    expect(result.json().content).toHaveLength(2);
   });
 
-  // -- grimmory_bulk_edit_metadata --------------------------------------------
+  it("grimmory_prospective_metadata passes chosen providers and search terms", async () => {
+    h.fake.on("POST", "/api/v1/books/1/metadata/prospective", eventStream([]));
 
-  describe('grimmory_bulk_edit_metadata', () => {
-    it('returns bulk edit result as JSON', async () => {
-      const result = await callTool<Record<string, unknown>>(ctx, 'grimmory_bulk_edit_metadata', {
-        bookIds: [BOOK_ID, BOOK_ID_2],
-        metadata: { tags: ['batch-update'] },
-      });
-      expect(result.updated).toBe(2);
-    });
+    await h.call("grimmory_prospective_metadata", { bookId: 1, providers: ["Hardcover"], title: "Emma", author: "Jane Austen" });
 
-    it('calls PUT with correct path and body', async () => {
-      const metadata = { tags: ['batch'] };
-      await callTool(ctx, 'grimmory_bulk_edit_metadata', {
-        bookIds: [BOOK_ID, BOOK_ID_2],
-        metadata,
-      });
-      expect(mockClient.put).toHaveBeenCalledWith('books/bulk-edit-metadata', {
-        bookIds: [BOOK_ID, BOOK_ID_2],
-        metadata,
-      });
-    });
+    expect(h.fake.single().body).toEqual({ providers: ["Hardcover"], title: "Emma", author: "Jane Austen" });
+  });
+});
 
-    it('returns markdown when requested', async () => {
-      const result = await callTool<string>(ctx, 'grimmory_bulk_edit_metadata', {
-        bookIds: [BOOK_ID],
-        metadata: { tags: ['x'] },
-        response_format: 'markdown',
-      });
-      expect(result).toContain('#');
-    });
-
-    it('returns error when API fails', async () => {
-      const errorCtx = await createTestMCPContext({
-        setup: (server) => {
-          const errorClient = createMockClient({
-            bulkEditMetadata: { success: false, error: 'Batch update failed', isError: true },
-          });
-          registerMetadataTools(server, errorClient, formatter);
-        },
-      });
-
-      try {
-        const result = await errorCtx.client.callTool({
-          name: 'grimmory_bulk_edit_metadata',
-          arguments: { bookIds: [BOOK_ID], metadata: {} },
-        });
-        expect(result.isError).toBe(true);
-      } finally {
-        await cleanupMCPContext(errorCtx);
-      }
-    });
+describe('"Write Metadata to CBX"', () => {
+  it.each([
+    ["cbr", true],
+    ["CB7", true],
+    ["cbz", false],
+    ["epub", false],
+  ])("a .%s file is converted: %s", (extension, converted) => {
+    expect(convertsToCbz(comic(1, extension))).toBe(converted);
   });
 
-  // -- grimmory_toggle_all_locks ----------------------------------------------
+  it("grimmory_update_book_metadata refuses a .cb7 comic while Grimmory writes into comics", async () => {
+    h.fake.on("GET", "/api/v1/settings", settings(false, true));
+    h.fake.on("GET", "/api/v1/books/8", comic(8, "cb7"));
 
-  describe('grimmory_toggle_all_locks', () => {
-    it('returns toggle result as JSON', async () => {
-      const result = await callTool<Record<string, unknown>>(ctx, 'grimmory_toggle_all_locks', {
-        locked: true,
-      });
-      expect(result.locked).toBe(true);
-    });
+    const result = await h.call("grimmory_update_book_metadata", { bookId: 8, metadata: { subtitle: "edited" } });
 
-    it('calls PUT with correct path and body', async () => {
-      await callTool(ctx, 'grimmory_toggle_all_locks', {
-        locked: false,
-      });
-      expect(mockClient.put).toHaveBeenCalledWith('books/metadata/toggle-all-lock', {
-        locked: false,
-      });
-    });
-
-    it('returns markdown when requested', async () => {
-      const result = await callTool<string>(ctx, 'grimmory_toggle_all_locks', {
-        locked: true,
-        response_format: 'markdown',
-      });
-      expect(result).toContain('#');
-    });
-
-    it('returns error when API fails', async () => {
-      const errorCtx = await createTestMCPContext({
-        setup: (server) => {
-          const errorClient = createMockClient({
-            toggleAllLocks: { success: false, error: 'Lock toggle failed', isError: true },
-          });
-          registerMetadataTools(server, errorClient, formatter);
-        },
-      });
-
-      try {
-        const result = await errorCtx.client.callTool({
-          name: 'grimmory_toggle_all_locks',
-          arguments: { locked: true },
-        });
-        expect(result.isError).toBe(true);
-      } finally {
-        await cleanupMCPContext(errorCtx);
-      }
-    });
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain("book 8 is a .cbr or .cb7 comic");
+    expect(h.fake.find("PUT", "/api/v1/books/8/metadata")).toBeUndefined();
   });
 
-  // -- grimmory_toggle_field_locks --------------------------------------------
+  it("grimmory_update_book_metadata goes ahead for a .cbz comic, which Grimmory writes in place", async () => {
+    h.fake.on("GET", "/api/v1/settings", settings(false, true));
+    h.fake.on("GET", "/api/v1/books/8", comic(8, "cbz"));
+    h.fake.on("PUT", "/api/v1/books/8/metadata", { title: "Little Nemo", subtitle: "edited" });
 
-  describe('grimmory_toggle_field_locks', () => {
-    it('returns toggle result as JSON', async () => {
-      const result = await callTool<Record<string, unknown>>(ctx, 'grimmory_toggle_field_locks', {
-        fields: ['title', 'author'],
-        locked: false,
-      });
-      expect(result.fields).toEqual(['title', 'author']);
-      expect(result.locked).toBe(false);
-    });
+    const result = await h.call("grimmory_update_book_metadata", { bookId: 8, metadata: { subtitle: "edited" } });
 
-    it('calls PUT with correct path and body', async () => {
-      const fields = ['title', 'isbn'];
-      await callTool(ctx, 'grimmory_toggle_field_locks', {
-        fields,
-        locked: true,
-      });
-      expect(mockClient.put).toHaveBeenCalledWith('books/metadata/toggle-field-locks', {
-        fields,
-        locked: true,
-      });
-    });
-
-    it('returns markdown when requested', async () => {
-      const result = await callTool<string>(ctx, 'grimmory_toggle_field_locks', {
-        fields: ['title'],
-        locked: true,
-        response_format: 'markdown',
-      });
-      expect(result).toContain('#');
-    });
-
-    it('returns error when API fails', async () => {
-      const errorCtx = await createTestMCPContext({
-        setup: (server) => {
-          const errorClient = createMockClient({
-            toggleFieldLocks: { success: false, error: 'Field lock failed', isError: true },
-          });
-          registerMetadataTools(server, errorClient, formatter);
-        },
-      });
-
-      try {
-        const result = await errorCtx.client.callTool({
-          name: 'grimmory_toggle_field_locks',
-          arguments: { fields: ['title'], locked: true },
-        });
-        expect(result.isError).toBe(true);
-      } finally {
-        await cleanupMCPContext(errorCtx);
-      }
-    });
+    expect(result.isError).toBe(false);
   });
 
-  // -- grimmory_recalculate_match_scores --------------------------------------
-
-  describe('grimmory_recalculate_match_scores', () => {
-    it('returns recalculation result as JSON', async () => {
-      const result = await callTool<Record<string, unknown>>(ctx, 'grimmory_recalculate_match_scores', {});
-      expect(result.recalculated).toBe(true);
+  it("grimmory_bulk_edit_metadata names the comics Grimmory would convert", async () => {
+    h.fake.on("GET", "/api/v1/settings", settings(false, true));
+    h.fake.on("GET", /^\/api\/v1\/books\/\d+$/, (request) => {
+      const id = Number(request.path.split("/").pop());
+      return json(id === 1 ? createBook() : comic(id, id === 2 ? "cbr" : "cb7"));
     });
 
-    it('calls POST with correct path', async () => {
-      await callTool(ctx, 'grimmory_recalculate_match_scores', {});
-      expect(mockClient.post).toHaveBeenCalledWith('books/metadata/recalculate-match-scores', {});
-    });
+    const result = await h.call("grimmory_bulk_edit_metadata", { bookIds: [1, 2, 3], tags: ["Comic Strip"] });
 
-    it('returns markdown when requested', async () => {
-      const result = await callTool<string>(ctx, 'grimmory_recalculate_match_scores', {
-        response_format: 'markdown',
-      });
-      expect(result).toContain('#');
-    });
-
-    it('returns error when API fails', async () => {
-      const errorCtx = await createTestMCPContext({
-        setup: (server) => {
-          const errorClient = createMockClient({
-            recalcMatchScores: { success: false, error: 'Recalc failed', isError: true },
-          });
-          registerMetadataTools(server, errorClient, formatter);
-        },
-      });
-
-      try {
-        const result = await errorCtx.client.callTool({
-          name: 'grimmory_recalculate_match_scores',
-          arguments: {},
-        });
-        expect(result.isError).toBe(true);
-      } finally {
-        await cleanupMCPContext(errorCtx);
-      }
-    });
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain("book 2, book 3 are .cbr or .cb7 comics");
+    expect(h.fake.find("PUT", "/api/v1/books/bulk-edit-metadata")).toBeUndefined();
   });
 
-  // -- grimmory_batch_isbn_lookup ---------------------------------------------
+  it.each([
+    ["grimmory_consolidate_metadata", { metadataType: "tags", targetValue: "Classic", valuesToMerge: ["classics"] }, "consolidate"],
+    ["grimmory_delete_metadata_values", { metadataType: "tags", valuesToDelete: ["Comic Strip"] }, "delete"],
+  ])("%s refuses while Grimmory writes into comics, whatever the books", async (tool, args, route) => {
+    h.fake.on("GET", "/api/v1/settings", settings(false, true));
 
-  describe('grimmory_batch_isbn_lookup', () => {
-    it('returns batch lookup results as JSON', async () => {
-      const result = await callTool<Array<Record<string, unknown>>>(ctx, 'grimmory_batch_isbn_lookup', {
-        isbns: [ISBN, ISBN_2],
-      });
-      expect(result).toHaveLength(1);
-      expect(result[0]!.isbn).toBe(ISBN);
-    });
+    const result = await h.call(tool, args);
 
-    it('calls POST with correct path and body', async () => {
-      const isbns = [ISBN, ISBN_2];
-      await callTool(ctx, 'grimmory_batch_isbn_lookup', {
-        isbns,
-      });
-      expect(mockClient.post).toHaveBeenCalledWith('books/metadata/isbn-lookup', {
-        isbns,
-      });
-    });
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain('"Write Metadata to CBX"');
+    expect(h.fake.find("POST", `/api/v1/books/metadata/manage/${route}`)).toBeUndefined();
+  });
+});
 
-    it('returns markdown when requested', async () => {
-      const result = await callTool<string>(ctx, 'grimmory_batch_isbn_lookup', {
-        isbns: [ISBN],
-        response_format: 'markdown',
-      });
-      expect(result).toContain('#');
-    });
-
-    it('returns error when API fails', async () => {
-      const errorCtx = await createTestMCPContext({
-        setup: (server) => {
-          const errorClient = createMockClient({
-            batchIsbnLookup: { success: false, error: 'Batch lookup failed', isError: true },
-          });
-          registerMetadataTools(server, errorClient, formatter);
-        },
-      });
-
-      try {
-        const result = await errorCtx.client.callTool({
-          name: 'grimmory_batch_isbn_lookup',
-          arguments: { isbns: [ISBN] },
-        });
-        expect(result.isError).toBe(true);
-      } finally {
-        await cleanupMCPContext(errorCtx);
-      }
-    });
+describe("metadata input", () => {
+  it("refuses an empty list, which Grimmory would ignore, and points to clear", async () => {
+    for (const [tool, args] of [
+      ["grimmory_update_book_metadata", { bookId: 1, metadata: { tags: [] } }],
+      ["grimmory_bulk_edit_metadata", { bookIds: [1], tags: [] }],
+    ] as const) {
+      const result = await h.call(tool, args);
+      expect(result.isError).toBe(true);
+      expect(result.text).toContain("to empty it, name it in clear");
+    }
+    expect(h.fake.apiRequests).toHaveLength(0);
   });
 
-  // -- grimmory_get_provider_metadata -----------------------------------------
-
-  describe('grimmory_get_provider_metadata', () => {
-    it('returns provider metadata as JSON', async () => {
-      const result = await callTool<Record<string, unknown>>(ctx, 'grimmory_get_provider_metadata', {
-        provider: 'google-books',
-        providerItemId: 'abc123',
-      });
-      expect(result.provider).toBe('google-books');
-    });
-
-    it('calls GET with correct path', async () => {
-      await callTool(ctx, 'grimmory_get_provider_metadata', {
-        provider: 'google-books',
-        providerItemId: 'abc123',
-      });
-      expect(mockClient.get).toHaveBeenCalledWith(
-        'books/metadata/detail/google-books/abc123',
-      );
-    });
-
-    it('returns markdown when requested', async () => {
-      const result = await callTool<string>(ctx, 'grimmory_get_provider_metadata', {
-        provider: 'open-library',
-        providerItemId: 'OL123',
-        response_format: 'markdown',
-      });
-      expect(result).toContain('#');
-    });
-
-    it('returns error when API fails', async () => {
-      const errorCtx = await createTestMCPContext({
-        setup: (server) => {
-          const errorClient = createMockClient({
-            getProviderMetadata: { success: false, error: 'Provider not found', isError: true },
-          });
-          registerMetadataTools(server, errorClient, formatter);
-        },
-      });
-
-      try {
-        const result = await errorCtx.client.callTool({
-          name: 'grimmory_get_provider_metadata',
-          arguments: { provider: 'unknown', providerItemId: 'xyz' },
-        });
-        expect(result.isError).toBe(true);
-      } finally {
-        await cleanupMCPContext(errorCtx);
-      }
-    });
-  });
-
-  // -- grimmory_get_lock_fields -----------------------------------------------
-
-  describe('grimmory_get_lock_fields', () => {
-    it('returns lock fields as JSON', async () => {
-      const result = await callTool<string[]>(ctx, 'grimmory_get_lock_fields', {});
-      expect(result).toContain('title');
-      expect(result).toContain('author');
-    });
-
-    it('calls GET with correct path', async () => {
-      await callTool(ctx, 'grimmory_get_lock_fields', {});
-      expect(mockClient.get).toHaveBeenCalledWith('books/metadata/lock-fields');
-    });
-
-    it('returns markdown when requested', async () => {
-      const result = await callTool<string>(ctx, 'grimmory_get_lock_fields', {
-        response_format: 'markdown',
-      });
-      expect(result).toContain('#');
-    });
-
-    it('returns error when API fails', async () => {
-      const errorCtx = await createTestMCPContext({
-        setup: (server) => {
-          const errorClient = createMockClient({
-            getLockFields: { success: false, error: 'Failed to fetch lock fields', isError: true },
-          });
-          registerMetadataTools(server, errorClient, formatter);
-        },
-      });
-
-      try {
-        const result = await errorCtx.client.callTool({
-          name: 'grimmory_get_lock_fields',
-          arguments: {},
-        });
-        expect(result.isError).toBe(true);
-      } finally {
-        await cleanupMCPContext(errorCtx);
-      }
-    });
-  });
-
-  // -- grimmory_consolidate_metadata ------------------------------------------
-
-  describe('grimmory_consolidate_metadata', () => {
-    it('returns consolidation result as JSON', async () => {
-      const result = await callTool<Record<string, unknown>>(ctx, 'grimmory_consolidate_metadata', {
-        bookIds: [BOOK_ID],
-      });
-      expect(result.consolidated).toBe(5);
-    });
-
-    it('calls POST with correct path and body (with bookIds)', async () => {
-      await callTool(ctx, 'grimmory_consolidate_metadata', {
-        bookIds: [BOOK_ID, BOOK_ID_2],
-      });
-      expect(mockClient.post).toHaveBeenCalledWith('metadata/manage/consolidate', {
-        bookIds: [BOOK_ID, BOOK_ID_2],
-      });
-    });
-
-    it('calls POST with empty body when no bookIds provided', async () => {
-      await callTool(ctx, 'grimmory_consolidate_metadata', {});
-      expect(mockClient.post).toHaveBeenCalledWith('metadata/manage/consolidate', {});
-    });
-
-    it('returns markdown when requested', async () => {
-      const result = await callTool<string>(ctx, 'grimmory_consolidate_metadata', {
-        bookIds: [BOOK_ID],
-        response_format: 'markdown',
-      });
-      expect(result).toContain('#');
-    });
-
-    it('returns error when API fails', async () => {
-      const errorCtx = await createTestMCPContext({
-        setup: (server) => {
-          const errorClient = createMockClient({
-            consolidateMetadata: { success: false, error: 'Consolidation failed', isError: true },
-          });
-          registerMetadataTools(server, errorClient, formatter);
-        },
-      });
-
-      try {
-        const result = await errorCtx.client.callTool({
-          name: 'grimmory_consolidate_metadata',
-          arguments: { bookIds: [BOOK_ID] },
-        });
-        expect(result.isError).toBe(true);
-      } finally {
-        await cleanupMCPContext(errorCtx);
-      }
-    });
-  });
-
-  // -- grimmory_delete_metadata_values ----------------------------------------
-
-  describe('grimmory_delete_metadata_values', () => {
-    it('returns deletion result as JSON', async () => {
-      const result = await callTool<Record<string, unknown>>(ctx, 'grimmory_delete_metadata_values', {
-        bookIds: [BOOK_ID],
-        fields: ['tags', 'categories'],
-      });
-      expect(result.deleted).toBe(true);
-    });
-
-    it('calls POST with correct path and body', async () => {
-      const bookIds = [BOOK_ID];
-      const fields = ['tags', 'custom'];
-      await callTool(ctx, 'grimmory_delete_metadata_values', {
-        bookIds,
-        fields,
-      });
-      expect(mockClient.post).toHaveBeenCalledWith('metadata/manage/delete', {
-        bookIds,
-        fields,
-      });
-    });
-
-    it('returns markdown when requested', async () => {
-      const result = await callTool<string>(ctx, 'grimmory_delete_metadata_values', {
-        bookIds: [BOOK_ID],
-        fields: ['tags'],
-        response_format: 'markdown',
-      });
-      expect(result).toContain('#');
-    });
-
-    it('returns error when API fails', async () => {
-      const errorCtx = await createTestMCPContext({
-        setup: (server) => {
-          const errorClient = createMockClient({
-            deleteMetadataValues: { success: false, error: 'Delete failed', isError: true },
-          });
-          registerMetadataTools(server, errorClient, formatter);
-        },
-      });
-
-      try {
-        const result = await errorCtx.client.callTool({
-          name: 'grimmory_delete_metadata_values',
-          arguments: { bookIds: [BOOK_ID], fields: ['tags'] },
-        });
-        expect(result.isError).toBe(true);
-      } finally {
-        await cleanupMCPContext(errorCtx);
-      }
-    });
-  });
-
-  // -- grimmory_prospective_metadata ------------------------------------------
-
-  describe('grimmory_prospective_metadata', () => {
-    it('returns prospective metadata as JSON', async () => {
-      const result = await callTool<Array<Record<string, unknown>>>(ctx, 'grimmory_prospective_metadata', {
-        bookId: BOOK_ID,
-      });
-      expect(result).toHaveLength(1);
-      expect(result[0]!.provider).toBe('google');
-    });
-
-    it('calls GET with correct path', async () => {
-      await callTool(ctx, 'grimmory_prospective_metadata', {
-        bookId: BOOK_ID,
-      });
-      expect(mockClient.sseGet).toHaveBeenCalledWith(`books/${BOOK_ID}/metadata/prospective`);
-    });
-
-    it('returns markdown when requested', async () => {
-      const result = await callTool<string>(ctx, 'grimmory_prospective_metadata', {
-        bookId: BOOK_ID,
-        response_format: 'markdown',
-      });
-      expect(result).toContain('#');
-    });
-
-    it('returns error when API fails', async () => {
-      const errorCtx = await createTestMCPContext({
-        setup: (server) => {
-          const errorClient = createMockClient({
-            prospectiveMetadata: { success: false, error: 'No prospective matches', isError: true },
-          });
-          registerMetadataTools(server, errorClient, formatter);
-        },
-      });
-
-      try {
-        const result = await errorCtx.client.callTool({
-          name: 'grimmory_prospective_metadata',
-          arguments: { bookId: BOOK_ID },
-        });
-        expect(result.isError).toBe(true);
-      } finally {
-        await cleanupMCPContext(errorCtx);
-      }
-    });
+  it("does not offer the cover clear flags, which Grimmory ignores", async () => {
+    expect(CLEAR_FLAGS).not.toContain("cover");
+    const result = await h.call("grimmory_update_book_metadata", { bookId: 1, clear: ["cover"] });
+    expect(result.isError).toBe(true);
+    expect(h.fake.apiRequests).toHaveLength(0);
   });
 });

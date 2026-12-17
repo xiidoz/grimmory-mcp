@@ -18,43 +18,45 @@
     {
       "id": 2,
       "prompt": "How many books have I read this year?",
-      "expected_output": "Call grimmory_get_stats, then filter/analyze read books by date",
+      "expected_output": "Call grimmory_list_books with sort: 'dateFinished' and dir: 'desc', then count the books finished this year; grimmory_get_stats has no dates",
       "files": [],
       "assertions": [
         {
           "name": "analyzes_reading_stats",
-          "description": "Should get stats and interpret read count",
-          "type": "tool_call",
-          "tool_name": "grimmory_get_stats"
+          "description": "Should list books by finish date and count this year's",
+          "type": "parameter_check",
+          "tool_name": "grimmory_list_books",
+          "parameter": "sort",
+          "equals": "dateFinished"
         }
       ]
     },
     {
       "id": 3,
       "prompt": "Recommend me a book based on my reading history",
-      "expected_output": "Call grimmory_get_recommendations",
+      "expected_output": "Pick a book the user rated highly or finished recently with grimmory_list_books (sort: 'personalRating' or 'dateFinished', dir: 'desc'), then call grimmory_get_similar_books with its bookId",
       "files": [],
       "assertions": [
         {
           "name": "gets_recommendations",
-          "description": "Should retrieve personalized recommendations",
+          "description": "Should find books similar to a book the user liked",
           "type": "tool_call",
-          "tool_name": "grimmory_get_recommendations"
+          "tool_name": "grimmory_get_similar_books"
         }
       ]
     },
     {
       "id": 4,
       "prompt": "What should I read next? Show me the top 5 recommendations",
-      "expected_output": "Call grimmory_get_recommendations with size: 5",
+      "expected_output": "Pick a book the user liked, then call grimmory_get_similar_books with its bookId and limit: 5",
       "files": [],
       "assertions": [
         {
           "name": "limits_recommendations",
           "description": "Should limit to 5 recommendations",
           "type": "parameter_check",
-          "tool_name": "grimmory_get_recommendations",
-          "parameter": "size",
+          "tool_name": "grimmory_get_similar_books",
+          "parameter": "limit",
           "equals": 5
         }
       ]
@@ -90,7 +92,7 @@
     {
       "id": 7,
       "prompt": "Show me my reading notebook with all my notes",
-      "expected_output": "Call grimmory_get_notebook to show books with notes",
+      "expected_output": "Call grimmory_get_notebook to show highlights, notes and bookmarks",
       "files": [],
       "assertions": [
         {
@@ -104,15 +106,19 @@
     {
       "id": 8,
       "prompt": "Which books in my main library have I taken notes on?",
-      "expected_output": "Find main library ID, then call grimmory_get_notebook with libraryId filter",
+      "expected_output": "Call grimmory_get_notebook, which has no library filter, then keep the books that are in the main library (for example from grimmory_list_books with that libraryId)",
       "files": [],
       "assertions": [
         {
+          "name": "gets_notebook",
+          "description": "Should retrieve notebook entries",
+          "type": "tool_call",
+          "tool_name": "grimmory_get_notebook"
+        },
+        {
           "name": "filters_by_library",
-          "description": "Should filter notebook by library",
-          "type": "parameter_check",
-          "tool_name": "grimmory_get_notebook",
-          "parameter": "libraryId"
+          "description": "Should filter by library afterwards instead of passing libraryId to grimmory_get_notebook, which has no such input",
+          "type": "behavior"
         }
       ]
     }

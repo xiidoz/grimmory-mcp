@@ -2,115 +2,44 @@
 // Grimmory MCP Server — Review Tools
 // ============================================================================
 
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { GrimmoryClient } from '../services/grimmory-client.js';
-import { ResponseFormatter } from '../services/response-formatter.js';
+import type { GrimmoryClient } from '../services/grimmory-client.js';
+import { apiPath } from '../services/grimmory-client.js';
+import type { ResponseFormatter } from '../services/response-formatter.js';
 import {
+  DeleteAllBookReviewsInputSchema,
+  DeleteReviewInputSchema,
   ListReviewsInputSchema,
   RefreshBookReviewsInputSchema,
-  DeleteReviewInputSchema,
-  DeleteAllBookReviewsInputSchema,
 } from '../schemas/index.js';
-import type { BookReview, Page } from '../types.js';
-import { truncateText } from '../utils.js';
+import type { AppSettingsSubset, Book, BookReview } from '../types.js';
+import { asArray, failure, READ_ONLY_EXTERNAL, RETRY_NOTE, type ToolServer, writeHints } from './common.js';
 
-// ---------------------------------------------------------------------------
-// Annotations
-// ---------------------------------------------------------------------------
-
-const REVIEW_TOOL_ANNOTATIONS = {
-  readOnlyHint: true,
-  destructiveHint: false,
-  idempotentHint: true,
-  openWorldHint: false,
-} as const;
-
-const REFRESH_REVIEWS_ANNOTATIONS = {
-  readOnlyHint: false,
-  destructiveHint: false,
-  idempotentHint: false,
-  openWorldHint: true,
-} as const;
-
-const DESTRUCTIVE_REVIEW_ANNOTATIONS = {
-  readOnlyHint: false,
-  destructiveHint: true,
-  idempotentHint: false,
-  openWorldHint: false,
-} as const;
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-function formatPagination(page: Page<unknown>): string {
-  const lines = [
-    `Page ${page.page + 1} of ${page.totalPages}`,
-    `Showing ${page.content.length} of ${page.totalElements} items`,
-  ];
-  if (page.hasNext) lines.push('(next page available)');
-  if (page.hasPrevious) lines.push('(previous page available)');
-  return `---\n${lines.join(' | ')}`;
-}
-
-// ---------------------------------------------------------------------------
-// Registration
-// ---------------------------------------------------------------------------
+const EDIT_PERMISSION = 'Needs the "Edit Single Metadata" permission or admin.';
+const REVIEW_SETTINGS = '"Download Public Reviews" and "Review Sources", under "Public Reviews" in the metadata settings';
 
 /**
  * Register all review-related tools on the MCP server.
- *
- * @param server   — The MCP server instance.
- * @param client   — Authenticated Grimmory API client.
- * @param formatter — Response formatter for JSON / Markdown output.
  */
-export function registerReviewTools(
-  server: McpServer,
-  client: GrimmoryClient,
-  formatter: ResponseFormatter,
-): void {
+export function registerReviewTools(server: ToolServer, client: GrimmoryClient, formatter: ResponseFormatter): void {
   // -- grimmory_list_reviews -------------------------------------------------
 
   server.registerTool(
     'grimmory_list_reviews',
     {
-      description: 'List reviews for a specific book with pagination',
+      description:
+        'List the reviews Grimmory stored for a book from review sources such as Amazon or Goodreads. When none ' +
+        'are stored, Grimmory may download and store them first, but only for admins and library managers and ' +
+        'only while its "Auto Download on Book Open" setting is on; reviews deleted with ' +
+        'grimmory_delete_all_book_reviews can come back this way.',
       inputSchema: ListReviewsInputSchema,
-      annotations: REVIEW_TOOL_ANNOTATIONS,
+      annotations: READ_ONLY_EXTERNAL,
     },
-    async (args) => {
-      const { bookId, response_format, page, size, sort, dir } = args;
-
-      const params: Record<string, unknown> = { page, size };
-      if (sort) params.sort = sort;
-      if (dir) params.dir = dir;
-
-      const result = await client.get<Page<BookReview>>(`reviews/book/${bookId}`, params);
-
-      if (!result.success) {
-        return formatter.formatError(result.error);
-      }
-
-      if (response_format === 'json') {
-        return formatter.format(result.data, 'json');
-      }
-
-      // Handle 204 No Content (undefined data) or empty content
-      const pageData = result.data ?? { content: [], page: 0, totalPages: 1, totalElements: 0, hasNext: false, hasPrevious: false };
-      const reviews = pageData.content?.map((r) => formatter.formatReview(r, 'markdown')) ?? [];
-      const text = reviews.length > 0 
-        ? reviews.map((r) => r.content[0].text).join('\n\n---\n\n')
-        : 'No reviews found for this book.';
-      const pagination = formatPagination(pageData);
-
-      return {
-        content: [
-          {
-            type: 'text' as const,
-            text: truncateText(text + '\n\n' + pagination),
-          },
-        ],
-      };
+    async (args, extra) => {
+      const result = await client.get<BookReview[]>(apiPath`reviews/book/${args.bookId}`, undefined, {
+        signal: extra.signal,
+      });
+      if (!result.success) return failure(formatter, result, { notFound: `No book with ID ${args.bookId}` });
+      return formatter.formatReviewList(asArray(result.data), args.response_format, args.bookId);
     },
   );
 
@@ -119,42 +48,51 @@ export function registerReviewTools(
   server.registerTool(
     'grimmory_refresh_reviews',
     {
-      description: 'Refresh reviews for a book from external sources (external API call)',
+      description:
+        'Delete the stored reviews of a book and download them again from the review sources enabled in ' +
+        "Grimmory's Public Reviews settings. Refused when the book's reviews are locked (Grimmory would keep them) " +
+        `or downloads are off (Grimmory would delete them and download none). ${EDIT_PERMISSION} ${RETRY_NOTE}`,
       inputSchema: RefreshBookReviewsInputSchema,
-      annotations: REFRESH_REVIEWS_ANNOTATIONS,
+      annotations: writeHints({ destructive: true, idempotent: false, external: true }),
     },
-    async (args) => {
-      const { bookId, response_format } = args;
-
-      const result = await client.post<Page<BookReview>>(
-        `reviews/book/${bookId}/refresh`,
-        {},
-      );
-
-      if (!result.success) {
-        return formatter.formatError(result.error);
+    async (args, extra) => {
+      // Grimmory deletes the stored reviews before it downloads, and answers
+      // the same way when it downloads nothing; check both cases first.
+      const book = await client.get<Book>(apiPath`books/${args.bookId}`, undefined, { signal: extra.signal });
+      if (!book.success) return failure(formatter, book, { notFound: `No book with ID ${args.bookId}` });
+      if (book.data?.metadata?.reviewsLocked === true) {
+        return formatter.formatError(
+          `The reviews of book ${args.bookId} are locked, so Grimmory keeps them and downloads none. Nothing was changed.`,
+        );
       }
-
-      if (response_format === 'json') {
-        return formatter.format(result.data, 'json');
+      const settings = await client.get<AppSettingsSubset>('settings', undefined, { signal: extra.signal });
+      if (!settings.success) {
+        return formatter.formatError(
+          'Refreshing deletes the stored reviews first, so this server checks whether Grimmory can download new ' +
+            `ones. That check failed: ${settings.error}. Nothing was changed.`,
+        );
       }
-
-      // Handle 204 No Content (undefined data) or empty content
-      const pageData = result.data ?? { content: [], page: 0, totalPages: 1, totalElements: 0, hasNext: false, hasPrevious: false };
-      const reviews = pageData.content?.map((r) => formatter.formatReview(r, 'markdown')) ?? [];
-      const text = reviews.length > 0
-        ? reviews.map((r) => r.content[0].text).join('\n\n---\n\n')
-        : 'No reviews found for this book.';
-      const pagination = formatPagination(pageData);
-
-      return {
-        content: [
-          {
-            type: 'text' as const,
-            text: truncateText(text + '\n\n' + pagination),
-          },
-        ],
-      };
+      const reviews = settings.data?.metadataPublicReviewsSettings;
+      const sources = (reviews?.providers ?? []).filter((p) => p.enabled === true).map((p) => p.provider ?? '?');
+      if (reviews?.downloadEnabled !== true || sources.length === 0) {
+        return formatter.formatError(
+          'Review downloads are off in Grimmory, so refreshing would delete the stored reviews and download none. ' +
+            `Nothing was changed. Turn on ${REVIEW_SETTINGS}.`,
+        );
+      }
+      const result = await client.post<BookReview[]>(apiPath`reviews/book/${args.bookId}/refresh`, undefined, {
+        signal: extra.signal,
+        timeoutMs: client.config.longTimeoutMs,
+      });
+      if (!result.success) return failure(formatter, result, { notFound: `No book with ID ${args.bookId}` });
+      const list = asArray(result.data);
+      if (list.length === 0) {
+        return formatter.text(
+          `Deleted the stored reviews of book ${args.bookId}; the review sources enabled in Grimmory ` +
+            `(${sources.join(', ')}) found none to download.`,
+        );
+      }
+      return formatter.formatReviewList(list, args.response_format, args.bookId);
     },
   );
 
@@ -163,50 +101,34 @@ export function registerReviewTools(
   server.registerTool(
     'grimmory_delete_review',
     {
-      description: 'Delete a specific review by its UUID',
+      description: `Delete one stored review. ${EDIT_PERMISSION} ${RETRY_NOTE}`,
       inputSchema: DeleteReviewInputSchema,
-      annotations: DESTRUCTIVE_REVIEW_ANNOTATIONS,
+      annotations: writeHints({ destructive: true, idempotent: true }),
     },
-    async (args) => {
-      const { reviewId, response_format } = args;
-
-      const result = await client.delete<void>(`reviews/${reviewId}`);
-
-      if (!result.success) {
-        return formatter.formatError(result.error);
-      }
-
-      return formatter.format(
-        { message: `Review ${reviewId} deleted` },
-        response_format,
-        { title: 'Review Deleted' },
-      );
+    async (args, extra) => {
+      const result = await client.delete<void>(apiPath`reviews/${args.reviewId}`, undefined, { signal: extra.signal });
+      if (!result.success) return failure(formatter, result, { notFound: `No review with ID ${args.reviewId}` });
+      return formatter.text(`Deleted review ${args.reviewId}.`);
     },
   );
 
-  // -- grimmory_delete_all_book_reviews ---------------------------------------
+  // -- grimmory_delete_all_book_reviews ----------------------------------------
 
   server.registerTool(
     'grimmory_delete_all_book_reviews',
     {
-      description: 'Delete all reviews for a specific book',
+      description:
+        'Delete every stored review of a book. They can be downloaded again with grimmory_refresh_reviews. ' +
+        `${EDIT_PERMISSION} ${RETRY_NOTE}`,
       inputSchema: DeleteAllBookReviewsInputSchema,
-      annotations: DESTRUCTIVE_REVIEW_ANNOTATIONS,
+      annotations: writeHints({ destructive: true, idempotent: true }),
     },
-    async (args) => {
-      const { bookId, response_format } = args;
-
-      const result = await client.delete<void>(`reviews/book/${bookId}`);
-
-      if (!result.success) {
-        return formatter.formatError(result.error);
-      }
-
-      return formatter.format(
-        { message: `All reviews deleted for book ${bookId}` },
-        response_format,
-        { title: 'Reviews Deleted' },
-      );
+    async (args, extra) => {
+      const result = await client.delete<void>(apiPath`reviews/book/${args.bookId}`, undefined, {
+        signal: extra.signal,
+      });
+      if (!result.success) return failure(formatter, result, { notFound: `No book with ID ${args.bookId}` });
+      return formatter.text(`Deleted all stored reviews of book ${args.bookId}.`);
     },
   );
 }

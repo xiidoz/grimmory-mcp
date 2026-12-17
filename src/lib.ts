@@ -1,0 +1,24 @@
+/**
+ * Grimmory MCP Server - Library entry
+ *
+ * For programs that embed the server: build it with createGrimmoryServer and connect it to any MCP transport.
+ * Importing this module starts nothing, logs nothing and reads no environment variable; the command line uses
+ * index.ts.
+ */
+
+export { createGrimmoryServer, SERVER_NAME, SERVER_VERSION, type GrimmoryServerOptions } from './server.js';
+export {
+  ConfigurationError,
+  GrimmoryClient,
+  readClientConfig,
+  type ApiErrorKind,
+  type ApiResponse,
+  type GrimmoryClientConfig,
+  type QueryParams,
+  type QueryValue,
+  type RequestOptions,
+  type SseResult,
+} from './services/grimmory-client.js';
+export { ResponseFormatter, type FormattedResponse, type ResponseFormat } from './services/response-formatter.js';
+export { OPT_IN_TOOLS, parseEnabledTools, type GatedToolServer, type ToolServer } from './tools/common.js';
+export { ENABLE_TOOLS_ENV, TESTED_GRIMMORY_VERSION } from './constants.js';

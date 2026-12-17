@@ -9,7 +9,7 @@ Manage authors in Grimmory: search, update, match with author data from Audible,
 
 ## Available Tools
 
-grimmory_match_author, grimmory_unmatch_authors, grimmory_auto_match_authors, grimmory_set_author_photo_url and grimmory_delete_authors are opt-in: they must be named in `GRIMMORY_MCP_ENABLE_TOOLS`, otherwise they are missing from the tool list.
+grimmory_match_author, grimmory_quick_match_author, grimmory_unmatch_authors, grimmory_auto_match_authors, grimmory_set_author_photo_url and grimmory_delete_authors are opt-in: they must be named in `GRIMMORY_MCP_ENABLE_TOOLS`, otherwise they are missing from the tool list.
 
 ### Author Discovery
 

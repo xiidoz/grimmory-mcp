@@ -15,9 +15,11 @@ import { logInfo } from '../utils.js';
 // ---------------------------------------------------------------------------
 
 /**
- * Write tools that did not work in earlier releases. They are registered only
- * when named in GRIMMORY_MCP_ENABLE_TOOLS, so an update does not hand every
- * account working metadata, author and reading-state writes unasked.
+ * Write tools that did not work with Grimmory until they were repaired for
+ * v3.6.0. They are registered only when named in GRIMMORY_MCP_ENABLE_TOOLS, so
+ * an update does not hand every account working metadata, author and
+ * reading-state writes unasked. Asking before each call is the client's job;
+ * the annotations mark every write tool.
  */
 export const OPT_IN_TOOLS = [
   'grimmory_update_read_status',

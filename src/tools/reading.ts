@@ -49,8 +49,10 @@ export function registerReadingTools(server: ToolServer, client: GrimmoryClient,
         { signal: extra.signal },
       );
       if (!result.success) return failure(formatter, result, unknownBook(args.bookId));
-      const update = asArray(result.data).find((entry) => entry.bookId === args.bookId) ?? asArray(result.data)[0];
-      return formatter.format(update ?? { bookId: args.bookId, readStatus: args.status }, args.response_format, {
+      const update: Pick<BookStatusUpdateResponse, 'bookId' | 'readStatus'> & Partial<BookStatusUpdateResponse> =
+        asArray(result.data).find((entry) => entry.bookId === args.bookId) ??
+        asArray(result.data)[0] ?? { bookId: args.bookId, readStatus: args.status };
+      return formatter.format(update, args.response_format, {
         markdown: (u) =>
           `Read status of book ${u.bookId} is now ${u.readStatus ?? 'cleared'}` +
           `${u.dateFinished ? `, finished ${u.dateFinished}` : ''}.`,

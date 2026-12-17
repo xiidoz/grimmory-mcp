@@ -103,11 +103,13 @@ All tool names start with `grimmory_`, left out here. Accounts that are not admi
 
 ## Opt-in tools
 
-These 14 write tools change or delete data in bulk, reach outside services, or were repaired for Grimmory v3.6.0. They are not listed to the assistant until you name them in `GRIMMORY_MCP_ENABLE_TOOLS`:
+These 14 write tools did not work with Grimmory until this fork repaired them for v3.6.0. They stay hidden from the assistant until you name them in `GRIMMORY_MCP_ENABLE_TOOLS`, so that an update of the server does not give the assistant working metadata, author and reading-state writes nobody asked for:
 
 `update_read_status`, `update_rating`, `update_progress`, `match_author`, `unmatch_authors`, `set_author_photo_url`, `delete_authors`, `auto_match_authors`, `update_book_metadata`, `bulk_edit_metadata`, `toggle_all_locks`, `toggle_field_locks`, `consolidate_metadata`, `delete_metadata_values`
 
 The other write tools are always on: `update_author`, `quick_match_author`, `create_note`, `delete_note`, `refresh_reviews`, `delete_review`, `delete_all_book_reviews`, `recalculate_match_scores`, and the four sidecar export and import tools.
+
+Opt-in only decides whether the assistant sees a tool at all. Whether you are asked before each call is up to your MCP client: Claude Code, for example, asks by default before it runs an MCP tool you have not allowed. Every write tool is marked as one (`readOnlyHint: false`, and `destructiveHint: true` when it replaces or deletes data), so clients can ask before writes and let reads through.
 
 ## Safety
 

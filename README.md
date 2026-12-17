@@ -16,7 +16,7 @@ Tested with **Grimmory v3.6.0**.
 
 ## Requirements
 
-- Node.js 22 or later (20.19 or later also works)
+- Node.js 24 or later
 - A Grimmory account with a username and password. Use an account made for the assistant, with only the permissions it needs (see [Permissions](#permissions)).
 
 ## Installation
@@ -24,7 +24,7 @@ Tested with **Grimmory v3.6.0**.
 ```bash
 git clone https://github.com/bannert1337/grimmory-mcp.git
 cd grimmory-mcp
-npm install
+npm ci
 npm run build
 ```
 

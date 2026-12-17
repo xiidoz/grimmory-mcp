@@ -9,7 +9,7 @@ Tested with **Grimmory v3.6.0**.
 ## Features
 
 - **52 tools** for books, libraries, shelves, authors, reading status, notes, reviews, metadata, sidecar files and statistics
-- **Write tools are marked as such**, so clients that honour MCP tool annotations can ask before each change; 21 of them stay off until you enable them
+- **Write tools are marked as such**, so clients that honour MCP tool annotations can ask before each change. Turn them all off with one setting, or single tools by name
 - **Signs in with username and password** and refreshes the session on its own
 - **JSON or Markdown** output, kept within a size limit
 - **Stdio transport**, for Claude Code, Claude Desktop and other MCP clients
@@ -42,7 +42,8 @@ The server reads its settings from environment variables, which you set in your 
 | `GRIMMORY_EMAIL` | no | Old name of `GRIMMORY_USERNAME`; still read, but set it to the username. |
 | `GRIMMORY_TIMEOUT_MS` | no | How long to wait for Grimmory, in milliseconds. Default `30000`. |
 | `GRIMMORY_LONG_TIMEOUT_MS` | no | Limit for slow calls such as provider searches and library-wide jobs. Default `50000`. |
-| `GRIMMORY_MCP_ENABLE_TOOLS` | no | Opt-in tools to turn on, separated by commas, for example `update_rating,update_read_status`. The `grimmory_` prefix is optional. See [Opt-in tools](#opt-in-tools). |
+| `GRIMMORY_MCP_READ_ONLY` | no | `true` turns off every tool that changes something, so that only reading tools remain. Default `false`. See [Turning tools off](#turning-tools-off). |
+| `GRIMMORY_MCP_DISABLE_TOOLS` | no | Tools to turn off, separated by commas, for example `delete_authors,delete_note`. The `grimmory_` prefix is optional. See [Turning tools off](#turning-tools-off). |
 
 Your MCP client keeps these values in its configuration file, the password included. Keep that file private.
 
@@ -60,7 +61,7 @@ claude mcp add grimmory --scope user \
 
 The name `grimmory` comes first, because `--env` takes every value up to the `--`. In PowerShell, put the command on one line, or end each line with a backtick (`` ` ``) instead of a backslash. If you installed Claude Code with npm, also write the double dash as `'--'`: PowerShell drops a bare `--` when it runs npm's wrapper script.
 
-To turn on opt-in tools, add for example `--env GRIMMORY_MCP_ENABLE_TOOLS=update_rating,update_read_status` before the `--`. Check the server with `claude mcp list`, or with `/mcp` in a session.
+To turn tools off, add for example `--env GRIMMORY_MCP_READ_ONLY=true` or `--env GRIMMORY_MCP_DISABLE_TOOLS=delete_authors,delete_note` before the `--`. Check the server with `claude mcp list`, or with `/mcp` in a session.
 
 ### Claude Desktop and other MCP clients
 
@@ -106,7 +107,7 @@ The client starts the container itself, with `-i` so that it can talk to the ser
 }
 ```
 
-With Claude Code, replace `-- node ...` at the end of the `claude mcp add` command above with `-- docker run -i --rm -e GRIMMORY_URL -e GRIMMORY_USERNAME -e GRIMMORY_PASSWORD ghcr.io/xiidoz/grimmory-mcp:edge`. Further variables, such as `GRIMMORY_MCP_ENABLE_TOOLS`, need both a value in the client's configuration and `-e NAME` in the `docker run` arguments.
+With Claude Code, replace `-- node ...` at the end of the `claude mcp add` command above with `-- docker run -i --rm -e GRIMMORY_URL -e GRIMMORY_USERNAME -e GRIMMORY_PASSWORD ghcr.io/xiidoz/grimmory-mcp:edge`. Further variables, such as `GRIMMORY_MCP_READ_ONLY`, need both a value in the client's configuration and `-e NAME` in the `docker run` arguments.
 
 Inside the container, `localhost` is the container itself. If Grimmory runs on the same computer, use `http://host.docker.internal:<port>` with Docker Desktop. On Linux, add `--network host` to the `docker run` options, before the image name (in the JSON above: `"--network", "host"` after `"run"`).
 
@@ -135,21 +136,16 @@ What an account may do is set in Grimmory under user management. The server can 
 
 All tool names start with `grimmory_`, left out here. Accounts that are not admins see only the libraries assigned to them.
 
-## Opt-in tools
+## Turning tools off
 
-These 21 write tools stay hidden from the assistant until you name them in `GRIMMORY_MCP_ENABLE_TOOLS`.
+Every tool is on. Whether you are asked before a call is up to your MCP client: Claude Code, for example, asks before it runs an MCP tool you have not allowed. Every write tool is marked as one (`readOnlyHint: false`, and `destructiveHint: true` when it replaces or deletes data), so clients can ask before writes and let reads through. Most clients also let you allow or block single tools.
 
-Fourteen did not work with Grimmory until this fork repaired them for v3.6.0. They are opt-in so that an update of the server does not give the assistant working metadata, author and reading-state writes nobody asked for:
+To keep tools from the assistant altogether, turn them off in the server. A tool that is off is missing from the tool list and cannot be called.
 
-`update_read_status`, `update_rating`, `update_progress`, `match_author`, `unmatch_authors`, `set_author_photo_url`, `delete_authors`, `auto_match_authors`, `update_book_metadata`, `bulk_edit_metadata`, `toggle_all_locks`, `toggle_field_locks`, `consolidate_metadata`, `delete_metadata_values`
+- `GRIMMORY_MCP_READ_ONLY=true` turns off every tool that changes something in Grimmory or writes files. The assistant can then only read.
+- `GRIMMORY_MCP_DISABLE_TOOLS` turns off the tools it names, for example `delete_authors,delete_metadata_values`.
 
-Seven delete data, or replace it with what Audible, the review providers or a sidecar file hold:
-
-`quick_match_author`, `refresh_reviews`, `delete_review`, `delete_all_book_reviews`, `delete_note`, `import_sidecar`, `bulk_import_sidecar`
-
-The other write tools are always on: `update_author`, `create_note`, `recalculate_match_scores`, `export_sidecar` and `bulk_export_sidecar`.
-
-Opt-in only decides whether the assistant sees a tool at all. Whether you are asked before each call is up to your MCP client: Claude Code, for example, asks by default before it runs an MCP tool you have not allowed. Every write tool is marked as one (`readOnlyHint: false`, and `destructiveHint: true` when it replaces or deletes data), so clients can ask before writes and let reads through.
+At start, the server logs on stderr how many tools it turned off, and which names in `GRIMMORY_MCP_DISABLE_TOOLS` it did not know. `GRIMMORY_MCP_ENABLE_TOOLS`, which turned on opt-in tools before every tool was on, has no effect any more; the server says so at start.
 
 ## Safety
 
@@ -162,8 +158,6 @@ Opt-in only decides whether the assistant sees a tool at all. Whether you are as
 - **Timeouts.** A change that times out or is cancelled may still have been made in Grimmory. The tool says so; read the item again before trying again.
 
 ## Tools
-
-"Opt-in" marks tools that are off until enabled.
 
 ### Books
 
@@ -196,21 +190,21 @@ Opt-in only decides whether the assistant sees a tool at all. Whether you are as
 | `grimmory_get_book_authors` | The authors of a book |
 | `grimmory_update_author` | Change an author's name, description or ASIN |
 | `grimmory_search_author_metadata` | Search Audible for an author's data |
-| `grimmory_match_author` | Opt-in. Link an author to an Audible entry by ASIN |
-| `grimmory_quick_match_author` | Opt-in. Link an author to the best Audible match |
-| `grimmory_unmatch_authors` | Opt-in. Remove the matched Audible data from authors |
-| `grimmory_auto_match_authors` | Opt-in. Match up to 25 authors at once |
+| `grimmory_match_author` | Link an author to an Audible entry by ASIN |
+| `grimmory_quick_match_author` | Link an author to the best Audible match |
+| `grimmory_unmatch_authors` | Remove the matched Audible data from authors |
+| `grimmory_auto_match_authors` | Match up to 25 authors at once |
 | `grimmory_search_author_photos` | Search for author photos |
-| `grimmory_set_author_photo_url` | Opt-in. Set an author's photo from a URL |
-| `grimmory_delete_authors` | Opt-in. Delete authors |
+| `grimmory_set_author_photo_url` | Set an author's photo from a URL |
+| `grimmory_delete_authors` | Delete authors |
 
 ### Reading
 
 | Tool | Description |
 |---|---|
-| `grimmory_update_read_status` | Opt-in. Set a book's read status (UNREAD, READING, READ, ABANDONED and others) |
-| `grimmory_update_rating` | Opt-in. Set your personal rating, 1 to 10 |
-| `grimmory_update_progress` | Opt-in. Set reading progress in percent |
+| `grimmory_update_read_status` | Set a book's read status (UNREAD, READING, READ, ABANDONED and others) |
+| `grimmory_update_rating` | Set your personal rating, 1 to 10 |
+| `grimmory_update_progress` | Set reading progress in percent |
 
 ### Notes
 
@@ -218,16 +212,16 @@ Opt-in only decides whether the assistant sees a tool at all. Whether you are as
 |---|---|
 | `grimmory_list_notes` | The notes on a book |
 | `grimmory_create_note` | Add a note to a book |
-| `grimmory_delete_note` | Opt-in. Delete a note |
+| `grimmory_delete_note` | Delete a note |
 
 ### Reviews
 
 | Tool | Description |
 |---|---|
 | `grimmory_list_reviews` | The stored reviews of a book |
-| `grimmory_refresh_reviews` | Opt-in. Download a book's reviews again from the providers |
-| `grimmory_delete_review` | Opt-in. Delete one review |
-| `grimmory_delete_all_book_reviews` | Opt-in. Delete all reviews of a book |
+| `grimmory_refresh_reviews` | Download a book's reviews again from the providers |
+| `grimmory_delete_review` | Delete one review |
+| `grimmory_delete_all_book_reviews` | Delete all reviews of a book |
 
 ### Metadata
 
@@ -236,15 +230,15 @@ Opt-in only decides whether the assistant sees a tool at all. Whether you are as
 | `grimmory_lookup_isbn` | Look up metadata by ISBN |
 | `grimmory_batch_isbn_lookup` | Look up up to 10 ISBNs |
 | `grimmory_prospective_metadata` | Ask the metadata providers about a book without changing it |
-| `grimmory_update_book_metadata` | Opt-in. Change or clear a book's metadata fields |
-| `grimmory_bulk_edit_metadata` | Opt-in. Set or clear fields on up to 50 books |
+| `grimmory_update_book_metadata` | Change or clear a book's metadata fields |
+| `grimmory_bulk_edit_metadata` | Set or clear fields on up to 50 books |
 | `grimmory_get_file_metadata` | The metadata inside the book file |
 | `grimmory_get_comic_info` | The ComicInfo of a comic book archive |
 | `grimmory_get_lock_fields` | The names of the metadata locks |
-| `grimmory_toggle_all_locks` | Opt-in. Lock or unlock all fields of books |
-| `grimmory_toggle_field_locks` | Opt-in. Lock or unlock chosen fields of books |
-| `grimmory_consolidate_metadata` | Opt-in. Merge values such as tags or genres across the library |
-| `grimmory_delete_metadata_values` | Opt-in. Delete values such as a tag from every book |
+| `grimmory_toggle_all_locks` | Lock or unlock all fields of books |
+| `grimmory_toggle_field_locks` | Lock or unlock chosen fields of books |
+| `grimmory_consolidate_metadata` | Merge values such as tags or genres across the library |
+| `grimmory_delete_metadata_values` | Delete values such as a tag from every book |
 | `grimmory_recalculate_match_scores` | Recalculate every book's metadata match score |
 
 ### Sidecar files
@@ -254,9 +248,9 @@ Opt-in only decides whether the assistant sees a tool at all. Whether you are as
 | `grimmory_get_sidecar` | A book's sidecar file |
 | `grimmory_get_sidecar_status` | Whether the sidecar file matches Grimmory |
 | `grimmory_export_sidecar` | Write a book's sidecar file |
-| `grimmory_import_sidecar` | Opt-in. Read a book's sidecar file into Grimmory |
+| `grimmory_import_sidecar` | Read a book's sidecar file into Grimmory |
 | `grimmory_bulk_export_sidecar` | Write the sidecar files of a library |
-| `grimmory_bulk_import_sidecar` | Opt-in. Read the sidecar files of a library into Grimmory |
+| `grimmory_bulk_import_sidecar` | Read the sidecar files of a library into Grimmory |
 
 ### Statistics and discovery
 
@@ -273,7 +267,7 @@ Opt-in only decides whether the assistant sees a tool at all. Whether you are as
 "Which books am I reading at the moment?"
 "Show the books on my 'To read' shelf"
 "Find books like Pride and Prejudice"
-"Rate Emma 8 out of 10"              (needs update_rating enabled)
+"Rate Emma 8 out of 10"
 "Add a note to book 123 about the ending"
 "How many books did I finish, by rating?"
 ```
@@ -284,7 +278,7 @@ Opt-in only decides whether the assistant sees a tool at all. Whether you are as
 - **"answered with its web page".** `GRIMMORY_URL` points somewhere other than Grimmory, or your Grimmory version lacks this route. The server is tested with v3.6.0.
 - **403 or "Access denied".** The account lacks the permission the tool names, or the library is not assigned to it.
 - **Single sign-on.** The server signs in with username and password only. If your Grimmory allows only OIDC sign-in, password sign-in works only for admin accounts.
-- **A tool is missing.** It may be an opt-in tool; see [Opt-in tools](#opt-in-tools).
+- **A tool is missing.** `GRIMMORY_MCP_READ_ONLY` or `GRIMMORY_MCP_DISABLE_TOOLS` may have turned it off; see [Turning tools off](#turning-tools-off).
 - **No answers to requests piped in by hand.** The server stops as soon as its input closes, as MCP clients expect, and drops the requests it has not answered yet. With `echo ... | node dist/index.js`, the input closes at once. Keep it open until the answers arrive, or try the server with an MCP client such as the MCP Inspector.
 
 ## Development
@@ -318,7 +312,7 @@ src/
 ├── services/
 │   ├── grimmory-client.ts     # HTTP client: sign-in, refresh, timeouts, event streams
 │   └── response-formatter.ts  # JSON and Markdown output
-└── tools/                     # one file per tool group; common.ts holds the opt-in gate
+└── tools/                     # one file per tool group; common.ts holds what they share
 tests/                         # Vitest tests against a fake Grimmory
 scripts/                       # smoke test and documentation check
 ```

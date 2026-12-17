@@ -8,8 +8,6 @@ Book metadata operations - from individual ISBN lookups to bulk management and s
 
 ## Available Tools
 
-grimmory_update_book_metadata, grimmory_bulk_edit_metadata, grimmory_toggle_all_locks, grimmory_toggle_field_locks, grimmory_consolidate_metadata, grimmory_delete_metadata_values, grimmory_import_sidecar and grimmory_bulk_import_sidecar are opt-in: they must be named in `GRIMMORY_MCP_ENABLE_TOOLS`, otherwise they are missing from the tool list.
-
 In Grimmory v3.6.0 a lock stops only Grimmory's own automatic updates, not edits. grimmory_update_book_metadata and grimmory_bulk_edit_metadata refuse locked fields anyway; unlock a field only when the user asks for the change.
 
 grimmory_update_book_metadata, grimmory_bulk_edit_metadata, grimmory_consolidate_metadata, grimmory_delete_metadata_values, grimmory_import_sidecar and grimmory_bulk_import_sidecar refuse to run while Grimmory's setting "Auto-Move Files on Metadata Update" is on, because Grimmory v3.6.0 can then overwrite another book's file. While "Write Metadata to CBX" is on, Grimmory rebuilds a .cbr or .cb7 comic as a .cbz file when it writes metadata into it, replacing any file of that name, so these tools then refuse .cbr and .cb7 comics; grimmory_consolidate_metadata and grimmory_delete_metadata_values refuse outright, and grimmory_bulk_import_sidecar refuses libraries that hold comics. Make such a change in Grimmory itself, or turn the setting off first.

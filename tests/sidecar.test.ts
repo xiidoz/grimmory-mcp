@@ -10,7 +10,7 @@ import type { SidecarMetadata } from "../src/types.js";
 let h: Harness;
 
 beforeEach(async () => {
-  h = await createHarness({ enable: "all" });
+  h = await createHarness();
   h.fake.on("GET", "/api/v1/settings", {
     metadataPersistenceSettings: { moveFilesToLibraryPattern: false, sidecarSettings: { enabled: true } },
   });

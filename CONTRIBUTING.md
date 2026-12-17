@@ -6,7 +6,7 @@ Thank you for considering a contribution. This document says how the project is 
 
 - **No real library in tests.** Write tools rename and move files and change metadata. Tests use a fake Grimmory; live checks use a throwaway Grimmory with public-domain books, never anyone's real library.
 - **stdout carries the protocol.** Everything the server logs goes to stderr; ESLint forbids `console` in `src/`.
-- **Every write tool is annotated** (`readOnlyHint: false`, and `destructiveHint: true` when it replaces or deletes data), so that MCP clients can ask before each call. A tool that deletes or replaces data is opt-in (see "Opt-in tools" in the [README](README.md#opt-in-tools)).
+- **Every write tool is annotated** (`readOnlyHint: false`, and `destructiveHint: true` when it replaces or deletes data), so that MCP clients can ask before each call.
 - **Node.js 24 or newer.** `.node-version` names the version the Docker image and the release use.
 - **Language.** Code, comments, tool descriptions, error messages and documentation are in English.
 
@@ -61,7 +61,7 @@ The type says what kind of change it is, and with that what it does to the versi
 
 - **Summary:** imperative ("add", not "added"), lower case, no full stop, the whole first line at most 100 characters. Write it for someone reading the changelog: say what changes for them, not which file was touched. The title of a pull request gets ` (#123)` behind it on `main`, so it has 93 characters at most.
 - **Scope:** optional. Add one where it helps the reader, such as `docker`, `deps` or a tool group (`books`, `authors`, `metadata`).
-- **Breaking changes** get a `!` before the colon and a `BREAKING CHANGE:` footer that says what to do. While the server is at 0.x they lead to a new minor version (0.3.2 to 0.4.0), from 1.0.0 on to a new major version. A change is breaking when users have to act: a tool is removed or renamed, or becomes opt-in; an argument or an environment variable is removed, renamed or changes its meaning; the minimum Node.js version is raised. New tools, arguments and settings are not breaking.
+- **Breaking changes** get a `!` before the colon and a `BREAKING CHANGE:` footer that says what to do. While the server is at 0.x they lead to a new minor version (0.3.2 to 0.4.0), from 1.0.0 on to a new major version. A change is breaking when users have to act: a tool is removed or renamed, or is off by default; an argument or an environment variable is removed, renamed or changes its meaning; the minimum Node.js version is raised. New tools, arguments and settings are not breaking.
 
 The convention is checked twice. `npm ci` installs a git hook that rejects a malformed message right away, and CI checks every commit of a pull request and its title, as it will stand on `main` (`.github/workflows/commits.yml`). To correct a message, use `git commit --amend` for the last commit and an interactive rebase for earlier ones.
 

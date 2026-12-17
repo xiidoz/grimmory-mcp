@@ -1,5 +1,5 @@
 // ============================================================================
-// Server: tool list, opt-in gate, annotations, input checks and cancellation
+// Server: tool list, turning tools off, annotations, input checks and cancellation
 // (fetch is stubbed; no Grimmory is contacted)
 // ============================================================================
 
@@ -7,7 +7,8 @@ import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
 import { createHarness, type Harness } from "./helpers/fake-grimmory.js";
 import { SERVER_NAME, SERVER_VERSION } from "../src/server.js";
-import { OPT_IN_TOOLS, parseEnabledTools } from "../src/tools/common.js";
+import { ConfigurationError } from "../src/services/grimmory-client.js";
+import { parseReadOnly, parseToolNames } from "../src/tools/common.js";
 
 let h: Harness | undefined;
 
@@ -40,46 +41,64 @@ describe("server info", () => {
   });
 });
 
-describe("opt-in gate", () => {
-  it("lists no opt-in write tool unless it is enabled", async () => {
+describe("turning tools off", () => {
+  it("lists every tool by default", async () => {
     h = await createHarness();
 
     const names = (await listTools(h)).map((tool) => tool.name);
 
-    expect(names).toHaveLength(52 - OPT_IN_TOOLS.length);
-    for (const name of OPT_IN_TOOLS) expect(names).not.toContain(name);
-    expect(names).toContain("grimmory_create_note");
+    expect(names).toHaveLength(52);
+    expect(names).toContain("grimmory_delete_authors");
+    expect(names).toContain("grimmory_update_book_metadata");
   });
 
-  it("refuses to call a tool that is not enabled", async () => {
-    h = await createHarness();
+  it("leaves only the read tools in read-only mode", async () => {
+    h = await createHarness({ readOnly: true });
+
+    const names = (await listTools(h)).map((tool) => tool.name);
+
+    expect(names.sort()).toEqual([...READ_ONLY].sort());
+  });
+
+  it("turns off the tools it names", async () => {
+    h = await createHarness({ disable: ["grimmory_delete_authors", "grimmory_list_books"] });
+
+    const names = (await listTools(h)).map((tool) => tool.name);
+
+    expect(names).toHaveLength(50);
+    expect(names).not.toContain("grimmory_delete_authors");
+    expect(names).not.toContain("grimmory_list_books");
+    expect(names).toContain("grimmory_update_rating");
+  });
+
+  it("refuses to call a tool that is off", async () => {
+    h = await createHarness({ readOnly: true });
 
     // The SDK answers a call of a disabled tool with a protocol error, as for an unknown tool.
     await expect(h.call("grimmory_delete_authors", { authorIds: [1] })).rejects.toThrow(/disabled/);
     expect(h.fake.requests).toHaveLength(0);
   });
 
-  it("lists a tool once it is named", async () => {
-    h = await createHarness({ enable: ["grimmory_update_rating"] });
-
-    const names = (await listTools(h)).map((tool) => tool.name);
-
-    expect(names).toContain("grimmory_update_rating");
-    expect(names).not.toContain("grimmory_delete_authors");
+  it("parses tool names leniently", () => {
+    expect([...parseToolNames(" update_rating, GRIMMORY_DELETE_AUTHORS;list_books  nonsense ")].sort()).toEqual([
+      "grimmory_delete_authors",
+      "grimmory_list_books",
+      "grimmory_nonsense",
+      "grimmory_update_rating",
+    ]);
+    expect(parseToolNames(undefined).size).toBe(0);
   });
 
-  it("parses the variable leniently and reports unknown names", () => {
-    const { enabled, ignored } = parseEnabledTools(" update_rating, GRIMMORY_DELETE_AUTHORS;list_books  nonsense ");
-
-    expect([...enabled].sort()).toEqual(["grimmory_delete_authors", "grimmory_update_rating"]);
-    expect(ignored).toEqual(["list_books", "nonsense"]);
-    expect(parseEnabledTools(undefined).enabled.size).toBe(0);
+  it("reads the read-only switch strictly", () => {
+    for (const value of [undefined, "", " false ", "0", "No", "off"]) expect(parseReadOnly(value), String(value)).toBe(false);
+    for (const value of ["true", "1", "YES", " on "]) expect(parseReadOnly(value), value).toBe(true);
+    expect(() => parseReadOnly("ture")).toThrow(ConfigurationError);
   });
 });
 
 describe("annotations", () => {
   it("marks exactly the read tools read-only and gives every write tool explicit hints", async () => {
-    h = await createHarness({ enable: "all" });
+    h = await createHarness();
     const tools = await listTools(h);
 
     expect(tools).toHaveLength(52);
@@ -89,13 +108,10 @@ describe("annotations", () => {
       expect(typeof tool.annotations?.destructiveHint, tool.name).toBe("boolean");
       expect(typeof tool.annotations?.idempotentHint, tool.name).toBe("boolean");
     }
-    for (const name of OPT_IN_TOOLS) {
-      expect(tools.find((t) => t.name === name)?.annotations?.readOnlyHint, name).toBe(false);
-    }
   });
 
   it("marks every deleting tool destructive", async () => {
-    h = await createHarness({ enable: "all" });
+    h = await createHarness();
     const tools = await listTools(h);
 
     for (const tool of tools.filter((t) => t.name.includes("delete"))) {
@@ -104,7 +120,7 @@ describe("annotations", () => {
   });
 
   it("keeps the annotations stable", async () => {
-    h = await createHarness({ enable: "all" });
+    h = await createHarness();
     const tools = await listTools(h);
 
     const table = Object.fromEntries(
@@ -114,7 +130,7 @@ describe("annotations", () => {
   });
 
   it("lists a real input schema for every tool", async () => {
-    h = await createHarness({ enable: "all" });
+    h = await createHarness();
     const tools = await listTools(h);
 
     for (const tool of tools) {

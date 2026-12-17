@@ -7,7 +7,7 @@ import type { GrimmoryClient } from './services/grimmory-client.js';
 import { ResponseFormatter } from './services/response-formatter.js';
 import { registerAuthorTools } from './tools/authors.js';
 import { registerBookTools } from './tools/books.js';
-import { createToolServer, type GatedToolServer } from './tools/common.js';
+import { createToolServer, type GatedToolServer, type ToolSelection } from './tools/common.js';
 import { registerLibraryTools } from './tools/libraries.js';
 import { registerMetadataTools } from './tools/metadata.js';
 import { registerNotesTools } from './tools/notes.js';
@@ -25,22 +25,20 @@ import { registerStatsTools } from './tools/stats.js';
 export const SERVER_NAME = 'grimmory-mcp-server';
 export const SERVER_VERSION = '0.1.0'; // x-release-please-version
 
-export interface GrimmoryServerOptions {
-  /** Opt-in tools to enable (see GRIMMORY_MCP_ENABLE_TOOLS). */
-  enabledTools?: ReadonlySet<string>;
+export interface GrimmoryServerOptions extends ToolSelection {
   formatter?: ResponseFormatter;
 }
 
 /**
- * Build the MCP server with every tool registered. Opt-in tools that are not
- * enabled are registered disabled, so they are neither listed nor callable.
+ * Build the MCP server with every tool registered and on. Tools that `readOnly` or `disabled` leave out are
+ * registered disabled, so they are neither listed nor callable.
  */
 export function createGrimmoryServer(
   client: GrimmoryClient,
   options: GrimmoryServerOptions = {},
 ): { server: McpServer; tools: GatedToolServer } {
   const server = new McpServer({ name: SERVER_NAME, version: SERVER_VERSION });
-  const tools = createToolServer(server, options.enabledTools ?? new Set());
+  const tools = createToolServer(server, { readOnly: options.readOnly, disabled: options.disabled });
   const formatter = options.formatter ?? new ResponseFormatter();
 
   registerBookTools(tools, client, formatter);

@@ -20,5 +20,11 @@ export {
   type SseResult,
 } from './services/grimmory-client.js';
 export { ResponseFormatter, type FormattedResponse, type ResponseFormat } from './services/response-formatter.js';
-export { OPT_IN_TOOLS, parseEnabledTools, type GatedToolServer, type ToolServer } from './tools/common.js';
-export { ENABLE_TOOLS_ENV, TESTED_GRIMMORY_VERSION } from './constants.js';
+export {
+  parseReadOnly,
+  parseToolNames,
+  type GatedToolServer,
+  type ToolSelection,
+  type ToolServer,
+} from './tools/common.js';
+export { DISABLE_TOOLS_ENV, READ_ONLY_ENV, TESTED_GRIMMORY_VERSION } from './constants.js';

@@ -142,17 +142,48 @@ describe("author writes", () => {
     expect(h.fake.single().body).toEqual([7, 8]);
   });
 
-  it("grimmory_set_author_photo_url sends url as a query parameter and checks the result", async () => {
+  /** Serve the author's thumbnail: one answer per request, in order (null = no photo). */
+  const thumbnails = (...answers: Array<number[] | null>) => {
+    h.fake.on("GET", "/api/v1/media/author/7/thumbnail", () => {
+      const bytes = answers.shift();
+      return bytes == null
+        ? empty(404)
+        : new Response(new Uint8Array(bytes), { status: 200, headers: { "Content-Type": "image/jpeg" } });
+    });
+  };
+
+  it("grimmory_set_author_photo_url sends url as a query parameter and checks the thumbnail", async () => {
     h.fake.on("GET", "/api/v1/authors/7", createAuthorDetails());
     h.fake.on("POST", "/api/v1/authors/7/photo/url", () => empty());
-    h.fake.on("GET", "/api/v1/authors/page", createBrowsePage([createAuthorSummary({ hasPhoto: true })]));
+    thumbnails(null, [1, 2, 3]);
 
     const result = await h.call("grimmory_set_author_photo_url", { authorId: 7, url: "https://images.example/a.jpg" });
 
     const post = h.fake.find("POST", "/api/v1/authors/7/photo/url")!;
     expect(post.query.get("url")).toBe("https://images.example/a.jpg");
     expect(post.body).toBeUndefined();
+    expect(h.fake.apiRequests.map((r) => `${r.method} ${r.path}`)).toEqual([
+      "GET /api/v1/authors/7",
+      "GET /api/v1/media/author/7/thumbnail",
+      "POST /api/v1/authors/7/photo/url",
+      "GET /api/v1/media/author/7/thumbnail",
+    ]);
     expect(result.text).toContain("The author has a photo now.");
+  });
+
+  it.each([
+    { before: null, after: null, says: "still has no photo" },
+    { before: [1, 2], after: [1, 2], says: "The photo did not change" },
+    { before: [1, 2], after: [3, 4], says: "The photo was replaced." },
+  ])("grimmory_set_author_photo_url compares the thumbnails: $says", async ({ before, after, says }) => {
+    h.fake.on("GET", "/api/v1/authors/7", createAuthorDetails());
+    h.fake.on("POST", "/api/v1/authors/7/photo/url", () => empty());
+    thumbnails(before, after);
+
+    const result = await h.call("grimmory_set_author_photo_url", { authorId: 7, url: "https://images.example/a.jpg" });
+
+    expect(result.isError).toBe(false);
+    expect(result.text).toContain(says);
   });
 
   it("grimmory_set_author_photo_url refuses a locked photo", async () => {

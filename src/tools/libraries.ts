@@ -24,8 +24,8 @@ export function registerLibraryTools(server: ToolServer, client: GrimmoryClient,
       inputSchema: ListLibrariesInputSchema,
       annotations: READ_ONLY,
     },
-    async (args, extra) => {
-      const result = await client.get<Library[]>('libraries', undefined, { signal: extra.signal });
+    async (args, ctx) => {
+      const result = await client.get<Library[]>('libraries', undefined, { signal: ctx.mcpReq.signal });
       if (!result.success) return failure(formatter, result);
       return formatter.formatLibraryList(asArray(result.data), args.response_format);
     },
@@ -40,8 +40,8 @@ export function registerLibraryTools(server: ToolServer, client: GrimmoryClient,
       inputSchema: GetLibraryInputSchema,
       annotations: READ_ONLY,
     },
-    async (args, extra) => {
-      const result = await client.get<Library>(apiPath`libraries/${args.libraryId}`, undefined, { signal: extra.signal });
+    async (args, ctx) => {
+      const result = await client.get<Library>(apiPath`libraries/${args.libraryId}`, undefined, { signal: ctx.mcpReq.signal });
       if (!result.success) {
         return failure(formatter, result, {
           notFound: `No library with ID ${args.libraryId}`,

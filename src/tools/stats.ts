@@ -26,10 +26,10 @@ export function registerStatsTools(server: ToolServer, client: GrimmoryClient, f
       inputSchema: GetStatsInputSchema,
       annotations: READ_ONLY,
     },
-    async (args, extra) => {
+    async (args, ctx) => {
       const results = await Promise.all(
         READING_DISTRIBUTION_DIMENSIONS.map((dimension) =>
-          client.get<Distribution>(apiPath`stats/reading/distribution/${dimension}`, undefined, { signal: extra.signal }),
+          client.get<Distribution>(apiPath`stats/reading/distribution/${dimension}`, undefined, { signal: ctx.mcpReq.signal }),
         ),
       );
       const distributions: Record<string, Distribution> = {};
@@ -49,13 +49,13 @@ export function registerStatsTools(server: ToolServer, client: GrimmoryClient, f
 
   const similarBooks = async (
     args: { bookId: number; limit: number; response_format: 'json' | 'markdown' },
-    extra: { signal: AbortSignal },
+    ctx: { mcpReq: { signal: AbortSignal } },
   ) => {
     // Grimmory caches the result with the first limit asked for, so always ask for the maximum.
     const result = await client.get<Book[]>(
       apiPath`books/${args.bookId}/recommendations`,
       { limit: RECOMMENDATION_LIMIT },
-      { signal: extra.signal },
+      { signal: ctx.mcpReq.signal },
     );
     if (!result.success) return failure(formatter, result, { notFound: `No book with ID ${args.bookId}` });
     const books = asArray(result.data).slice(0, args.limit);
@@ -96,7 +96,7 @@ export function registerStatsTools(server: ToolServer, client: GrimmoryClient, f
       inputSchema: GetNotebookInputSchema,
       annotations: READ_ONLY,
     },
-    async (args, extra) => {
+    async (args, ctx) => {
       const result = await client.get<PagedModel<NotebookEntry>>(
         'notebook',
         {
@@ -108,7 +108,7 @@ export function registerStatsTools(server: ToolServer, client: GrimmoryClient, f
           search: args.search,
           sort: args.dir,
         },
-        { signal: extra.signal },
+        { signal: ctx.mcpReq.signal },
       );
       if (!result.success) return failure(formatter, result);
       const page = result.data ?? { content: [], page: { number: args.page, size: args.size, totalElements: 0, totalPages: 0 } };

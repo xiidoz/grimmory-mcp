@@ -2,8 +2,7 @@
 // Grimmory MCP Server — Shared tool plumbing
 // ============================================================================
 
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import type { ToolAnnotations } from '@modelcontextprotocol/sdk/types.js';
+import type { McpServer, ToolAnnotations } from '@modelcontextprotocol/server';
 import { ENABLE_TOOLS_ENV } from '../constants.js';
 import type { ApiResponse, GrimmoryClient, SseResult } from '../services/grimmory-client.js';
 import type { FormattedResponse, ResponseFormatter } from '../services/response-formatter.js';

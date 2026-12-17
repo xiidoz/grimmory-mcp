@@ -54,10 +54,8 @@ describe("opt-in gate", () => {
   it("refuses to call a tool that is not enabled", async () => {
     h = await createHarness();
 
-    const result = await h.call("grimmory_delete_authors", { authorIds: [1] });
-
-    expect(result.isError).toBe(true);
-    expect(result.text).toContain("disabled");
+    // The SDK answers a call of a disabled tool with a protocol error, as for an unknown tool.
+    await expect(h.call("grimmory_delete_authors", { authorIds: [1] })).rejects.toThrow(/disabled/);
     expect(h.fake.requests).toHaveLength(0);
   });
 
@@ -137,7 +135,8 @@ describe("input checks", () => {
     for (const bookId of ["../x", "5/content?x=", "1/../2", "%2e%2e", "0", -1, 1.5, "1e3", 2 ** 53]) {
       const result = await h.call("grimmory_get_book", { bookId });
       expect(result.isError, String(bookId)).toBe(true);
-      expect(result.text).toMatch(/^MCP error -32602: Input validation error/);
+      expect(result.text).toMatch(/^Input validation error/);
+      expect(result.text, String(bookId)).toContain("bookId must be a positive whole number such as 42");
     }
     expect(h.fake.requests).toHaveLength(0);
   });

@@ -8,8 +8,8 @@
 
 import { constants } from 'node:os';
 import { PassThrough } from 'node:stream';
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import type { McpServer } from '@modelcontextprotocol/server';
+import { StdioServerTransport } from '@modelcontextprotocol/server/stdio';
 import { ENABLE_TOOLS_ENV, TESTED_GRIMMORY_VERSION } from './constants.js';
 import { createGrimmoryServer } from './server.js';
 import { ConfigurationError, GrimmoryClient } from './services/grimmory-client.js';
@@ -50,8 +50,8 @@ function onSignal(signal: 'SIGTERM' | 'SIGINT'): void {
 }
 
 /**
- * Read stdin from the start, so that its end is noticed even during sign-in: the SDK's stdio transport listens only
- * for data, never for the end. The transport reads the returned stream, which keeps what the client sends meanwhile.
+ * Read stdin from the start, so that its end is noticed even during sign-in, before the SDK's stdio transport exists.
+ * The transport reads the returned stream, which keeps what the client sends meanwhile.
  */
 function watchStdin(): PassThrough {
   const input = new PassThrough();

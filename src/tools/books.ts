@@ -30,7 +30,7 @@ export function registerBookTools(server: ToolServer, client: GrimmoryClient, fo
       inputSchema: ListBooksInputSchema,
       annotations: READ_ONLY,
     },
-    async (args, extra) => {
+    async (args, ctx) => {
       // Sending `sort` makes Grimmory use its browse mode, which pages in a defined order.
       const result = await client.get<BrowsePage<Book>>(
         'books/page',
@@ -41,7 +41,7 @@ export function registerBookTools(server: ToolServer, client: GrimmoryClient, fo
           facet: args.libraryId !== undefined ? [`library:${args.libraryId}`] : undefined,
           query: args.search,
         },
-        { signal: extra.signal },
+        { signal: ctx.mcpReq.signal },
       );
       if (!result.success) return failure(formatter, result);
       return formatter.formatBookPage(result.data, args.response_format, 'Books');
@@ -59,8 +59,8 @@ export function registerBookTools(server: ToolServer, client: GrimmoryClient, fo
       inputSchema: GetBookInputSchema,
       annotations: READ_ONLY,
     },
-    async (args, extra) => {
-      const result = await client.get<Book>(apiPath`books/${args.bookId}`, { withDescription: true }, { signal: extra.signal });
+    async (args, ctx) => {
+      const result = await client.get<Book>(apiPath`books/${args.bookId}`, { withDescription: true }, { signal: ctx.mcpReq.signal });
       if (!result.success) {
         return failure(formatter, result, { notFound: `No book with ID ${args.bookId}` });
       }

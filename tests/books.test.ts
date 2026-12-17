@@ -77,7 +77,8 @@ describe("grimmory_list_books", () => {
     const result = await h.call("grimmory_list_books", { sort: "id" });
 
     expect(result.isError).toBe(true);
-    expect(result.text).toMatch(/^MCP error -32602: Input validation error/);
+    expect(result.text).toMatch(/^Input validation error/);
+    expect(result.text).toContain("sort must be one of:");
     expect(h.fake.apiRequests).toHaveLength(0);
   });
 

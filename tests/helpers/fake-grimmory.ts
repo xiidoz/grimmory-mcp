@@ -6,9 +6,8 @@
  */
 
 import { vi } from "vitest";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import type { McpServer } from "@modelcontextprotocol/server";
 import { GrimmoryClient } from "../../src/services/grimmory-client.js";
 import type { PageInfo, summariseBook } from "../../src/services/response-formatter.js";
 import { createGrimmoryServer } from "../../src/server.js";
@@ -204,7 +203,7 @@ export async function createHarness(
     mcp,
     server,
     async call(name, args = {}, callOptions = {}) {
-      const result = await mcp.callTool({ name, arguments: args }, undefined, callOptions.signal ? { signal: callOptions.signal } : undefined);
+      const result = await mcp.callTool({ name, arguments: args }, callOptions.signal ? { signal: callOptions.signal } : undefined);
       const content = (result.content ?? []) as Array<{ type: string; text?: string }>;
       const text = content.filter((block) => block.type === "text").map((block) => block.text ?? "").join("\n");
       return {

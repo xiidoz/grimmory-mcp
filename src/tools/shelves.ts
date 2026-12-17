@@ -23,8 +23,8 @@ export function registerShelfTools(server: ToolServer, client: GrimmoryClient, f
       inputSchema: ListShelvesInputSchema,
       annotations: READ_ONLY,
     },
-    async (args, extra) => {
-      const result = await client.get<Shelf[]>('shelves', undefined, { signal: extra.signal });
+    async (args, ctx) => {
+      const result = await client.get<Shelf[]>('shelves', undefined, { signal: ctx.mcpReq.signal });
       if (!result.success) return failure(formatter, result);
       return formatter.formatShelfList(asArray(result.data), args.response_format);
     },
@@ -41,9 +41,9 @@ export function registerShelfTools(server: ToolServer, client: GrimmoryClient, f
       inputSchema: GetShelfBooksInputSchema,
       annotations: READ_ONLY,
     },
-    async (args, extra) => {
+    async (args, ctx) => {
       // Reading the shelf first checks that it exists and is visible, and gives its name.
-      const shelf = await client.get<Shelf>(apiPath`shelves/${args.shelfId}`, undefined, { signal: extra.signal });
+      const shelf = await client.get<Shelf>(apiPath`shelves/${args.shelfId}`, undefined, { signal: ctx.mcpReq.signal });
       if (!shelf.success) {
         return failure(formatter, shelf, {
           notFound: `No shelf with ID ${args.shelfId}`,
@@ -58,7 +58,7 @@ export function registerShelfTools(server: ToolServer, client: GrimmoryClient, f
           sort: sortParam(args.sort, args.dir),
           facet: [`shelf:${args.shelfId}`],
         },
-        { signal: extra.signal },
+        { signal: ctx.mcpReq.signal },
       );
       if (!result.success) return failure(formatter, result);
       const name = shelf.data?.name ?? `Shelf ${args.shelfId}`;

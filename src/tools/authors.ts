@@ -97,11 +97,11 @@ export function registerAuthorTools(server: ToolServer, client: GrimmoryClient, 
       inputSchema: ListAuthorsInputSchema,
       annotations: READ_ONLY,
     },
-    async (args, extra) => {
+    async (args, ctx) => {
       const result = await client.get<BrowsePage<AuthorSummary>>(
         'authors/page',
         { page: args.page, size: args.size, sort: sortParam(args.sort, args.dir), query: args.search },
-        { signal: extra.signal },
+        { signal: ctx.mcpReq.signal },
       );
       if (!result.success) return failure(formatter, result);
       return formatter.formatAuthorPage(result.data, args.response_format);
@@ -117,8 +117,8 @@ export function registerAuthorTools(server: ToolServer, client: GrimmoryClient, 
       inputSchema: GetAuthorInputSchema,
       annotations: READ_ONLY,
     },
-    async (args, extra) => {
-      const result = await readAuthor(args.authorId, extra.signal);
+    async (args, ctx) => {
+      const result = await readAuthor(args.authorId, ctx.mcpReq.signal);
       if (!result.success) return failure(formatter, result, notFound(args.authorId));
       return formatter.formatAuthor(result.data, args.response_format);
     },
@@ -134,8 +134,8 @@ export function registerAuthorTools(server: ToolServer, client: GrimmoryClient, 
       inputSchema: FindAuthorByNameInputSchema,
       annotations: READ_ONLY,
     },
-    async (args, extra) => {
-      const result = await client.get<AuthorDetails>('authors/by-name', { name: args.name }, { signal: extra.signal });
+    async (args, ctx) => {
+      const result = await client.get<AuthorDetails>('authors/by-name', { name: args.name }, { signal: ctx.mcpReq.signal });
       if (!result.success) {
         // Grimmory v3.6.0 answers an unknown name with 400 (a formatting error in its not-found message).
         if (result.status === 400 || result.status === 404) {
@@ -158,8 +158,8 @@ export function registerAuthorTools(server: ToolServer, client: GrimmoryClient, 
       inputSchema: GetBookAuthorsInputSchema,
       annotations: READ_ONLY,
     },
-    async (args, extra) => {
-      const result = await client.get<string[]>(apiPath`authors/book/${args.bookId}`, undefined, { signal: extra.signal });
+    async (args, ctx) => {
+      const result = await client.get<string[]>(apiPath`authors/book/${args.bookId}`, undefined, { signal: ctx.mcpReq.signal });
       if (!result.success) return failure(formatter, result, { notFound: `No book with ID ${args.bookId}` });
       const names = asArray(result.data);
       return formatter.list(names, args.response_format, {
@@ -182,7 +182,7 @@ export function registerAuthorTools(server: ToolServer, client: GrimmoryClient, 
       inputSchema: UpdateAuthorInputSchema,
       annotations: writeHints({ destructive: true, idempotent: true }),
     },
-    async (args, extra) => {
+    async (args, ctx) => {
       const body: Record<string, string> = {};
       if (args.name !== undefined) body.name = args.name;
       if (args.description !== undefined) body.description = args.description;
@@ -190,7 +190,7 @@ export function registerAuthorTools(server: ToolServer, client: GrimmoryClient, 
       if (Object.keys(body).length === 0) {
         return formatter.formatError('Give at least one of name, description or asin to change.');
       }
-      const result = await client.put<AuthorDetails>(apiPath`authors/${args.authorId}`, body, { signal: extra.signal });
+      const result = await client.put<AuthorDetails>(apiPath`authors/${args.authorId}`, body, { signal: ctx.mcpReq.signal });
       if (!result.success) {
         return failure(formatter, result, {
           ...notFound(args.authorId),
@@ -215,10 +215,10 @@ export function registerAuthorTools(server: ToolServer, client: GrimmoryClient, 
       inputSchema: SearchAuthorMetadataInputSchema,
       annotations: READ_ONLY_EXTERNAL,
     },
-    async (args, extra) => {
+    async (args, ctx) => {
       let query = args.query;
       if (!query && !args.asin) {
-        const author = await readAuthor(args.authorId, extra.signal);
+        const author = await readAuthor(args.authorId, ctx.mcpReq.signal);
         if (!author.success) return failure(formatter, author, notFound(args.authorId));
         query = author.data?.name;
         if (!query) return formatter.formatError(`Author ${args.authorId} has no name to search for; give query.`);
@@ -227,7 +227,7 @@ export function registerAuthorTools(server: ToolServer, client: GrimmoryClient, 
         apiPath`authors/${args.authorId}/search-metadata`,
         { q: args.asin ? undefined : query, asin: args.asin, region: args.region },
         // Grimmory asks Audnexus once for the search and once per result, one after another.
-        { signal: extra.signal, timeoutMs: client.config.longTimeoutMs },
+        { signal: ctx.mcpReq.signal, timeoutMs: client.config.longTimeoutMs },
       );
       if (!result.success) return failure(formatter, result, notFound(args.authorId));
       return formatter.list(asArray(result.data), args.response_format, {
@@ -252,11 +252,11 @@ export function registerAuthorTools(server: ToolServer, client: GrimmoryClient, 
       inputSchema: MatchAuthorInputSchema,
       annotations: writeHints({ destructive: true, idempotent: true, external: true }),
     },
-    async (args, extra) => {
+    async (args, ctx) => {
       const result = await client.post<AuthorDetails>(
         apiPath`authors/${args.authorId}/match`,
         { source: 'AUDNEXUS', asin: args.asin, region: args.region },
-        { signal: extra.signal },
+        { signal: ctx.mcpReq.signal },
       );
       if (!result.success) return failure(formatter, result, notFound(args.authorId));
       return formatter.formatAuthor(result.data, args.response_format);
@@ -275,10 +275,10 @@ export function registerAuthorTools(server: ToolServer, client: GrimmoryClient, 
       inputSchema: QuickMatchAuthorInputSchema,
       annotations: writeHints({ destructive: true, idempotent: false, external: true }),
     },
-    async (args, extra) => {
+    async (args, ctx) => {
       const result = await client.post<AuthorDetails>(apiPath`authors/${args.authorId}/quick-match`, undefined, {
         params: { region: args.region },
-        signal: extra.signal,
+        signal: ctx.mcpReq.signal,
       });
       if (!result.success) return failure(formatter, result, notFound(args.authorId));
       return formatter.formatAuthor(result.data, args.response_format);
@@ -297,8 +297,8 @@ export function registerAuthorTools(server: ToolServer, client: GrimmoryClient, 
       inputSchema: UnmatchAuthorsInputSchema,
       annotations: writeHints({ destructive: true, idempotent: true }),
     },
-    async (args, extra) => {
-      const { found, missing, failed } = await readAuthors(args.authorIds, extra.signal);
+    async (args, ctx) => {
+      const { found, missing, failed } = await readAuthors(args.authorIds, ctx.mcpReq.signal);
       if (failed) return failure(formatter, failed);
       if (missing.length) return missingAuthors(missing);
       const locked = found.flatMap((author) => {
@@ -315,7 +315,7 @@ export function registerAuthorTools(server: ToolServer, client: GrimmoryClient, 
             'Unlock them in Grimmory first, or leave these authors out.',
         );
       }
-      const result = await client.post<void>('authors/unmatch', args.authorIds, { signal: extra.signal });
+      const result = await client.post<void>('authors/unmatch', args.authorIds, { signal: ctx.mcpReq.signal });
       if (!result.success) return failure(formatter, result);
       return formatter.text(`Unmatched ${found.length} author(s): ${authorNames(found)}.`);
     },
@@ -333,10 +333,10 @@ export function registerAuthorTools(server: ToolServer, client: GrimmoryClient, 
       inputSchema: SearchAuthorPhotosInputSchema,
       annotations: READ_ONLY_EXTERNAL,
     },
-    async (args, extra) => {
+    async (args, ctx) => {
       let query = args.query;
       if (!query) {
-        const author = await readAuthor(args.authorId, extra.signal);
+        const author = await readAuthor(args.authorId, ctx.mcpReq.signal);
         if (!author.success) return failure(formatter, author, notFound(args.authorId));
         query = author.data?.name;
         if (!query) return formatter.formatError(`Author ${args.authorId} has no name to search for; give query.`);
@@ -344,7 +344,7 @@ export function registerAuthorTools(server: ToolServer, client: GrimmoryClient, 
       const result = await client.sseGet<CoverImage>(
         apiPath`authors/${args.authorId}/search-photos`,
         { q: query },
-        { signal: extra.signal },
+        { signal: ctx.mcpReq.signal },
       );
       if (!result.success) return failure(formatter, result, notFound(args.authorId));
       const { events, malformed } = result.data;
@@ -374,9 +374,9 @@ export function registerAuthorTools(server: ToolServer, client: GrimmoryClient, 
       inputSchema: SetAuthorPhotoUrlInputSchema,
       annotations: writeHints({ destructive: true, idempotent: true, external: true }),
     },
-    async (args, extra) => {
+    async (args, ctx) => {
       // Grimmory v3.6.0 does not honour the photo lock here, so check it first.
-      const author = await readAuthor(args.authorId, extra.signal);
+      const author = await readAuthor(args.authorId, ctx.mcpReq.signal);
       if (!author.success) return failure(formatter, author, notFound(args.authorId));
       if (author.data?.photoLocked) {
         return formatter.formatError(
@@ -387,13 +387,13 @@ export function registerAuthorTools(server: ToolServer, client: GrimmoryClient, 
       // download, so compare the author's thumbnail before and after. The file
       // route is read directly; the hasPhoto flag of the author list is cached.
       const thumbnail = apiPath`media/author/${args.authorId}/thumbnail`;
-      const before = await client.getFile(thumbnail, { signal: extra.signal });
+      const before = await client.getFile(thumbnail, { signal: ctx.mcpReq.signal });
       const result = await client.post<void>(apiPath`authors/${args.authorId}/photo/url`, undefined, {
         params: { url: args.url },
-        signal: extra.signal,
+        signal: ctx.mcpReq.signal,
       });
       if (!result.success) return failure(formatter, result, notFound(args.authorId));
-      const after = await client.getFile(thumbnail, { signal: extra.signal });
+      const after = await client.getFile(thumbnail, { signal: ctx.mcpReq.signal });
       return formatter.text(
         `Asked Grimmory to set the photo of author ${args.authorId} from ${args.url}. ${photoOutcome(before, after)}`,
       );
@@ -412,11 +412,11 @@ export function registerAuthorTools(server: ToolServer, client: GrimmoryClient, 
       inputSchema: DeleteAuthorsInputSchema,
       annotations: writeHints({ destructive: true, idempotent: true }),
     },
-    async (args, extra) => {
-      const { found, missing, failed } = await readAuthors(args.authorIds, extra.signal);
+    async (args, ctx) => {
+      const { found, missing, failed } = await readAuthors(args.authorIds, ctx.mcpReq.signal);
       if (failed) return failure(formatter, failed);
       if (missing.length) return missingAuthors(missing);
-      const result = await client.delete<void>('authors', args.authorIds, { signal: extra.signal });
+      const result = await client.delete<void>('authors', args.authorIds, { signal: ctx.mcpReq.signal });
       if (!result.success) {
         return failure(formatter, result, {
           forbidden: 'This account may not delete authors (the "Delete Books" permission is missing)',
@@ -438,11 +438,11 @@ export function registerAuthorTools(server: ToolServer, client: GrimmoryClient, 
       inputSchema: AutoMatchAuthorsInputSchema,
       annotations: writeHints({ destructive: true, idempotent: false, external: true }),
     },
-    async (args, extra) => {
+    async (args, ctx) => {
       // Grimmory matches one author after another with a short pause, so allow time per author.
       const timeoutMs = Math.min(MAX_TIMEOUT_MS, client.config.longTimeoutMs + args.authorIds.length * 3000);
       const result = await client.ssePost<AuthorSummary>('authors/auto-match', args.authorIds, {
-        signal: extra.signal,
+        signal: ctx.mcpReq.signal,
         timeoutMs,
       });
       if (!result.success) return failure(formatter, result);

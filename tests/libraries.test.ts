@@ -3,8 +3,9 @@
 // ============================================================================
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { apiError, createHarness, type Harness } from "./helpers/fake-grimmory.js";
+import { apiError, createHarness, type Harness, type ListJson } from "./helpers/fake-grimmory.js";
 import { createLibrary } from "./helpers/factories.js";
+import type { Library } from "../src/types.js";
 
 let h: Harness;
 
@@ -25,7 +26,7 @@ describe("grimmory_list_libraries", () => {
     const request = h.fake.single();
     expect(request.path).toBe("/api/v1/libraries");
     expect([...request.query.keys()]).toEqual([]);
-    expect(result.json().content.map((library: { name: string }) => library.name)).toEqual(["Classics", "Poetry"]);
+    expect(result.json<ListJson<Library>>().content.map((library) => library.name)).toEqual(["Classics", "Poetry"]);
   });
 
   it("renders markdown from the array", async () => {

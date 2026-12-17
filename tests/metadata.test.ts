@@ -3,13 +3,21 @@
 // ============================================================================
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { apiError, createHarness, empty, eventStream, json, type Harness } from "./helpers/fake-grimmory.js";
+import {
+  apiError,
+  createHarness,
+  empty,
+  eventStream,
+  json,
+  type Harness,
+  type ListJson,
+} from "./helpers/fake-grimmory.js";
 import { createBook } from "./helpers/factories.js";
 import { CLEAR_FLAGS, LOCK_FIELDS } from "../src/enums.js";
 import { BULK_EDIT_FIELDS, EditableMetadataSchema } from "../src/schemas/index.js";
 import { convertsToCbz } from "../src/tools/common.js";
 import { lockedFields } from "../src/tools/metadata.js";
-import type { Book } from "../src/types.js";
+import type { Book, BookMetadata } from "../src/types.js";
 
 let h: Harness;
 
@@ -50,7 +58,7 @@ describe("ISBN lookups", () => {
     const result = await h.call("grimmory_lookup_isbn", { isbn: "978-0-14-143951-8" });
 
     expect(h.fake.single().body).toEqual({ isbn: "9780141439518" });
-    expect(result.json().title).toBe("Pride and Prejudice");
+    expect(result.json<BookMetadata>().title).toBe("Pride and Prejudice");
   });
 
   it("grimmory_lookup_isbn reports Grimmory's empty 404 as no match", async () => {
@@ -72,7 +80,7 @@ describe("ISBN lookups", () => {
     const result = await h.call("grimmory_batch_isbn_lookup", { isbns: ["9780141439518", "0141439513"] });
 
     expect(h.fake.apiRequests.map((r) => r.body)).toEqual([{ isbn: "9780141439518" }, { isbn: "0141439513" }]);
-    expect(result.json().content.map((r: { found: boolean }) => r.found)).toEqual([true, false]);
+    expect(result.json<ListJson<{ found: boolean }>>().content.map((r) => r.found)).toEqual([true, false]);
   });
 });
 
@@ -281,7 +289,7 @@ describe("locks", () => {
   it("grimmory_get_lock_fields lists the 49 lock names without a request", async () => {
     const result = await h.call("grimmory_get_lock_fields", {});
 
-    expect(result.json().content).toHaveLength(49);
+    expect(result.json<ListJson<string>>().content).toHaveLength(49);
     expect(h.fake.apiRequests).toHaveLength(0);
   });
 });
@@ -341,7 +349,7 @@ describe("metadata reads", () => {
     const result = await h.call("grimmory_get_file_metadata", { bookId: 1 });
 
     expect(h.fake.single().path).toBe("/api/v1/books/1/file-metadata");
-    expect(result.json().title).toBe("Pride and Prejudice");
+    expect(result.json<BookMetadata>().title).toBe("Pride and Prejudice");
   });
 
   it("grimmory_get_comic_info reads the ComicInfo route", async () => {
@@ -350,7 +358,7 @@ describe("metadata reads", () => {
     const result = await h.call("grimmory_get_comic_info", { bookId: 3 });
 
     expect(h.fake.single().path).toBe("/api/v1/books/3/cbx/metadata/comicinfo");
-    expect(result.json().comicMetadata.issueNumber).toBe("1");
+    expect(result.json<BookMetadata>().comicMetadata?.issueNumber).toBe("1");
   });
 
   it("grimmory_prospective_metadata asks the enabled providers by default", async () => {
@@ -377,7 +385,7 @@ describe("metadata reads", () => {
       isbn: "0141439513",
     });
     expect(post.headers.get("accept")).toBe("text/event-stream");
-    expect(result.json().content).toHaveLength(2);
+    expect(result.json<ListJson<BookMetadata>>().content).toHaveLength(2);
   });
 
   it("grimmory_prospective_metadata passes chosen providers and search terms", async () => {

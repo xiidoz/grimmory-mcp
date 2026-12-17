@@ -5,6 +5,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { apiError, createHarness, empty, type Harness } from "./helpers/fake-grimmory.js";
 import { createBook } from "./helpers/factories.js";
+import type { BookStatusUpdateResponse } from "../src/types.js";
 
 let h: Harness;
 
@@ -28,7 +29,7 @@ describe("grimmory_update_read_status", () => {
     const request = h.fake.single();
     expect(request.method).toBe("POST");
     expect(request.body).toEqual({ bookIds: [1], status: "READ" });
-    expect(result.json().readStatus).toBe("READ");
+    expect(result.json<BookStatusUpdateResponse>().readStatus).toBe("READ");
   });
 
   it("accepts UNSET and refuses statuses Grimmory does not know", async () => {

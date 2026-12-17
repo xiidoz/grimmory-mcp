@@ -3,7 +3,7 @@
 // ============================================================================
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { apiError, createHarness, type Harness } from "./helpers/fake-grimmory.js";
+import { apiError, createHarness, type BookSummary, type Harness, type ListJson } from "./helpers/fake-grimmory.js";
 import { createBrowsePage, createListBook, createShelf } from "./helpers/factories.js";
 
 let h: Harness;
@@ -43,7 +43,7 @@ describe("grimmory_get_shelf_books", () => {
     expect(books!.query.getAll("facet")).toEqual(["shelf:3"]);
     expect(books!.query.get("sort")).toBe("seriesNumber");
     expect(books!.query.get("size")).toBe("50");
-    expect(result.json().content[0].title).toBe("Pride and Prejudice");
+    expect(result.json<ListJson<BookSummary>>().content[0]?.title).toBe("Pride and Prejudice");
   });
 
   it("explains a shelf that is private to another user or missing", async () => {

@@ -6,14 +6,14 @@ This fork works on Grimmory MCP in topic branches. Fixes that upstream could tak
 
 - `main` mirrors upstream's `main` and is not changed here.
 - `next` is the integration branch: the version to install until the work lands upstream or the fork makes releases.
-- Every topic branch starts from `next` (the first one from upstream's `main`) and returns to `next` through a pull request with passing tests.
+- Every topic branch starts from `next` (the first one from upstream's `main`) and is merged back into `next` with a merge commit once its tests pass.
 - Commits follow Conventional Commits (`feat:`, `fix:`, `test:`, `docs:`, `chore:`).
 
 ## Branches
 
 | # | Branch | Scope | Needs |
 |---|---|---|---|
-| 1 | `fix/grimmory-3.6-endpoints` | Every tool checked against Grimmory v3.6.0 and repaired: routes, parameters and response shapes, sign-in by username, numeric ID validation, empty and HTML answers, event streams, timeouts and cancellation, tool annotations, an opt-in gate for the 14 repaired write tools, a refusal while Grimmory's auto-move setting is on, lock checks, tests against a fake Grimmory, README and skills | none |
+| 1 | `fix/grimmory-3.6-endpoints` | Every tool checked against Grimmory v3.6.0 and repaired: routes, parameters and response shapes, sign-in by username, numeric ID validation, empty and HTML answers, event streams, timeouts and cancellation, tool annotations, an opt-in gate for 21 write tools (the 14 repaired ones and 7 that delete or replace data), refusals while Grimmory's auto-move setting is on and for comics that "Write Metadata to CBX" would convert, lock checks, no repeated sign-in after a refused password, tests against a fake Grimmory, README and skills | none |
 | 2 | `feat/node-and-docker` | npm with a lockfile, supported Node versions, type-checked tests, lint, a library entry point separate from the CLI, `bin`, version from `package.json`, signal handling, CI and release workflows, a reworked Docker image | 1 |
 | 3 | `test/integration-stack` | A throwaway Grimmory in Docker with generated public-domain books and role users, recorded fixtures, and integration tests run in CI | 1, 2 |
 | 4 | `feat/sign-in` | Sign-in options beyond a password in the environment, a stored session with refresh, `login` and `logout` commands, an auth status tool, no exit when sign-in fails at start | 1, 2 |

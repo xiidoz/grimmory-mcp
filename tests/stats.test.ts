@@ -3,8 +3,9 @@
 // ============================================================================
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { apiError, createHarness, type Harness } from "./helpers/fake-grimmory.js";
+import { apiError, createHarness, type BookSummary, type Harness, type ListJson } from "./helpers/fake-grimmory.js";
 import { createListBook, createNotebookEntry, createPagedModel } from "./helpers/factories.js";
+import type { NotebookEntry } from "../src/types.js";
 
 let h: Harness;
 
@@ -51,7 +52,7 @@ describe("similar books", () => {
     const result = await h.call("grimmory_get_similar_books", { bookId: 1, limit: 3 });
 
     expect(h.fake.single().query.get("limit")).toBe("25");
-    expect(result.json().content.map((b: { id: number }) => b.id)).toEqual([2, 3, 4]);
+    expect(result.json<ListJson<BookSummary>>().content.map((b) => b.id)).toEqual([2, 3, 4]);
   });
 
   it("keeps the old name working", async () => {
@@ -73,7 +74,7 @@ describe("grimmory_get_notebook", () => {
     expect(request.query.getAll("types")).toEqual(["HIGHLIGHT", "NOTE", "BOOKMARK"]);
     expect(request.query.get("sort")).toBe("desc");
     expect(request.query.get("page")).toBe("0");
-    expect(result.json().content[0].text).toBe("It is a truth universally acknowledged");
+    expect(result.json<ListJson<NotebookEntry>>().content[0]?.text).toBe("It is a truth universally acknowledged");
   });
 
   it("filters by book, type and search text", async () => {

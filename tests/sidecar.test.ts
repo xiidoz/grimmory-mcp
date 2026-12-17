@@ -5,6 +5,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { apiError, createHarness, empty, json, type Harness } from "./helpers/fake-grimmory.js";
 import { createBook, createLibrary } from "./helpers/factories.js";
+import type { SidecarMetadata } from "../src/types.js";
 
 let h: Harness;
 
@@ -26,7 +27,7 @@ describe("sidecar reads", () => {
     const result = await h.call("grimmory_get_sidecar", { bookId: 1 });
 
     expect(h.fake.single().path).toBe("/api/v1/books/1/sidecar");
-    expect(result.json().metadata.title).toBe("Emma");
+    expect(result.json<SidecarMetadata>().metadata?.title).toBe("Emma");
   });
 
   it("grimmory_get_sidecar explains Grimmory's empty 404", async () => {

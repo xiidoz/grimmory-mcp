@@ -3,8 +3,9 @@
 // ============================================================================
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { apiError, createHarness, type Harness } from "./helpers/fake-grimmory.js";
+import { apiError, createHarness, type BookSummary, type Harness, type ListJson } from "./helpers/fake-grimmory.js";
 import { createBook, createBrowsePage, createListBook } from "./helpers/factories.js";
+import type { Book } from "../src/types.js";
 
 let h: Harness;
 
@@ -53,7 +54,7 @@ describe("grimmory_list_books", () => {
   it("returns compact summaries with paging facts", async () => {
     h.fake.on("GET", "/api/v1/books/page", createBrowsePage([createListBook()], { number: 0, size: 1, totalElements: 3 }));
 
-    const body = (await h.call("grimmory_list_books", { size: 1 })).json();
+    const body = (await h.call("grimmory_list_books", { size: 1 })).json<ListJson<BookSummary>>();
 
     expect(body.content).toEqual([
       expect.objectContaining({ id: 1, title: "Pride and Prejudice", authors: ["Jane Austen"], readStatus: "UNREAD" }),
@@ -98,7 +99,7 @@ describe("grimmory_get_book", () => {
     const request = h.fake.single();
     expect(request.path).toBe("/api/v1/books/1");
     expect(request.query.get("withDescription")).toBe("true");
-    expect(result.json().metadata.title).toBe("Pride and Prejudice");
+    expect(result.json<Book>().metadata?.title).toBe("Pride and Prejudice");
   });
 
   it("accepts a numeric string ID", async () => {

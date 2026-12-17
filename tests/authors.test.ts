@@ -3,8 +3,17 @@
 // ============================================================================
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { apiError, createHarness, empty, eventStream, json, type Harness } from "./helpers/fake-grimmory.js";
+import {
+  apiError,
+  createHarness,
+  empty,
+  eventStream,
+  json,
+  type Harness,
+  type ListJson,
+} from "./helpers/fake-grimmory.js";
 import { createAuthorDetails, createAuthorSummary, createBrowsePage } from "./helpers/factories.js";
+import type { AuthorSearchResult, AuthorSummary, CoverImage } from "../src/types.js";
 
 let h: Harness;
 
@@ -25,7 +34,7 @@ describe("author reads", () => {
     const request = h.fake.single();
     expect(request.path).toBe("/api/v1/authors/page");
     expect(Object.fromEntries(request.query)).toEqual({ page: "0", size: "5", sort: "-bookCount", query: "austen" });
-    expect(result.json().content[0]).toMatchObject({ id: 7, name: "Jane Austen" });
+    expect(result.json<ListJson<AuthorSummary>>().content[0]).toMatchObject({ id: 7, name: "Jane Austen" });
   });
 
   it("grimmory_get_author reads one author", async () => {
@@ -68,7 +77,7 @@ describe("author metadata search", () => {
 
     const search = h.fake.find("GET", "/api/v1/authors/7/search-metadata")!;
     expect(Object.fromEntries(search.query)).toEqual({ q: "Jane Austen", region: "us" });
-    expect(result.json().content[0].asin).toBe("B000AP9A6K");
+    expect(result.json<ListJson<AuthorSearchResult>>().content[0]?.asin).toBe("B000AP9A6K");
   });
 
   it("grimmory_search_author_metadata looks up an ASIN without a name", async () => {
@@ -91,7 +100,7 @@ describe("author metadata search", () => {
     expect(request.method).toBe("GET");
     expect(request.query.get("q")).toBe("Jane Austen");
     expect(request.headers.get("accept")).toBe("text/event-stream");
-    expect(result.json().content.map((image: { url: string }) => image.url)).toEqual([
+    expect(result.json<ListJson<CoverImage>>().content.map((image) => image.url)).toEqual([
       "https://images.example/a.jpg",
       "https://images.example/b.jpg",
     ]);
@@ -252,7 +261,7 @@ describe("author writes", () => {
     const result = await h.call("grimmory_auto_match_authors", { authorIds: [7, 8] });
 
     expect(h.fake.single().body).toEqual([7, 8]);
-    const body = result.json();
+    const body = result.json<{ matched: AuthorSummary[]; notMatched: number[]; complete: boolean }>();
     expect(body.matched).toEqual([{ id: 7, name: "Jane Austen", asin: "B000AP9A6K" }]);
     expect(body.notMatched).toEqual([8]);
     expect(body.complete).toBe(true);

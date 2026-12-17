@@ -10,6 +10,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { GrimmoryClient } from "../../src/services/grimmory-client.js";
+import type { PageInfo, summariseBook } from "../../src/services/response-formatter.js";
 import { createGrimmoryServer } from "../../src/server.js";
 import { OPT_IN_TOOLS } from "../../src/tools/common.js";
 
@@ -143,10 +144,24 @@ export class FakeGrimmory {
   });
 }
 
+/** A list as the tools give it in JSON (see ResponseFormatter.list). */
+export interface ListJson<T> {
+  content: T[];
+  page?: PageInfo;
+  hasNext?: boolean;
+  omitted?: number;
+  omittedNote?: string;
+  note?: string;
+}
+
+/** A book in a list, as summariseBook gives it. */
+export type BookSummary = ReturnType<typeof summariseBook>;
+
 export interface ToolResult {
   isError: boolean;
   text: string;
-  json<T = any>(): T;
+  /** The text parsed as JSON; T is the shape the test expects. */
+  json<T = unknown>(): T;
 }
 
 export interface Harness {
@@ -195,7 +210,7 @@ export async function createHarness(
       return {
         isError: result.isError === true,
         text,
-        json: () => JSON.parse(text),
+        json: <T>() => JSON.parse(text) as T,
       };
     },
     async close() {

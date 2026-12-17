@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import { ResponseFormatter, bookTitle, stars, summariseBook } from "../src/services/response-formatter.js";
 import { fitItems, fitJson, mapWithLimit, stripHtml, truncateText } from "../src/utils.js";
 import { createBook, createListBook, createNote } from "./helpers/factories.js";
+import type { BookSummary, ListJson } from "./helpers/fake-grimmory.js";
 
 const text = (result: { content: Array<{ text: string }> }) => result.content[0]!.text;
 
@@ -68,9 +69,9 @@ describe("ResponseFormatter", () => {
     const small = new ResponseFormatter(600);
     const books = Array.from({ length: 30 }, (_, i) => createListBook({ id: i + 1 }));
 
-    const json = JSON.parse(text(small.formatBookList(books, "json")));
+    const json = JSON.parse(text(small.formatBookList(books, "json"))) as ListJson<BookSummary>;
     expect(json.content.length).toBeGreaterThan(0);
-    expect(json.content.length + json.omitted).toBe(30);
+    expect(json.content.length + json.omitted!).toBe(30);
 
     const markdown = text(small.formatBookList(books, "markdown"));
     expect(markdown.length).toBeLessThanOrEqual(600);
@@ -95,7 +96,7 @@ describe("size helpers", () => {
     const value = { description: "x".repeat(10_000), title: "Emma" };
     const json = fitJson(value, 2_000);
     expect(json.length).toBeLessThanOrEqual(2_000);
-    expect(JSON.parse(json).title).toBe("Emma");
+    expect((JSON.parse(json) as typeof value).title).toBe("Emma");
   });
 
   it("finds the largest number of items that fits", () => {
@@ -132,7 +133,8 @@ describe("ResponseFormatter with one item that is too long", () => {
     expect(markdown).toContain("- 1: word");
     expect(markdown).not.toMatch(/more not shown/);
 
-    const json = JSON.parse(text(small.list(items, "json", { title: "Items", markdown: () => "" })));
+    const output = text(small.list(items, "json", { title: "Items", markdown: () => "" }));
+    const json = JSON.parse(output) as ListJson<(typeof items)[number]>;
     expect(json.content).toHaveLength(1);
   });
 });

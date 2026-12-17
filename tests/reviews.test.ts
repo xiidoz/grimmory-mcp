@@ -3,8 +3,9 @@
 // ============================================================================
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { apiError, createHarness, empty, type Harness } from "./helpers/fake-grimmory.js";
+import { apiError, createHarness, empty, type Harness, type ListJson } from "./helpers/fake-grimmory.js";
 import { createBook, createReview } from "./helpers/factories.js";
+import type { BookReview } from "../src/types.js";
 
 let h: Harness;
 
@@ -32,7 +33,7 @@ describe("grimmory_list_reviews", () => {
     const result = await h.call("grimmory_list_reviews", { bookId: 1 });
 
     expect(result.isError).toBe(false);
-    expect(result.json().content).toEqual([]);
+    expect(result.json<ListJson<BookReview>>().content).toEqual([]);
   });
 });
 

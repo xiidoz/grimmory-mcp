@@ -72,8 +72,9 @@ export function registerAuthorTools(server: ToolServer, client: GrimmoryClient, 
     const missing: number[] = [];
     let failed: Extract<ApiResponse<AuthorDetails>, { success: false }> | undefined;
     reads.forEach((read, index) => {
-      if (read.success) found.push({ ...read.data, id: read.data?.id ?? authorIds[index] });
-      else if (read.kind === 'http' && (read.status === 404 || read.status === 403)) missing.push(authorIds[index]);
+      const id = authorIds[index]!;
+      if (read.success) found.push({ ...read.data, id: read.data?.id ?? id });
+      else if (read.kind === 'http' && (read.status === 404 || read.status === 403)) missing.push(id);
       else failed ??= read;
     });
     return { found, missing, failed };

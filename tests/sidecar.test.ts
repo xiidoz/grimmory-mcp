@@ -4,7 +4,7 @@
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { apiError, createHarness, empty, json, type Harness } from "./helpers/fake-grimmory.js";
-import { createLibrary } from "./helpers/factories.js";
+import { createBook, createLibrary } from "./helpers/factories.js";
 
 let h: Harness;
 
@@ -84,16 +84,31 @@ describe("sidecar writes", () => {
     expect(h.fake.find("POST", "/api/v1/books/1/sidecar/export")).toBeUndefined();
   });
 
-  it("grimmory_import_sidecar checks auto-move before importing", async () => {
+  it("grimmory_import_sidecar reads the book and the file settings before importing", async () => {
+    h.fake.on("GET", "/api/v1/books/1", createBook());
     h.fake.on("POST", "/api/v1/books/1/sidecar/import", { message: "Sidecar metadata imported successfully" });
 
     const result = await h.call("grimmory_import_sidecar", { bookId: 1 });
 
     expect(result.isError).toBe(false);
     expect(h.fake.apiRequests.map((r) => `${r.method} ${r.path}`)).toEqual([
+      "GET /api/v1/books/1",
       "GET /api/v1/settings",
       "POST /api/v1/books/1/sidecar/import",
     ]);
+  });
+
+  it("grimmory_import_sidecar refuses a .cbr comic while Grimmory writes into comics", async () => {
+    const book = createBook();
+    h.fake.on("GET", "/api/v1/books/1", { ...book, primaryFile: { ...book.primaryFile, fileName: "Little Nemo.cbr", extension: "cbr" } });
+    h.fake.on("GET", "/api/v1/settings", {
+      metadataPersistenceSettings: { moveFilesToLibraryPattern: false, saveToOriginalFile: { cbx: { enabled: true } } },
+    });
+
+    const result = await h.call("grimmory_import_sidecar", { bookId: 1 });
+
+    expect(result.isError).toBe(true);
+    expect(h.fake.find("POST", "/api/v1/books/1/sidecar/import")).toBeUndefined();
   });
 
   it("grimmory_import_sidecar refuses content input, which Grimmory never read", async () => {
@@ -138,11 +153,29 @@ describe("sidecar writes", () => {
 
   it("grimmory_bulk_import_sidecar checks library and auto-move, then imports", async () => {
     h.fake.on("GET", "/api/v1/libraries/1", createLibrary());
+    h.fake.on("GET", "/api/v1/libraries/1/format-counts", { EPUB: 3 });
     h.fake.on("POST", "/api/v1/libraries/1/sidecar/import-all", json({ message: "Bulk import completed", imported: 3 }));
 
     const result = await h.call("grimmory_bulk_import_sidecar", { libraryId: 1 });
 
     expect(result.text).toBe('Imported sidecar files in "Classics": 3 book(s).');
     expect(h.fake.find("GET", "/api/v1/settings")).toBeDefined();
+  });
+
+  it.each([
+    ["has comics", { CBX: 2, EPUB: 3 }, true],
+    ["has no comics", { EPUB: 3 }, false],
+  ])("grimmory_bulk_import_sidecar, while Grimmory writes into comics, for a library that %s", async (_what, counts, refused) => {
+    h.fake.on("GET", "/api/v1/settings", {
+      metadataPersistenceSettings: { moveFilesToLibraryPattern: false, saveToOriginalFile: { cbx: { enabled: true } } },
+    });
+    h.fake.on("GET", "/api/v1/libraries/1", createLibrary());
+    h.fake.on("GET", "/api/v1/libraries/1/format-counts", counts);
+    h.fake.on("POST", "/api/v1/libraries/1/sidecar/import-all", json({ message: "Bulk import completed", imported: 3 }));
+
+    const result = await h.call("grimmory_bulk_import_sidecar", { libraryId: 1 });
+
+    expect(result.isError).toBe(refused);
+    expect(h.fake.find("POST", "/api/v1/libraries/1/sidecar/import-all") === undefined).toBe(refused);
   });
 });

@@ -474,6 +474,9 @@ export interface Distribution {
 export interface AppSettingsSubset {
   metadataPersistenceSettings?: {
     moveFilesToLibraryPattern?: boolean;
+    saveToOriginalFile?: {
+      cbx?: { enabled?: boolean } | null;
+    } | null;
     sidecarSettings?: {
       enabled?: boolean;
       includeCoverFile?: boolean;

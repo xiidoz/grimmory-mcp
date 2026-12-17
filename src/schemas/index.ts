@@ -478,6 +478,7 @@ const textValue = (field: string, max = 1000) =>
 const textList = (field: string) =>
   z
     .array(textValue(`Each entry of ${field}`, 255), { invalid_type_error: `${field} must be a list of text values` })
+    .min(1, { message: `${field} needs at least one value; to empty it, name it in clear` })
     .max(100, { message: `${field} takes at most 100 values` });
 
 const isoDate = (field: string) =>
@@ -529,7 +530,7 @@ export const UpdateBookMetadataInputSchema = z
     bookId: idSchema('bookId').describe('ID of the book'),
     response_format: ResponseFormatSchema,
     metadata: EditableMetadataSchema.default({}).describe(
-      'Fields to set; fields left out stay as they are. Genres are called "categories". Locked fields are not changed by Grimmory.',
+      'Fields to set; fields left out stay as they are. Genres are called "categories". Locked fields are refused; unlock them first.',
     ),
     clear: z
       .array(z.enum(CLEAR_FLAGS, enumMessage('Each entry of clear', CLEAR_FLAGS)))

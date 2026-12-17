@@ -38,6 +38,7 @@ jobs:
       - run: npm run typecheck
       - run: npm run test:coverage
       - run: npm run smoke
+      - run: npm run check:docs
       - run: npm pack --dry-run
 
   docker:

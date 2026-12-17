@@ -257,7 +257,7 @@ describe("locks", () => {
     ["grimmory_toggle_all_locks", {}],
     ["grimmory_toggle_field_locks", { fields: ["titleLocked"] }],
   ])(
-    "%s refuses books that are missing or not visible, which Grimmory would skip without an error",
+    "%s refuses books that are missing or not visible",
     async (tool, extraArgs) => {
       h.fake.on("GET", "/api/v1/books/1", createBook());
       h.fake.on("GET", "/api/v1/books/99", apiError(404, "Book not found with ID: 99"));

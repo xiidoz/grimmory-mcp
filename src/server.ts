@@ -20,10 +20,10 @@ import { registerStatsTools } from './tools/stats.js';
 /**
  * The name and version the server reports to clients: package.json's. They are written out rather than read at run
  * time, so that the library works wherever it is copied or bundled to; tests/server.test.ts and the smoke test check
- * that they match package.json.
+ * that they match package.json. release-please sets the version here and in package.json alike, by the marker.
  */
 export const SERVER_NAME = 'grimmory-mcp-server';
-export const SERVER_VERSION = '0.1.0';
+export const SERVER_VERSION = '0.1.0'; // x-release-please-version
 
 export interface GrimmoryServerOptions {
   /** Opt-in tools to enable (see GRIMMORY_MCP_ENABLE_TOOLS). */

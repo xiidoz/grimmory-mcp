@@ -1,0 +1,129 @@
+# Contributing
+
+Thank you for considering a contribution. This document says how the project is set up and what a change is expected to look like.
+
+## Ground rules
+
+- **No real library in tests.** Write tools rename and move files and change metadata. Tests use a fake Grimmory; live checks use a throwaway Grimmory with public-domain books, never anyone's real library.
+- **stdout carries the protocol.** Everything the server logs goes to stderr; ESLint forbids `console` in `src/`.
+- **Every write tool is annotated** (`readOnlyHint: false`, and `destructiveHint: true` when it replaces or deletes data), so that MCP clients can ask before each call. A tool that deletes or replaces data is opt-in (see "Opt-in tools" in the [README](README.md#opt-in-tools)).
+- **Node.js 24 or newer.** `.node-version` names the version the Docker image and the release use.
+- **Language.** Code, comments, tool descriptions, error messages and documentation are in English.
+
+## Getting started
+
+```sh
+git clone https://github.com/xiidoz/grimmory-mcp.git
+cd grimmory-mcp
+npm ci            # installs the tools and the commit message hook, and builds dist/
+npm run check     # lint, typecheck, tests with coverage, build, smoke test and docs check
+```
+
+The commands, the tests and the layout of `src/` are described under [Development](README.md#development) in the README.
+
+## Commit messages
+
+Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/). This is not a matter of taste: the next version number and the changelog are worked out from them (see [Releases](#releases)).
+
+```text
+<type>[(<scope>)][!]: <summary>
+
+[body: what changes and why, where the summary does not say it all]
+
+[footers, for example "BREAKING CHANGE: …" or "Refs: #12"]
+```
+
+For example:
+
+```text
+fix: refuse a shelf ID that is not a number
+```
+
+```text
+feat(docker): run as a user that the image names by number
+```
+
+The type says what kind of change it is, and with that what it does to the version:
+
+| Type | Use it for | Release |
+| --- | --- | --- |
+| `feat` | something new for users of the server: a tool, an argument, a setting | minor version |
+| `fix` | a bug fix, and updates of what ships with the server (dependencies, the base image) | patch version |
+| `perf` | faster or leaner, same behaviour | patch version |
+| `revert` | taking back an earlier commit | patch version |
+| `docs` | documentation only | none |
+| `test` | tests only | none |
+| `refactor` | restructuring without a change in behaviour | none |
+| `style` | formatting, no change in meaning | none |
+| `build` | packaging, development dependencies, the Dockerfile's build stages | none |
+| `ci` | workflows in `.github/` | none |
+| `chore` | anything else that changes neither the code nor its tests | none |
+
+- **Summary:** imperative ("add", not "added"), lower case, no full stop, the whole first line at most 100 characters. Write it for someone reading the changelog: say what changes for them, not which file was touched. The title of a pull request gets ` (#123)` behind it on `main`, so it has 93 characters at most.
+- **Scope:** optional. Add one where it helps the reader, such as `docker`, `deps` or a tool group (`books`, `authors`, `metadata`).
+- **Breaking changes** get a `!` before the colon and a `BREAKING CHANGE:` footer that says what to do. While the server is at 0.x they lead to a new minor version (0.3.2 to 0.4.0), from 1.0.0 on to a new major version. A change is breaking when users have to act: a tool is removed or renamed, or becomes opt-in; an argument or an environment variable is removed, renamed or changes its meaning; the minimum Node.js version is raised. New tools, arguments and settings are not breaking.
+
+The convention is checked twice. `npm ci` installs a git hook that rejects a malformed message right away, and CI checks every commit of a pull request and its title, as it will stand on `main` (`.github/workflows/commits.yml`). To correct a message, use `git commit --amend` for the last commit and an interactive rebase for earlier ones.
+
+## Pull requests
+
+- **One feature or fix per pull request,** on a branch named after it: `feat/series-tools`, `fix/shelf-id-check`, `docs/permissions`. Pull requests are squashed: the whole branch becomes one commit on `main`.
+- **The title becomes that commit's message and the line in the changelog.** It follows [the commit message convention](#commit-messages), and so do the commits of the branch.
+- **The description begins with the change:** what was wrong or missing, as a user met it, then what is different now. Say how it was tested, and whether against the fake Grimmory only or against a throwaway instance as well.
+- `npm run check` passes. CI runs it on Linux and Windows, with Node.js 24 and 26, and smoke-tests the Docker image.
+- A new or changed tool comes with tests against the fake Grimmory, and with the README's tool tables and the skills updated: `npm run check:docs` compares them with the tools the server registers.
+- `CHANGELOG.md` and the version in `package.json` are not edited by hand: release-please writes them.
+
+Open the pull request against `main` of **xiidoz/grimmory-mcp**. This repository is a fork, and GitHub offers the original repository, bannert1337/grimmory-mcp, as the base of a new pull request: change it. With the GitHub CLI, name the repository: `gh pr create --repo xiidoz/grimmory-mcp --base main`.
+
+`main` only takes pull requests, and only those that contain its latest commit and have passed the checks "CI passed" and "Conventional Commits". A pull request that was opened before another one was merged has to be brought up to date first, with "Update branch" or by rebasing it; its checks then run again.
+
+## Releases
+
+Releases are made by [release-please](https://github.com/googleapis/release-please) (`.github/workflows/release.yml`); nobody sets a version or writes the changelog by hand.
+
+1. After every push to `main`, release-please updates a pull request named `chore(main): release X.Y.Z`. It contains the next version in `package.json` and `src/server.ts` and the new section of `CHANGELOG.md`, all worked out from the commit messages since the last release. As long as there are only commits that lead to no release (see the table above), there is no such pull request.
+2. Merging that pull request is the release. The commit is tagged `vX.Y.Z`, a GitHub release with the same notes is published, and the Docker image is pushed as `latest`, `X.Y.Z` and `X.Y`. Every commit on `main` is pushed as `edge`, released or not.
+
+The server stays at 0.x while much is still changing: features and breaking changes raise the minor version, fixes the patch version (`bump-minor-pre-major` in `release-please-config.json`). Nothing moves it to 1.0.0 by itself. That step is a decision, taken by adding the footer `Release-As: 1.0.0` to a commit message; the release pull request then proposes that version.
+
+The rule for `main` holds for the release pull request too: it cannot be merged while `main` has a commit that it does not contain. The workflow moves it on top of `main` after every push. Should it be behind all the same, start the workflow "Release" by hand for `main` (Actions, Release, Run workflow) and wait for it; if the pull request is still behind after that, use "Update branch".
+
+GitHub starts no workflows for what a workflow does with its own token, so the checks of the release pull request do not run by themselves. Close the pull request and reopen it to start them, each time the workflow has written or moved it; or store a token with write access to contents, pull requests and issues as the secret `RELEASE_PLEASE_TOKEN`, with which they start by themselves.
+
+### Publishing to npm
+
+The workflow has a job that publishes each release to npm, with provenance and without a stored token ([trusted publishing](https://docs.npmjs.com/trusted-publishers)). It stays off until the repository variable `NPM_PUBLISH` is `true`. Before that:
+
+1. Decide the package name, and point `repository`, `bugs` and `homepage` in `package.json` at this repository: npm rejects a trusted publish whose repository differs from the one that runs the workflow.
+2. Publish the first version by hand: npm adds a trusted publisher only to a package that exists.
+3. On npmjs.com, add the trusted publisher: this repository, the workflow `release.yml`, the environment `release`, with `npm publish` among the allowed actions. Create the environment `release` under Settings, Environments.
+4. Set the variable `NPM_PUBLISH` to `true` under Settings, Secrets and variables, Actions, Variables.
+
+## Upstream
+
+This repository is a fork of [bannert1337/grimmory-mcp](https://github.com/bannert1337/grimmory-mcp). Its `main` goes its own way, and upstream is followed as a remote:
+
+```sh
+git remote add upstream https://github.com/bannert1337/grimmory-mcp.git
+git fetch upstream
+```
+
+Changes from upstream come in through a pull request from a branch that merges `upstream/main`. That pull request is merged with a merge commit, not squashed, so that git and GitHub know what has been taken over.
+
+## For maintainers
+
+Outside the repository files:
+
+- The rule for `main` is a ruleset under Settings, Rules: a pull request is required, and so are the status checks "CI passed" and "Conventional Commits" together with "Require branches to be up to date before merging". Nobody is exempt from it.
+- Under Settings, Actions, General, "Allow GitHub Actions to create and approve pull requests" has to be switched on, or release-please cannot open its pull request.
+- The first push of the image creates the package `grimmory-mcp` on ghcr.io as private. Make it public once, under its Package settings, Change visibility; a public package cannot be made private again.
+- Dependabot version updates are switched on under Settings, Advanced Security. Its pull requests follow the commit message convention (`.github/dependabot.yml`).
+
+## Reporting bugs
+
+Open an issue with what you did, what you saw and what you expected, the version of the server and of Grimmory, and your MCP client. Leave out your Grimmory's address and anything from your library you would not publish. A problem in Grimmory itself belongs in [Grimmory's issues](https://github.com/grimmory-tools/grimmory/issues).
+
+## Licence of contributions
+
+The project is licensed under the [GNU General Public License v3.0 only](LICENSE). Contributions are accepted under the same licence.

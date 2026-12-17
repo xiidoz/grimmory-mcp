@@ -279,12 +279,7 @@ tests/                         # Vitest tests against a fake Grimmory
 
 ## Contributing
 
-Contributions are welcome:
-
-1. Fork the repository and create a branch: `git checkout -b feature/my-feature`
-2. Make your changes and run `npm test`
-3. Commit with semantic messages: `feat:`, `fix:`, `refactor:` and so on
-4. Push and open a pull request
+Contributions are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) describes how: one feature or fix per pull request against `main`, commit messages that follow Conventional Commits, and releases made by release-please from them.
 
 ## License
 

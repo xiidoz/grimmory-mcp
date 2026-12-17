@@ -1,0 +1,53 @@
+name: Bug report
+description: Something in the MCP server does not work as it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This server passes requests on to Grimmory. A problem that shows in Grimmory's own web interface as well belongs in [Grimmory's issues](https://github.com/grimmory-tools/grimmory/issues). Leave out your Grimmory's address, your account names and anything from your library you would not publish.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you asked for, which tool was called with which arguments, what it answered, and what you expected instead.
+    validations:
+      required: true
+  - type: dropdown
+    id: setup
+    attributes:
+      label: How do you run the server?
+      options:
+        - Node.js, from a clone (npm ci, node dist/index.js)
+        - Docker, published image (ghcr.io/xiidoz/grimmory-mcp)
+        - Docker, image built from a clone
+        - Other (please describe above)
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Server version
+      description: The version in package.json, or the image tag; for edge, the commit.
+  - type: input
+    id: grimmory
+    attributes:
+      label: Grimmory version
+      placeholder: v3.6.0
+  - type: input
+    id: client
+    attributes:
+      label: MCP client
+      placeholder: Claude Code 2.x, Claude Desktop, ...
+  - type: textarea
+    id: settings
+    attributes:
+      label: Settings
+      description: The GRIMMORY_* environment variables you set, without the URL and the password.
+      render: shell
+  - type: textarea
+    id: log
+    attributes:
+      label: Log output
+      description: The lines the server wrote to stderr around the problem (they start with [grimmory-mcp]).
+      render: text

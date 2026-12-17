@@ -28,15 +28,15 @@ export function registerNotesTools(server: ToolServer, client: GrimmoryClient, f
       inputSchema: ListNotesInputSchema,
       annotations: READ_ONLY,
     },
-    async (args, extra) => {
+    async (args, ctx) => {
       const result = await client.get<BookNote[]>(apiPath`book-notes/book/${args.bookId}`, undefined, {
-        signal: extra.signal,
+        signal: ctx.mcpReq.signal,
       });
       if (!result.success) return failure(formatter, result, { notFound: `No book with ID ${args.bookId}` });
       const notes = asArray(result.data);
       if (notes.length === 0) {
         // Grimmory answers an empty list for a book that does not exist, too.
-        const book = await client.get<Book>(apiPath`books/${args.bookId}`, undefined, { signal: extra.signal });
+        const book = await client.get<Book>(apiPath`books/${args.bookId}`, undefined, { signal: ctx.mcpReq.signal });
         if (!book.success && (book.status === 404 || book.status === 403)) {
           return failure(formatter, book, {
             notFound: `No book with ID ${args.bookId}`,
@@ -59,10 +59,10 @@ export function registerNotesTools(server: ToolServer, client: GrimmoryClient, f
       inputSchema: CreateBookNoteInputSchema,
       annotations: writeHints({ destructive: false, idempotent: false }),
     },
-    async (args, extra) => {
+    async (args, ctx) => {
       const body: { bookId: number; content: string; title?: string } = { bookId: args.bookId, content: args.content };
       if (args.title !== undefined) body.title = args.title;
-      const result = await client.post<BookNote>('book-notes', body, { signal: extra.signal });
+      const result = await client.post<BookNote>('book-notes', body, { signal: ctx.mcpReq.signal });
       if (!result.success) return failure(formatter, result, { notFound: `No book with ID ${args.bookId}` });
       return formatter.formatNote(result.data, args.response_format);
     },
@@ -77,8 +77,8 @@ export function registerNotesTools(server: ToolServer, client: GrimmoryClient, f
       inputSchema: DeleteNoteInputSchema,
       annotations: writeHints({ destructive: true, idempotent: true }),
     },
-    async (args, extra) => {
-      const result = await client.delete<void>(apiPath`book-notes/${args.noteId}`, undefined, { signal: extra.signal });
+    async (args, ctx) => {
+      const result = await client.delete<void>(apiPath`book-notes/${args.noteId}`, undefined, { signal: ctx.mcpReq.signal });
       if (!result.success) {
         return failure(formatter, result, { notFound: `No note with ID ${args.noteId} belongs to this account` });
       }

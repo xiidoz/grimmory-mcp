@@ -101,11 +101,11 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
       inputSchema: LookupIsbnInputSchema,
       annotations: READ_ONLY_EXTERNAL,
     },
-    async (args, extra) => {
+    async (args, ctx) => {
       const result = await client.post<BookMetadata>(
         'books/metadata/isbn-lookup',
         { isbn: args.isbn },
-        { signal: extra.signal, timeoutMs: client.config.longTimeoutMs },
+        { signal: ctx.mcpReq.signal, timeoutMs: client.config.longTimeoutMs },
       );
       if (!result.success) {
         if (result.status === 404) return formatter.formatError(`No provider found metadata for ISBN ${args.isbn}.`);
@@ -126,14 +126,14 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
       inputSchema: BatchIsbnLookupInputSchema,
       annotations: READ_ONLY_EXTERNAL,
     },
-    async (args, extra) => {
+    async (args, ctx) => {
       const results: Array<{ isbn: string; found: boolean; metadata?: BookMetadata; error?: string }> = [];
       for (const isbn of args.isbns) {
-        if (extra.signal.aborted) break;
+        if (ctx.mcpReq.signal.aborted) break;
         const result = await client.post<BookMetadata>(
           'books/metadata/isbn-lookup',
           { isbn },
-          { signal: extra.signal, timeoutMs: client.config.longTimeoutMs },
+          { signal: ctx.mcpReq.signal, timeoutMs: client.config.longTimeoutMs },
         );
         if (result.success && result.data) results.push({ isbn, found: true, metadata: result.data });
         else if (!result.success && result.status === 404) results.push({ isbn, found: false });
@@ -165,13 +165,13 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
       inputSchema: UpdateBookMetadataInputSchema,
       annotations: writeHints({ destructive: true, idempotent: true }),
     },
-    async (args, extra) => {
+    async (args, ctx) => {
       const fields = [...new Set([...Object.keys(args.metadata), ...args.clear])];
       if (fields.length === 0) {
         return formatter.formatError('Give at least one field in metadata or one entry in clear.');
       }
 
-      const current = await client.get<Book>(apiPath`books/${args.bookId}`, undefined, { signal: extra.signal });
+      const current = await client.get<Book>(apiPath`books/${args.bookId}`, undefined, { signal: ctx.mcpReq.signal });
       if (!current.success) return failure(formatter, current, { notFound: `No book with ID ${args.bookId}` });
       const locked = lockedFields(current.data?.metadata, fields);
       if (locked.length > 0) {
@@ -181,7 +181,7 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
         );
       }
 
-      const refusal = await fileChangeRefusal(client, extra.signal, [{ ...current.data, id: args.bookId }]);
+      const refusal = await fileChangeRefusal(client, ctx.mcpReq.signal, [{ ...current.data, id: args.bookId }]);
       if (refusal) return formatter.formatError(refusal);
 
       const body = {
@@ -192,7 +192,7 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
       const result = await client.put<BookMetadata>(apiPath`books/${args.bookId}/metadata`, body, {
         // The default REPLACE_ALL would empty every field that is left out.
         params: { replaceMode: 'REPLACE_WHEN_PROVIDED', mergeCategories: args.mergeCategories },
-        signal: extra.signal,
+        signal: ctx.mcpReq.signal,
         timeoutMs: client.config.longTimeoutMs,
       });
       if (!result.success) return failure(formatter, result, { notFound: `No book with ID ${args.bookId}` });
@@ -209,9 +209,9 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
       inputSchema: GetFileMetadataInputSchema,
       annotations: READ_ONLY,
     },
-    async (args, extra) => {
+    async (args, ctx) => {
       const result = await client.get<BookMetadata>(apiPath`books/${args.bookId}/file-metadata`, undefined, {
-        signal: extra.signal,
+        signal: ctx.mcpReq.signal,
       });
       if (!result.success) return failure(formatter, result, { notFound: `No book with ID ${args.bookId}` });
       return formatter.formatMetadata(
@@ -232,9 +232,9 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
       inputSchema: GetComicInfoInputSchema,
       annotations: READ_ONLY,
     },
-    async (args, extra) => {
+    async (args, ctx) => {
       const result = await client.get<BookMetadata>(apiPath`books/${args.bookId}/cbx/metadata/comicinfo`, undefined, {
-        signal: extra.signal,
+        signal: ctx.mcpReq.signal,
       });
       if (!result.success) return failure(formatter, result, { notFound: `No book with ID ${args.bookId}` });
       const data = result.data;
@@ -267,7 +267,7 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
       inputSchema: BulkEditMetadataInputSchema,
       annotations: writeHints({ destructive: true, idempotent: true }),
     },
-    async (args, extra) => {
+    async (args, ctx) => {
       const setFields = BULK_EDIT_FIELDS.filter((field) => args[field] !== undefined);
       if (setFields.length === 0 && args.clear.length === 0) {
         return formatter.formatError('Give at least one field to set or one entry in clear.');
@@ -275,7 +275,7 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
 
       // Read each book first: refuse IDs that are missing or not visible, and locked fields.
       const touched = [...new Set([...setFields, ...args.clear])];
-      const { books, missing, failed } = await readBooks(args.bookIds, extra.signal);
+      const { books, missing, failed } = await readBooks(args.bookIds, ctx.mcpReq.signal);
       if (failed) return failure(formatter, failed);
       if (missing.length > 0) return missingBooks(missing);
       const conflicts = books.flatMap((book) => {
@@ -289,7 +289,7 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
         );
       }
 
-      const refusal = await fileChangeRefusal(client, extra.signal, books);
+      const refusal = await fileChangeRefusal(client, ctx.mcpReq.signal, books);
       if (refusal) return formatter.formatError(refusal);
 
       const body: BulkMetadataUpdateRequest = { bookIds: args.bookIds };
@@ -303,7 +303,7 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
       body.mergeTags = args.mergeTags;
 
       const result = await client.put<void>('books/bulk-edit-metadata', body, {
-        signal: extra.signal,
+        signal: ctx.mcpReq.signal,
         timeoutMs: client.config.longTimeoutMs,
       });
       if (!result.success) return failure(formatter, result);
@@ -326,15 +326,15 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
       inputSchema: ToggleAllLocksInputSchema,
       annotations: writeHints({ destructive: false, idempotent: true }),
     },
-    async (args, extra) => {
+    async (args, ctx) => {
       // Grimmory skips unknown IDs without an error, so read each book first.
-      const { missing, failed } = await readBooks(args.bookIds, extra.signal);
+      const { missing, failed } = await readBooks(args.bookIds, ctx.mcpReq.signal);
       if (failed) return failure(formatter, failed);
       if (missing.length > 0) return missingBooks(missing);
       const result = await client.put<BookMetadata[]>(
         'books/metadata/toggle-all-lock',
         { bookIds: args.bookIds, lock: args.locked ? 'LOCK' : 'UNLOCK' },
-        { signal: extra.signal },
+        { signal: ctx.mcpReq.signal },
       );
       if (!result.success) return failure(formatter, result);
       return formatter.text(
@@ -355,9 +355,9 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
       inputSchema: ToggleFieldLocksInputSchema,
       annotations: writeHints({ destructive: false, idempotent: true }),
     },
-    async (args, extra) => {
+    async (args, ctx) => {
       // Grimmory skips unknown IDs without an error, so read each book first.
-      const { missing, failed } = await readBooks(args.bookIds, extra.signal);
+      const { missing, failed } = await readBooks(args.bookIds, ctx.mcpReq.signal);
       if (failed) return failure(formatter, failed);
       if (missing.length > 0) return missingBooks(missing);
       const action = args.locked ? 'LOCK' : 'UNLOCK';
@@ -365,7 +365,7 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
       const result = await client.put<void>(
         'books/metadata/toggle-field-locks',
         { bookIds: args.bookIds, fieldActions },
-        { signal: extra.signal },
+        { signal: ctx.mcpReq.signal },
       );
       if (!result.success) return failure(formatter, result);
       return formatter.text(
@@ -386,9 +386,9 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
       inputSchema: RecalcMatchScoresInputSchema,
       annotations: writeHints({ destructive: false, idempotent: true }),
     },
-    async (_args, extra) => {
+    async (_args, ctx) => {
       const result = await client.post<void>('books/metadata/recalculate-match-scores', undefined, {
-        signal: extra.signal,
+        signal: ctx.mcpReq.signal,
         timeoutMs: client.config.longTimeoutMs,
       });
       if (!result.success) return failure(formatter, result, { forbidden: 'Only admins can recalculate match scores' });
@@ -432,8 +432,8 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
       inputSchema: ConsolidateMetadataInputSchema,
       annotations: writeHints({ destructive: true, idempotent: true }),
     },
-    async (args, extra) => {
-      const refusal = await fileChangeRefusal(client, extra.signal, 'any');
+    async (args, ctx) => {
+      const refusal = await fileChangeRefusal(client, ctx.mcpReq.signal, 'any');
       if (refusal) return formatter.formatError(refusal);
       const body: MergeMetadataRequest = {
         metadataType: args.metadataType,
@@ -441,7 +441,7 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
         valuesToMerge: args.valuesToMerge,
       };
       const result = await client.post<void>('books/metadata/manage/consolidate', body, {
-        signal: extra.signal,
+        signal: ctx.mcpReq.signal,
         timeoutMs: client.config.longTimeoutMs,
       });
       if (!result.success) return failure(formatter, result);
@@ -464,12 +464,12 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
       inputSchema: DeleteMetadataValuesInputSchema,
       annotations: writeHints({ destructive: true, idempotent: true }),
     },
-    async (args, extra) => {
-      const refusal = await fileChangeRefusal(client, extra.signal, 'any');
+    async (args, ctx) => {
+      const refusal = await fileChangeRefusal(client, ctx.mcpReq.signal, 'any');
       if (refusal) return formatter.formatError(refusal);
       const body: DeleteMetadataRequest = { metadataType: args.metadataType, valuesToDelete: args.valuesToDelete };
       const result = await client.post<void>('books/metadata/manage/delete', body, {
-        signal: extra.signal,
+        signal: ctx.mcpReq.signal,
         timeoutMs: client.config.longTimeoutMs,
       });
       if (!result.success) return failure(formatter, result);
@@ -492,10 +492,10 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
       inputSchema: ProspectiveMetadataInputSchema,
       annotations: READ_ONLY_EXTERNAL,
     },
-    async (args, extra) => {
+    async (args, ctx) => {
       let providers: string[] | undefined = args.providers;
       if (!providers) {
-        const list = await client.get<MetadataProviderStatus[]>('metadata/providers', undefined, { signal: extra.signal });
+        const list = await client.get<MetadataProviderStatus[]>('metadata/providers', undefined, { signal: ctx.mcpReq.signal });
         if (!list.success) return failure(formatter, list);
         providers = asArray(list.data)
           .filter((provider) => provider.enabled && provider.name)
@@ -511,7 +511,7 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
         if (args.author) body.author = args.author;
       } else {
         // Grimmory does not fill these in itself: without them, providers search by the file name.
-        const book = await client.get<Book>(apiPath`books/${args.bookId}`, undefined, { signal: extra.signal });
+        const book = await client.get<Book>(apiPath`books/${args.bookId}`, undefined, { signal: ctx.mcpReq.signal });
         if (!book.success) return failure(formatter, book, { notFound: `No book with ID ${args.bookId}` });
         const metadata = book.data?.metadata;
         const isbn = metadata?.isbn13 || metadata?.isbn10;
@@ -520,7 +520,7 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
         if (isbn) body.isbn = isbn;
       }
       const result = await client.ssePost<BookMetadata>(apiPath`books/${args.bookId}/metadata/prospective`, body, {
-        signal: extra.signal,
+        signal: ctx.mcpReq.signal,
       });
       if (!result.success) return failure(formatter, result, { notFound: `No book with ID ${args.bookId}` });
       const { events, malformed } = result.data;

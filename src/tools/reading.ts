@@ -42,11 +42,11 @@ export function registerReadingTools(server: ToolServer, client: GrimmoryClient,
       inputSchema: UpdateReadStatusInputSchema,
       annotations: writeHints({ destructive: true, idempotent: false }),
     },
-    async (args, extra) => {
+    async (args, ctx) => {
       const result = await client.post<BookStatusUpdateResponse[]>(
         'books/status',
         { bookIds: [args.bookId], status: args.status },
-        { signal: extra.signal },
+        { signal: ctx.mcpReq.signal },
       );
       if (!result.success) return failure(formatter, result, unknownBook(args.bookId));
       const update: Pick<BookStatusUpdateResponse, 'bookId' | 'readStatus'> & Partial<BookStatusUpdateResponse> =
@@ -71,11 +71,11 @@ export function registerReadingTools(server: ToolServer, client: GrimmoryClient,
       inputSchema: UpdateRatingInputSchema,
       annotations: writeHints({ destructive: true, idempotent: true }),
     },
-    async (args, extra) => {
+    async (args, ctx) => {
       const result = await client.put<PersonalRatingUpdateResponse[]>(
         'books/personal-rating',
         { ids: [args.bookId], rating: args.rating },
-        { signal: extra.signal },
+        { signal: ctx.mcpReq.signal },
       );
       if (!result.success) return failure(formatter, result, unknownBook(args.bookId));
       const update = asArray(result.data).find((entry) => entry.bookId === args.bookId) ?? asArray(result.data)[0];
@@ -100,9 +100,9 @@ export function registerReadingTools(server: ToolServer, client: GrimmoryClient,
       inputSchema: UpdateProgressInputSchema,
       annotations: writeHints({ destructive: true, idempotent: true, external: true }),
     },
-    async (args, extra) => {
+    async (args, ctx) => {
       // The progress is stored per file; take the file from the same book.
-      const book = await client.get<Book>(apiPath`books/${args.bookId}`, undefined, { signal: extra.signal });
+      const book = await client.get<Book>(apiPath`books/${args.bookId}`, undefined, { signal: ctx.mcpReq.signal });
       if (!book.success) return failure(formatter, book, { notFound: `No book with ID ${args.bookId}` });
       const fileId = book.data?.primaryFile?.id;
       if (fileId == null) {
@@ -112,7 +112,7 @@ export function registerReadingTools(server: ToolServer, client: GrimmoryClient,
         bookId: args.bookId,
         fileProgress: { bookFileId: fileId, progressPercent: args.progress },
       };
-      const result = await client.post<void>('books/progress', body, { signal: extra.signal });
+      const result = await client.post<void>('books/progress', body, { signal: ctx.mcpReq.signal });
       if (!result.success) return failure(formatter, result);
       return formatter.text(`Progress of "${bookTitle(book.data)}" (book ${args.bookId}) set to ${args.progress}%.`);
     },

@@ -2,7 +2,7 @@
  * Grimmory MCP Server - Server assembly
  */
 
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { McpServer } from '@modelcontextprotocol/server';
 import type { GrimmoryClient } from './services/grimmory-client.js';
 import { ResponseFormatter } from './services/response-formatter.js';
 import { registerAuthorTools } from './tools/authors.js';

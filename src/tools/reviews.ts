@@ -34,9 +34,9 @@ export function registerReviewTools(server: ToolServer, client: GrimmoryClient, 
       inputSchema: ListReviewsInputSchema,
       annotations: READ_ONLY_EXTERNAL,
     },
-    async (args, extra) => {
+    async (args, ctx) => {
       const result = await client.get<BookReview[]>(apiPath`reviews/book/${args.bookId}`, undefined, {
-        signal: extra.signal,
+        signal: ctx.mcpReq.signal,
       });
       if (!result.success) return failure(formatter, result, { notFound: `No book with ID ${args.bookId}` });
       return formatter.formatReviewList(asArray(result.data), args.response_format, args.bookId);
@@ -55,17 +55,17 @@ export function registerReviewTools(server: ToolServer, client: GrimmoryClient, 
       inputSchema: RefreshBookReviewsInputSchema,
       annotations: writeHints({ destructive: true, idempotent: false, external: true }),
     },
-    async (args, extra) => {
+    async (args, ctx) => {
       // Grimmory deletes the stored reviews before it downloads, and answers
       // the same way when it downloads nothing; check both cases first.
-      const book = await client.get<Book>(apiPath`books/${args.bookId}`, undefined, { signal: extra.signal });
+      const book = await client.get<Book>(apiPath`books/${args.bookId}`, undefined, { signal: ctx.mcpReq.signal });
       if (!book.success) return failure(formatter, book, { notFound: `No book with ID ${args.bookId}` });
       if (book.data?.metadata?.reviewsLocked === true) {
         return formatter.formatError(
           `The reviews of book ${args.bookId} are locked, so Grimmory keeps them and downloads none. Nothing was changed.`,
         );
       }
-      const settings = await client.get<AppSettingsSubset>('settings', undefined, { signal: extra.signal });
+      const settings = await client.get<AppSettingsSubset>('settings', undefined, { signal: ctx.mcpReq.signal });
       if (!settings.success) {
         return formatter.formatError(
           'Refreshing deletes the stored reviews first, so this server checks whether Grimmory can download new ' +
@@ -81,7 +81,7 @@ export function registerReviewTools(server: ToolServer, client: GrimmoryClient, 
         );
       }
       const result = await client.post<BookReview[]>(apiPath`reviews/book/${args.bookId}/refresh`, undefined, {
-        signal: extra.signal,
+        signal: ctx.mcpReq.signal,
         timeoutMs: client.config.longTimeoutMs,
       });
       if (!result.success) return failure(formatter, result, { notFound: `No book with ID ${args.bookId}` });
@@ -105,8 +105,8 @@ export function registerReviewTools(server: ToolServer, client: GrimmoryClient, 
       inputSchema: DeleteReviewInputSchema,
       annotations: writeHints({ destructive: true, idempotent: true }),
     },
-    async (args, extra) => {
-      const result = await client.delete<void>(apiPath`reviews/${args.reviewId}`, undefined, { signal: extra.signal });
+    async (args, ctx) => {
+      const result = await client.delete<void>(apiPath`reviews/${args.reviewId}`, undefined, { signal: ctx.mcpReq.signal });
       if (!result.success) return failure(formatter, result, { notFound: `No review with ID ${args.reviewId}` });
       return formatter.text(`Deleted review ${args.reviewId}.`);
     },
@@ -123,9 +123,9 @@ export function registerReviewTools(server: ToolServer, client: GrimmoryClient, 
       inputSchema: DeleteAllBookReviewsInputSchema,
       annotations: writeHints({ destructive: true, idempotent: true }),
     },
-    async (args, extra) => {
+    async (args, ctx) => {
       const result = await client.delete<void>(apiPath`reviews/book/${args.bookId}`, undefined, {
-        signal: extra.signal,
+        signal: ctx.mcpReq.signal,
       });
       if (!result.success) return failure(formatter, result, { notFound: `No book with ID ${args.bookId}` });
       return formatter.text(`Deleted all stored reviews of book ${args.bookId}.`);

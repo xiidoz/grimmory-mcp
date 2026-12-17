@@ -62,9 +62,9 @@ export function registerSidecarTools(server: ToolServer, client: GrimmoryClient,
       inputSchema: GetSidecarContentInputSchema,
       annotations: READ_ONLY,
     },
-    async (args, extra) => {
+    async (args, ctx) => {
       const result = await client.get<SidecarMetadata>(apiPath`books/${args.bookId}/sidecar`, undefined, {
-        signal: extra.signal,
+        signal: ctx.mcpReq.signal,
       });
       if (!result.success) return failure(formatter, result, bookHints(args.bookId));
       if (result.data == null) return formatter.text(`Book ${args.bookId} has no sidecar file.`);
@@ -83,9 +83,9 @@ export function registerSidecarTools(server: ToolServer, client: GrimmoryClient,
       inputSchema: GetSidecarStatusInputSchema,
       annotations: READ_ONLY,
     },
-    async (args, extra) => {
+    async (args, ctx) => {
       const result = await client.get<Record<string, unknown>>(apiPath`books/${args.bookId}/sidecar/status`, undefined, {
-        signal: extra.signal,
+        signal: ctx.mcpReq.signal,
       });
       if (!result.success) return failure(formatter, result, { notFound: `No book with ID ${args.bookId}` });
       return formatter.formatSidecarStatus(result.data ?? {}, args.response_format);
@@ -104,17 +104,17 @@ export function registerSidecarTools(server: ToolServer, client: GrimmoryClient,
       inputSchema: ExportSidecarInputSchema,
       annotations: writeHints({ destructive: true, idempotent: true }),
     },
-    async (args, extra) => {
-      const off = await sidecarsOff(extra.signal);
+    async (args, ctx) => {
+      const off = await sidecarsOff(ctx.mcpReq.signal);
       if (off) return formatter.formatError(off);
       const result = await client.post<{ message?: string }>(apiPath`books/${args.bookId}/sidecar/export`, {}, {
-        signal: extra.signal,
+        signal: ctx.mcpReq.signal,
       });
       if (!result.success) return failure(formatter, result, { notFound: `No book with ID ${args.bookId}` });
 
       // Grimmory answers success even when it could not write the file; it only logs why.
       const status = await client.get<{ status?: string }>(apiPath`books/${args.bookId}/sidecar/status`, undefined, {
-        signal: extra.signal,
+        signal: ctx.mcpReq.signal,
       });
       const state = status.success ? status.data?.status : undefined;
       if (state === 'IN_SYNC') return formatter.text(`Wrote the sidecar file of book ${args.bookId}.`);
@@ -144,13 +144,13 @@ export function registerSidecarTools(server: ToolServer, client: GrimmoryClient,
       inputSchema: ImportSidecarInputSchema,
       annotations: writeHints({ destructive: true, idempotent: true }),
     },
-    async (args, extra) => {
-      const book = await client.get<Book>(apiPath`books/${args.bookId}`, undefined, { signal: extra.signal });
+    async (args, ctx) => {
+      const book = await client.get<Book>(apiPath`books/${args.bookId}`, undefined, { signal: ctx.mcpReq.signal });
       if (!book.success) return failure(formatter, book, { notFound: `No book with ID ${args.bookId}` });
-      const refusal = await fileChangeRefusal(client, extra.signal, [{ ...book.data, id: args.bookId }]);
+      const refusal = await fileChangeRefusal(client, ctx.mcpReq.signal, [{ ...book.data, id: args.bookId }]);
       if (refusal) return formatter.formatError(refusal);
       const result = await client.post<{ message?: string }>(apiPath`books/${args.bookId}/sidecar/import`, {}, {
-        signal: extra.signal,
+        signal: ctx.mcpReq.signal,
       });
       if (!result.success) return failure(formatter, result, bookHints(args.bookId));
       return formatter.text(result.data?.message ?? `Imported the sidecar file of book ${args.bookId}.`);
@@ -168,15 +168,15 @@ export function registerSidecarTools(server: ToolServer, client: GrimmoryClient,
       inputSchema: BulkExportSidecarInputSchema,
       annotations: writeHints({ destructive: true, idempotent: true }),
     },
-    async (args, extra) => {
-      const library = await checkLibrary(args.libraryId, extra.signal);
+    async (args, ctx) => {
+      const library = await checkLibrary(args.libraryId, ctx.mcpReq.signal);
       if (!library.ok) return library.response;
-      const off = await sidecarsOff(extra.signal);
+      const off = await sidecarsOff(ctx.mcpReq.signal);
       if (off) return formatter.formatError(off);
       const result = await client.post<{ message?: string; exported?: number }>(
         apiPath`libraries/${args.libraryId}/sidecar/export-all`,
         {},
-        { signal: extra.signal, timeoutMs: client.config.longTimeoutMs },
+        { signal: ctx.mcpReq.signal, timeoutMs: client.config.longTimeoutMs },
       );
       if (!result.success) return failure(formatter, result);
       const count = result.data?.exported;
@@ -203,20 +203,20 @@ export function registerSidecarTools(server: ToolServer, client: GrimmoryClient,
       inputSchema: BulkImportSidecarInputSchema,
       annotations: writeHints({ destructive: true, idempotent: true }),
     },
-    async (args, extra) => {
-      const library = await checkLibrary(args.libraryId, extra.signal);
+    async (args, ctx) => {
+      const library = await checkLibrary(args.libraryId, ctx.mcpReq.signal);
       if (!library.ok) return library.response;
       // The counts do not tell .cbz files from .cbr and .cb7 ones, so any comic counts.
       const counts = await client.get<Record<string, number>>(apiPath`libraries/${args.libraryId}/format-counts`, undefined, {
-        signal: extra.signal,
+        signal: ctx.mcpReq.signal,
       });
       const comics = !counts.success || (counts.data?.CBX ?? 0) > 0;
-      const refusal = await fileChangeRefusal(client, extra.signal, comics ? 'any' : []);
+      const refusal = await fileChangeRefusal(client, ctx.mcpReq.signal, comics ? 'any' : []);
       if (refusal) return formatter.formatError(refusal);
       const result = await client.post<{ message?: string; imported?: number }>(
         apiPath`libraries/${args.libraryId}/sidecar/import-all`,
         {},
-        { signal: extra.signal, timeoutMs: client.config.longTimeoutMs },
+        { signal: ctx.mcpReq.signal, timeoutMs: client.config.longTimeoutMs },
       );
       if (!result.success) return failure(formatter, result);
       const count = result.data?.imported;

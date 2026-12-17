@@ -4,9 +4,8 @@
  * Messages are written for the model: they name the field, the allowed
  * values and the fix, because validation errors come back as tool errors.
  *
- * Every input schema is a plain strict object. A refinement on the whole
- * object would turn it into a ZodEffects, which the SDK lists as an empty
- * schema; checks across fields live in the tool handlers instead.
+ * Every input schema is a plain strict object; checks across fields live in
+ * the tool handlers.
  */
 
 import { z } from 'zod';
@@ -33,6 +32,19 @@ import {
 // Building blocks
 // ---------------------------------------------------------------------------
 
+/**
+ * The message for a value of the wrong type, and for a missing one. zod calls
+ * the function with the issue; a missing field has no input.
+ */
+function typeError(invalid: string, required: string = invalid) {
+  return { error: (issue: { input?: unknown }) => (issue.input === undefined ? required : invalid) };
+}
+
+/** The message for a missing value; a value of the wrong type keeps zod's own message. */
+function requiredError(required: string) {
+  return { error: (issue: { input?: unknown }) => (issue.input === undefined ? required : undefined) };
+}
+
 /** At most 15 digits, so every accepted ID is a safe integer. */
 const ID_STRING = /^[1-9][0-9]{0,14}$/;
 
@@ -46,75 +58,70 @@ export function idSchema(field: string) {
   return z.preprocess(
     (value) => (typeof value === 'string' && ID_STRING.test(value) ? Number(value) : value),
     z
-      .number({ invalid_type_error: message, required_error: `${field} is required: ${message}` })
-      .int({ message })
-      .positive({ message })
-      .max(Number.MAX_SAFE_INTEGER, { message }),
+      .number(typeError(message, `${field} is required: ${message}`))
+      .int({ error: message })
+      .positive({ error: message })
+      .max(Number.MAX_SAFE_INTEGER, { error: message }),
   );
 }
 
 /** A list of IDs, at least one and at most `max`. Duplicates are removed. */
 export function idArraySchema(field: string, max: number) {
   return z
-    .array(idSchema(`Each entry of ${field}`), {
-      invalid_type_error: `${field} must be a list of IDs such as [12, 15]`,
-      required_error: `${field} is required: give a list of IDs such as [12, 15]`,
-    })
-    .min(1, { message: `${field} needs at least one ID` })
-    .max(max, { message: `${field} takes at most ${max} IDs per call; split the list into several calls` })
+    .array(idSchema(`Each entry of ${field}`), typeError(`${field} must be a list of IDs such as [12, 15]`, `${field} is required: give a list of IDs such as [12, 15]`))
+    .min(1, { error: `${field} needs at least one ID` })
+    .max(max, { error: `${field} takes at most ${max} IDs per call; split the list into several calls` })
     .transform((ids) => [...new Set(ids)]);
 }
 
 export const ResponseFormatSchema = z
-  .enum(['json', 'markdown'], {
-    errorMap: () => ({ message: 'response_format must be "json" or "markdown"' }),
-  })
+  .enum(['json', 'markdown'], { error: 'response_format must be "json" or "markdown"' })
   .default('json')
   .describe('Output format: "json" (default, compact) or "markdown" (readable summary)');
 
 const pageField = z
-  .number({ invalid_type_error: 'page must be a whole number: 0 is the first page' })
-  .int({ message: 'page must be a whole number: 0 is the first page' })
-  .min(0, { message: 'page must be 0 or more: 0 is the first page' })
+  .number(typeError('page must be a whole number: 0 is the first page'))
+  .int({ error: 'page must be a whole number: 0 is the first page' })
+  .min(0, { error: 'page must be 0 or more: 0 is the first page' })
   .default(0)
   .describe('Page number, starting at 0');
 
 const sizeField = z
-  .number({ invalid_type_error: `size must be a whole number from 1 to ${MAX_PAGE_SIZE}` })
-  .int({ message: `size must be a whole number from 1 to ${MAX_PAGE_SIZE}` })
-  .min(1, { message: `size must be at least 1` })
-  .max(MAX_PAGE_SIZE, { message: `size must be at most ${MAX_PAGE_SIZE}` })
+  .number(typeError(`size must be a whole number from 1 to ${MAX_PAGE_SIZE}`))
+  .int({ error: `size must be a whole number from 1 to ${MAX_PAGE_SIZE}` })
+  .min(1, { error: `size must be at least 1` })
+  .max(MAX_PAGE_SIZE, { error: `size must be at most ${MAX_PAGE_SIZE}` })
   .default(DEFAULT_PAGE_SIZE)
   .describe(`Items per page, 1 to ${MAX_PAGE_SIZE} (default ${DEFAULT_PAGE_SIZE})`);
 
 const directionField = z
-  .enum(['asc', 'desc'], { errorMap: () => ({ message: 'dir must be "asc" or "desc"' }) })
+  .enum(['asc', 'desc'], { error: 'dir must be "asc" or "desc"' })
   .default('asc')
   .describe('Sort direction: "asc" (default) or "desc"');
 
-function enumMessage(field: string, values: readonly string[]): { errorMap: z.ZodErrorMap } {
-  return { errorMap: () => ({ message: `${field} must be one of: ${values.join(', ')}` }) };
+function enumMessage(field: string, values: readonly string[]): { error: string } {
+  return { error: `${field} must be one of: ${values.join(', ')}` };
 }
 
 const searchField = (what: string) =>
   z
-    .string({ invalid_type_error: 'search must be text' })
+    .string(typeError('search must be text'))
     .trim()
-    .min(1, { message: 'search must not be empty; leave it out to list everything' })
-    .max(200, { message: 'search must be at most 200 characters' })
+    .min(1, { error: 'search must not be empty; leave it out to list everything' })
+    .max(200, { error: 'search must be at most 200 characters' })
     .optional()
     .describe(`Text to search ${what} for`);
 
 const nonEmptyText = (field: string, max: number) =>
   z
-    .string({ invalid_type_error: `${field} must be text`, required_error: `${field} is required` })
+    .string(typeError(`${field} must be text`, `${field} is required`))
     .trim()
-    .min(1, { message: `${field} must not be empty` })
-    .max(max, { message: `${field} must be at most ${max} characters` });
+    .min(1, { error: `${field} must not be empty` })
+    .max(max, { error: `${field} must be at most ${max} characters` });
 
 const regionField = z
   .string()
-  .regex(/^[a-z]{2}$/, { message: 'region must be a two-letter lower-case code such as "us", "uk" or "de"' })
+  .regex(/^[a-z]{2}$/, { error: 'region must be a two-letter lower-case code such as "us", "uk" or "de"' })
   .default('us')
   .describe('Audible region of the author data, such as "us" (default), "uk", "de", "fr"');
 
@@ -123,10 +130,10 @@ export const ReadStatusEnum = z.enum(READ_STATUSES, enumMessage('status', READ_S
 export const MetadataProviderEnum = z.enum(METADATA_PROVIDERS, enumMessage('provider', METADATA_PROVIDERS));
 
 const isbnField = z
-  .string({ required_error: 'isbn is required' })
+  .string(requiredError('isbn is required'))
   .transform((value) => value.replace(/[\s-]/g, '').toUpperCase())
   .refine((value) => /^(?:\d{9}[\dX]|\d{13})$/.test(value), {
-    message: 'isbn must be an ISBN-10 or ISBN-13, such as 9780141439518 (hyphens and spaces are ignored)',
+    error: 'isbn must be an ISBN-10 or ISBN-13, such as 9780141439518 (hyphens and spaces are ignored)',
   });
 
 // ---------------------------------------------------------------------------
@@ -229,13 +236,13 @@ export const UpdateAuthorInputSchema = z
     response_format: ResponseFormatSchema,
     name: nonEmptyText('name', 255).optional().describe('New name. Renaming changes the author of every linked book.'),
     description: z
-      .string({ invalid_type_error: 'description must be text' })
-      .max(10000, { message: 'description must be at most 10000 characters' })
+      .string(typeError('description must be text'))
+      .max(10000, { error: 'description must be at most 10000 characters' })
       .optional()
       .describe('New description; an empty string clears it'),
     asin: z
-      .string({ invalid_type_error: 'asin must be text' })
-      .regex(/^[A-Za-z0-9]{0,20}$/, { message: 'asin must be up to 20 letters and digits; an empty string clears it' })
+      .string(typeError('asin must be text'))
+      .regex(/^[A-Za-z0-9]{0,20}$/, { error: 'asin must be up to 20 letters and digits; an empty string clears it' })
       .optional()
       .describe('Audible author ASIN; an empty string clears it'),
   })
@@ -248,7 +255,7 @@ export const SearchAuthorMetadataInputSchema = z
     query: nonEmptyText('query', 200).optional().describe('Name to search for; defaults to the author\'s name'),
     asin: z
       .string()
-      .regex(/^[A-Za-z0-9]{1,20}$/, { message: 'asin must be 1 to 20 letters and digits' })
+      .regex(/^[A-Za-z0-9]{1,20}$/, { error: 'asin must be 1 to 20 letters and digits' })
       .optional()
       .describe('Look up this author ASIN directly; wins over query'),
     region: regionField,
@@ -260,8 +267,8 @@ export const MatchAuthorInputSchema = z
     authorId: idSchema('authorId').describe('ID of the author'),
     response_format: ResponseFormatSchema,
     asin: z
-      .string({ required_error: 'asin is required: take it from grimmory_search_author_metadata' })
-      .regex(/^[A-Za-z0-9]{1,20}$/, { message: 'asin must be 1 to 20 letters and digits, as returned by grimmory_search_author_metadata' })
+      .string(requiredError('asin is required: take it from grimmory_search_author_metadata'))
+      .regex(/^[A-Za-z0-9]{1,20}$/, { error: 'asin must be 1 to 20 letters and digits, as returned by grimmory_search_author_metadata' })
       .describe('Author ASIN from grimmory_search_author_metadata'),
     region: regionField,
   })
@@ -295,10 +302,10 @@ export const SetAuthorPhotoUrlInputSchema = z
     authorId: idSchema('authorId').describe('ID of the author'),
     response_format: ResponseFormatSchema,
     url: z
-      .string({ required_error: 'url is required' })
-      .max(2000, { message: 'url must be at most 2000 characters' })
-      .url({ message: 'url must be a full http or https address' })
-      .refine((value) => /^https?:\/\//i.test(value), { message: 'url must start with http:// or https://' })
+      .string(requiredError('url is required'))
+      .max(2000, { error: 'url must be at most 2000 characters' })
+      .url({ error: 'url must be a full http or https address' })
+      .refine((value) => /^https?:\/\//i.test(value), { error: 'url must start with http:// or https://' })
       .describe('Address of the image, for example from grimmory_search_author_photos'),
   })
   .strict();
@@ -336,13 +343,10 @@ export const UpdateRatingInputSchema = z
     bookId: idSchema('bookId').describe('ID of the book'),
     response_format: ResponseFormatSchema,
     rating: z
-      .number({
-        invalid_type_error: 'rating must be a whole number from 1 to 10',
-        required_error: 'rating is required: a whole number from 1 to 10',
-      })
-      .int({ message: 'rating must be a whole number from 1 to 10' })
-      .min(1, { message: 'rating must be at least 1' })
-      .max(10, { message: 'rating must be at most 10 (Grimmory rates from 1 to 10)' })
+      .number(typeError('rating must be a whole number from 1 to 10', 'rating is required: a whole number from 1 to 10'))
+      .int({ error: 'rating must be a whole number from 1 to 10' })
+      .min(1, { error: 'rating must be at least 1' })
+      .max(10, { error: 'rating must be at most 10 (Grimmory rates from 1 to 10)' })
       .describe('Personal rating from 1 to 10'),
   })
   .strict();
@@ -352,12 +356,9 @@ export const UpdateProgressInputSchema = z
     bookId: idSchema('bookId').describe('ID of the book'),
     response_format: ResponseFormatSchema,
     progress: z
-      .number({
-        invalid_type_error: 'progress must be a number from 0 to 100',
-        required_error: 'progress is required: a percentage from 0 to 100',
-      })
-      .min(0, { message: 'progress must be at least 0' })
-      .max(100, { message: 'progress must be at most 100' })
+      .number(typeError('progress must be a number from 0 to 100', 'progress is required: a percentage from 0 to 100'))
+      .min(0, { error: 'progress must be at least 0' })
+      .max(100, { error: 'progress must be at most 100' })
       .describe('Reading progress in percent, 0 to 100'),
   })
   .strict();
@@ -415,12 +416,12 @@ export const GetNotebookInputSchema = z
     bookId: idSchema('bookId').optional().describe('Only entries of this book'),
     types: z
       .array(z.enum(NOTEBOOK_ENTRY_TYPES, enumMessage('types', NOTEBOOK_ENTRY_TYPES)))
-      .min(1, { message: 'types needs at least one of HIGHLIGHT, NOTE, BOOKMARK; leave it out for all three' })
+      .min(1, { error: 'types needs at least one of HIGHLIGHT, NOTE, BOOKMARK; leave it out for all three' })
       .optional()
       .describe('Entry types to include: HIGHLIGHT, NOTE, BOOKMARK (default: all three)'),
     search: searchField('the highlighted text and notes'),
     dir: z
-      .enum(['asc', 'desc'], { errorMap: () => ({ message: 'dir must be "asc" or "desc"' }) })
+      .enum(['asc', 'desc'], { error: 'dir must be "asc" or "desc"' })
       .default('desc')
       .describe('Order by date: "desc" (newest first, default) or "asc"'),
   })
@@ -437,10 +438,10 @@ export const GetSimilarBooksInputSchema = z
     bookId: idSchema('bookId').describe('ID of the book to find similar books for'),
     response_format: ResponseFormatSchema,
     limit: z
-      .number({ invalid_type_error: 'limit must be a whole number from 1 to 25' })
-      .int({ message: 'limit must be a whole number from 1 to 25' })
-      .min(1, { message: 'limit must be at least 1' })
-      .max(25, { message: 'limit must be at most 25' })
+      .number(typeError('limit must be a whole number from 1 to 25'))
+      .int({ error: 'limit must be a whole number from 1 to 25' })
+      .min(1, { error: 'limit must be at least 1' })
+      .max(25, { error: 'limit must be at most 25' })
       .default(10)
       .describe('How many books to return, 1 to 25 (default 10)'),
   })
@@ -461,38 +462,38 @@ export const BatchIsbnLookupInputSchema = z
   .object({
     response_format: ResponseFormatSchema,
     isbns: z
-      .array(isbnField, { required_error: 'isbns is required: a list of ISBNs' })
-      .min(1, { message: 'isbns needs at least one ISBN' })
+      .array(isbnField, requiredError('isbns is required: a list of ISBNs'))
+      .min(1, { error: 'isbns needs at least one ISBN' })
       .max(MAX_ITEMS_LOOP, {
-        message: `isbns takes at most ${MAX_ITEMS_LOOP} ISBNs per call; split the list into several calls`,
+        error: `isbns takes at most ${MAX_ITEMS_LOOP} ISBNs per call; split the list into several calls`,
       })
       .describe(`ISBN-10 or ISBN-13 values, at most ${MAX_ITEMS_LOOP}`),
   })
   .strict();
 
 const textValue = (field: string, max = 1000) =>
-  z.string({ invalid_type_error: `${field} must be text` }).trim().min(1, { message: `${field} must not be empty; use clear to empty a field` }).max(max, {
-    message: `${field} must be at most ${max} characters`,
+  z.string(typeError(`${field} must be text`)).trim().min(1, { error: `${field} must not be empty; use clear to empty a field` }).max(max, {
+    error: `${field} must be at most ${max} characters`,
   });
 
 const textList = (field: string) =>
   z
-    .array(textValue(`Each entry of ${field}`, 255), { invalid_type_error: `${field} must be a list of text values` })
-    .min(1, { message: `${field} needs at least one value; to empty it, name it in clear` })
-    .max(100, { message: `${field} takes at most 100 values` });
+    .array(textValue(`Each entry of ${field}`, 255), typeError(`${field} must be a list of text values`))
+    .min(1, { error: `${field} needs at least one value; to empty it, name it in clear` })
+    .max(100, { error: `${field} takes at most 100 values` });
 
 const isoDate = (field: string) =>
   z
-    .string({ invalid_type_error: `${field} must be a date such as 1897-05-26` })
-    .regex(/^\d{4}-\d{2}-\d{2}$/, { message: `${field} must be a date in the form YYYY-MM-DD, such as 1897-05-26` })
-    .refine((value) => !Number.isNaN(Date.parse(`${value}T00:00:00Z`)), { message: `${field} must be a real calendar date` });
+    .string(typeError(`${field} must be a date such as 1897-05-26`))
+    .regex(/^\d{4}-\d{2}-\d{2}$/, { error: `${field} must be a date in the form YYYY-MM-DD, such as 1897-05-26` })
+    .refine((value) => !Number.isNaN(Date.parse(`${value}T00:00:00Z`)), { error: `${field} must be a real calendar date` });
 
 const nonNegativeInt = (field: string, max: number) =>
   z
-    .number({ invalid_type_error: `${field} must be a whole number` })
-    .int({ message: `${field} must be a whole number` })
-    .min(0, { message: `${field} must be 0 or more` })
-    .max(max, { message: `${field} must be at most ${max}` });
+    .number(typeError(`${field} must be a whole number`))
+    .int({ error: `${field} must be a whole number` })
+    .min(0, { error: `${field} must be 0 or more` })
+    .max(max, { error: `${field} must be at most ${max}` });
 
 /** The book fields update_book_metadata may set. Locks and covers are left out on purpose. */
 export const EditableMetadataSchema = z
@@ -504,17 +505,17 @@ export const EditableMetadataSchema = z
     description: textValue('description', 20000),
     seriesName: textValue('seriesName', 1000),
     seriesNumber: z
-      .number({ invalid_type_error: 'seriesNumber must be a number such as 3 or 2.5' })
-      .min(0, { message: 'seriesNumber must be 0 or more' })
-      .max(100000, { message: 'seriesNumber is too large' }),
+      .number(typeError('seriesNumber must be a number such as 3 or 2.5'))
+      .min(0, { error: 'seriesNumber must be 0 or more' })
+      .max(100000, { error: 'seriesNumber is too large' }),
     seriesTotal: nonNegativeInt('seriesTotal', 100000),
-    isbn13: z.string().regex(/^\d{13}$/, { message: 'isbn13 must be 13 digits without hyphens' }),
-    isbn10: z.string().regex(/^\d{9}[\dX]$/, { message: 'isbn10 must be 9 digits and a final digit or X, without hyphens' }),
+    isbn13: z.string().regex(/^\d{13}$/, { error: 'isbn13 must be 13 digits without hyphens' }),
+    isbn10: z.string().regex(/^\d{9}[\dX]$/, { error: 'isbn10 must be 9 digits and a final digit or X, without hyphens' }),
     pageCount: nonNegativeInt('pageCount', 1000000),
     language: textValue('language', 50),
     narrator: textValue('narrator', 1000),
-    abridged: z.boolean({ invalid_type_error: 'abridged must be true or false' }),
-    asin: z.string().regex(/^[A-Za-z0-9]{1,20}$/, { message: 'asin must be 1 to 20 letters and digits' }),
+    abridged: z.boolean(typeError('abridged must be true or false')),
+    asin: z.string().regex(/^[A-Za-z0-9]{1,20}$/, { error: 'asin must be 1 to 20 letters and digits' }),
     authors: textList('authors'),
     categories: textList('categories'),
     moods: textList('moods'),
@@ -593,7 +594,7 @@ export const ToggleAllLocksInputSchema = z
     response_format: ResponseFormatSchema,
     bookIds: idArraySchema('bookIds', MAX_IDS_WRITE).describe(`IDs of the books, at most ${MAX_IDS_WRITE}`),
     locked: z
-      .boolean({ required_error: 'locked is required: true locks every field, false unlocks every field' })
+      .boolean(requiredError('locked is required: true locks every field, false unlocks every field'))
       .describe('true locks every metadata field of the books, false unlocks them'),
   })
   .strict();
@@ -606,11 +607,11 @@ export const ToggleFieldLocksInputSchema = z
     bookIds: idArraySchema('bookIds', MAX_IDS_WRITE).describe(`IDs of the books, at most ${MAX_IDS_WRITE}`),
     fields: z
       .array(z.enum(LOCK_FIELD_NAMES, enumMessage('Each entry of fields', LOCK_FIELD_NAMES)))
-      .min(1, { message: 'fields needs at least one lock name; grimmory_get_lock_fields lists them' })
+      .min(1, { error: 'fields needs at least one lock name; grimmory_get_lock_fields lists them' })
       .max(LOCK_FIELD_NAMES.length)
       .describe('Lock names such as ["titleLocked", "coverLocked"]; grimmory_get_lock_fields lists them'),
     locked: z
-      .boolean({ required_error: 'locked is required: true locks the fields, false unlocks them' })
+      .boolean(requiredError('locked is required: true locks the fields, false unlocks them'))
       .describe('true locks the fields, false unlocks them'),
   })
   .strict();
@@ -621,9 +622,9 @@ export const GetMetadataLockFieldsInputSchema = z.object({ response_format: Resp
 
 const metadataValues = (field: string) =>
   z
-    .array(textValue(`Each entry of ${field}`, 255), { required_error: `${field} is required` })
-    .min(1, { message: `${field} needs at least one value` })
-    .max(MAX_IDS_WRITE, { message: `${field} takes at most ${MAX_IDS_WRITE} values per call` });
+    .array(textValue(`Each entry of ${field}`, 255), requiredError(`${field} is required`))
+    .min(1, { error: `${field} needs at least one value` })
+    .max(MAX_IDS_WRITE, { error: `${field} takes at most ${MAX_IDS_WRITE} values per call` });
 
 export const ConsolidateMetadataInputSchema = z
   .object({
@@ -652,7 +653,7 @@ export const ProspectiveMetadataInputSchema = z
     response_format: ResponseFormatSchema,
     providers: z
       .array(MetadataProviderEnum)
-      .min(1, { message: `providers needs at least one of: ${METADATA_PROVIDERS.join(', ')}` })
+      .min(1, { error: `providers needs at least one of: ${METADATA_PROVIDERS.join(', ')}` })
       .max(METADATA_PROVIDERS.length)
       .optional()
       .describe('Providers to ask, such as ["Google", "OpenLibrary"]; default: every provider enabled in Grimmory'),

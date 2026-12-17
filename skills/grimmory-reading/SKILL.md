@@ -9,7 +9,7 @@ Track what you're reading, how much you've read, and what you think of books.
 
 ## Available Tools
 
-grimmory_update_read_status, grimmory_update_rating and grimmory_update_progress are opt-in: they must be named in `GRIMMORY_MCP_ENABLE_TOOLS`, otherwise they are missing from the tool list.
+grimmory_update_read_status, grimmory_update_rating, grimmory_update_progress and grimmory_delete_note are opt-in: they must be named in `GRIMMORY_MCP_ENABLE_TOOLS`, otherwise they are missing from the tool list.
 
 - **grimmory_update_read_status** - Change a book's status
   - Status options:

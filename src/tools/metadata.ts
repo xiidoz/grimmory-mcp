@@ -55,8 +55,8 @@ const MANAGE_FILE_NOTE =
   'Refused while "Auto-Move Files on Metadata Update" or "Write Metadata to CBX" is on: Grimmory would move or ' +
   'convert files, and in Grimmory v3.6.0 this change fails halfway on .cbr and .cb7 comics.';
 const LOCK_NOTE =
-  'Grimmory would overwrite locked fields on this route, so this tool refuses fields that are locked; unlock them ' +
-  'first with grimmory_toggle_field_locks if the change is wanted.';
+  'Grimmory lets edits change locked fields (its locks only stop its own automatic updates), but this tool refuses ' +
+  'locked fields; unlock them first with grimmory_toggle_field_locks if the change is wanted.';
 
 /** Input names whose lock has another name. */
 const LOCK_NAME: Record<string, string> = { genres: 'categories' };
@@ -273,7 +273,7 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
         return formatter.formatError('Give at least one field to set or one entry in clear.');
       }
 
-      // Grimmory checks neither library access nor locks on this route, so read each book first.
+      // Read each book first: refuse IDs that are missing or not visible, and locked fields.
       const touched = [...new Set([...setFields, ...args.clear])];
       const { books, missing, failed } = await readBooks(args.bookIds, extra.signal);
       if (failed) return failure(formatter, failed);

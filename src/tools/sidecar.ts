@@ -28,7 +28,7 @@ const SIDECAR_SETTING = '"Enable Sidecar JSON", under "Sidecar JSON Files" in th
 export function registerSidecarTools(server: ToolServer, client: GrimmoryClient, formatter: ResponseFormatter): void {
   const bookHints = (bookId: number) => ({ notFound: `No book with ID ${bookId}, or it has no sidecar file` });
 
-  /** Grimmory does not check library access for the library-wide routes; this server does. */
+  /** Read the library first, so a library-wide run names it and refuses one the account cannot see. */
   const checkLibrary = async (libraryId: number, signal: AbortSignal) => {
     const library = await client.get<Library>(apiPath`libraries/${libraryId}`, undefined, { signal });
     if (library.success) return { ok: true as const, name: library.data?.name ?? `Library ${libraryId}` };

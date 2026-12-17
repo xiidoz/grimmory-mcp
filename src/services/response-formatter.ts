@@ -202,30 +202,29 @@ export class ResponseFormatter {
 
   /**
    * Format a list, dropping items from the end when the output would be too
-   * long, and saying how many were left out.
+   * long, and saying how many were left out. When not even the first item
+   * fits, it is shown shortened rather than not at all.
    */
   list<T>(items: T[], format: ResponseFormat, options: ListOptions<T>): FormattedResponse {
     const total = items.length;
     const toJson = options.json ?? ((item: T) => item);
 
     if (format === 'json') {
-      const text = fitItems(
-        total,
-        (count) => {
-          const body: Record<string, unknown> = { content: items.slice(0, count).map(toJson) };
-          if (options.page) {
-            body.page = options.page;
-            body.hasNext = options.page.number + 1 < options.page.totalPages;
-          }
-          if (count < total) {
-            body.omitted = total - count;
-            body.omittedNote = 'Output limit reached: ask for a smaller page size to see these items.';
-          }
-          if (options.note) body.note = options.note;
-          return fitJson(body, Number.MAX_SAFE_INTEGER);
-        },
-        this.limit,
-      );
+      const build = (count: number, limit = Number.MAX_SAFE_INTEGER) => {
+        const body: Record<string, unknown> = { content: items.slice(0, count).map(toJson) };
+        if (options.page) {
+          body.page = options.page;
+          body.hasNext = options.page.number + 1 < options.page.totalPages;
+        }
+        if (count < total) {
+          body.omitted = total - count;
+          body.omittedNote = 'Output limit reached: ask for a smaller page size to see these items.';
+        }
+        if (options.note) body.note = options.note;
+        return fitJson(body, limit);
+      };
+      const text =
+        total > 0 && build(1).length > this.limit ? build(1, this.limit) : fitItems(total, (count) => build(count), this.limit);
       return { content: [{ type: 'text', text }] };
     }
 
@@ -244,18 +243,19 @@ export class ResponseFormatter {
     }
 
     const blocks = items.map((item) => options.markdown(item));
-    const text = fitItems(
-      total,
-      (count) => {
-        const parts = [header.join('\n\n'), blocks.slice(0, count).join('\n')];
-        if (count < total) {
-          parts.push(`… ${total - count} more not shown (output limit). Ask for a smaller page size to see them.`);
-        }
-        return parts.join('\n\n');
-      },
-      this.limit,
-    );
-    return { content: [{ type: 'text', text }] };
+    const build = (count: number) => {
+      const parts = [header.join('\n\n'), blocks.slice(0, count).join('\n')];
+      if (count < total) {
+        parts.push(`… ${total - count} more not shown (output limit). Ask for a smaller page size to see them.`);
+      }
+      return parts.join('\n\n');
+    };
+    const tooLong = build(1).length - this.limit;
+    if (tooLong > 0) {
+      blocks[0] = truncateText(blocks[0]!, Math.max(0, blocks[0]!.length - tooLong));
+      return { content: [{ type: 'text', text: truncateText(build(1), this.limit) }] };
+    }
+    return { content: [{ type: 'text', text: fitItems(total, build, this.limit) }] };
   }
 
   // -- books -----------------------------------------------------------------

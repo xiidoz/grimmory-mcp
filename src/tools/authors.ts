@@ -21,10 +21,12 @@ import {
   UpdateAuthorInputSchema,
 } from '../schemas/index.js';
 import type { AuthorDetails, AuthorSearchResult, AuthorSummary, BrowsePage, CoverImage } from '../types.js';
+import { MAX_TIMEOUT_MS } from '../constants.js';
 import { mapWithLimit } from '../utils.js';
 import { sortParam } from './books.js';
 import {
   asArray,
+  cutShortNote,
   failure,
   READ_ONLY,
   READ_ONLY_EXTERNAL,
@@ -71,7 +73,7 @@ export function registerAuthorTools(server: ToolServer, client: GrimmoryClient, 
     let failed: Extract<ApiResponse<AuthorDetails>, { success: false }> | undefined;
     reads.forEach((read, index) => {
       if (read.success) found.push({ ...read.data, id: read.data?.id ?? authorIds[index] });
-      else if (read.status === 404 || read.status === 403) missing.push(authorIds[index]);
+      else if (read.kind === 'http' && (read.status === 404 || read.status === 403)) missing.push(authorIds[index]);
       else failed ??= read;
     });
     return { found, missing, failed };
@@ -344,10 +346,10 @@ export function registerAuthorTools(server: ToolServer, client: GrimmoryClient, 
         { signal: extra.signal },
       );
       if (!result.success) return failure(formatter, result, notFound(args.authorId));
-      const { events, complete, malformed } = result.data;
+      const { events, malformed } = result.data;
       const images = events.filter((image) => image.url);
       const notes = [
-        complete ? undefined : 'The search was cut short by the time limit; these are the images received so far.',
+        cutShortNote(result.data, 'images'),
         malformed > 0 ? `${malformed} unreadable result(s) were skipped.` : undefined,
       ].filter(Boolean);
       return formatter.list(images, args.response_format, {
@@ -437,13 +439,13 @@ export function registerAuthorTools(server: ToolServer, client: GrimmoryClient, 
     },
     async (args, extra) => {
       // Grimmory matches one author after another with a short pause, so allow time per author.
-      const timeoutMs = client.config.longTimeoutMs + args.authorIds.length * 3000;
+      const timeoutMs = Math.min(MAX_TIMEOUT_MS, client.config.longTimeoutMs + args.authorIds.length * 3000);
       const result = await client.ssePost<AuthorSummary>('authors/auto-match', args.authorIds, {
         signal: extra.signal,
         timeoutMs,
       });
       if (!result.success) return failure(formatter, result);
-      const { events, complete, malformed } = result.data;
+      const { events, complete, endedBy, malformed } = result.data;
       const matched = events.filter((event) => event.id != null);
       const matchedIds = new Set(matched.map((event) => event.id));
       const unmatched = args.authorIds.filter((id) => !matchedIds.has(id));
@@ -454,7 +456,7 @@ export function registerAuthorTools(server: ToolServer, client: GrimmoryClient, 
         ...(malformed > 0 ? { unreadableEvents: malformed } : {}),
         note: complete
           ? 'Authors in notMatched are unknown, had no result, or failed; Grimmory only logs the reason.'
-          : 'The stream ended early (time limit or cancellation). Grimmory may still be matching the authors in notMatched; check them before retrying.',
+          : `The stream ended early (${endedBy === 'error' ? 'the connection broke off' : 'time limit or cancellation'}). Grimmory may still be matching the authors in notMatched; check them before retrying.`,
       };
       return formatter.format(summary, args.response_format, {
         markdown: (s) =>

@@ -304,3 +304,61 @@ describe("event streams", () => {
     expect(result).toMatchObject({ success: false, kind: "html" });
   });
 });
+
+describe("refused sign-ins and shared sessions", () => {
+  it("does not try a refused password again for 15 minutes", async () => {
+    fake.on("POST", "/api/v1/auth/login", apiError(401, "Invalid credentials"));
+    const client = makeClient();
+    const now = vi.spyOn(Date, "now").mockReturnValue(1_000_000);
+    try {
+      const first = await client.get("libraries");
+      const second = await client.get("libraries");
+
+      expect(fake.requests.filter((r) => r.path === "/api/v1/auth/login")).toHaveLength(1);
+      if (!first.success) expect(first.error).toContain("waits 15 minutes");
+      expect(second).toMatchObject({ success: false, kind: "auth", status: 401 });
+      if (!second.success) expect(second.error).toContain("15 minute(s) at the earliest");
+
+      now.mockReturnValue(1_000_000 + 15 * 60_000);
+      await client.get("libraries");
+      expect(fake.requests.filter((r) => r.path === "/api/v1/auth/login")).toHaveLength(2);
+    } finally {
+      now.mockRestore();
+    }
+  });
+
+  it("explains a 403 at sign-in with OIDC-only sign-in, not with permissions", async () => {
+    fake.on("POST", "/api/v1/auth/login", apiError(403, "Local login is disabled. Use OIDC to sign in."));
+
+    const result = await makeClient().authenticate();
+
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error).toContain("only OIDC sign-in");
+      expect(result.error).not.toContain("lacks the permission");
+    }
+  });
+
+  it("a cancelled request does not cancel the sign-in another request waits for", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    fake.on("POST", "/api/v1/auth/login", (request) =>
+      new Promise<Response>((resolve, reject) => {
+        request.signal?.addEventListener("abort", () => reject(request.signal!.reason));
+        void gate.then(() => resolve(json({ accessToken: fakeJwt(), refreshToken: fakeJwt(86400) })));
+      }),
+    );
+    fake.on("GET", "/api/v1/libraries", []);
+    const client = makeClient();
+    const controller = new AbortController();
+
+    const cancelled = client.get("libraries", undefined, { signal: controller.signal });
+    const other = client.get("libraries");
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    controller.abort();
+    release();
+
+    expect(await cancelled).toMatchObject({ success: false, kind: "aborted" });
+    expect(await other).toMatchObject({ success: true });
+  });
+});

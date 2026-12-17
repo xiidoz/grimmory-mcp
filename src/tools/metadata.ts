@@ -33,6 +33,7 @@ import type {
 } from '../types.js';
 import {
   asArray,
+  cutShortNote,
   failure,
   fileChangeRefusal,
   READ_ONLY,
@@ -522,10 +523,10 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
         signal: extra.signal,
       });
       if (!result.success) return failure(formatter, result, { notFound: `No book with ID ${args.bookId}` });
-      const { events, complete, malformed } = result.data;
+      const { events, malformed } = result.data;
       const notes = [
         `Providers asked: ${providers.join(', ')}.`,
-        complete ? undefined : 'The search was cut short by the time limit; these are the results received so far.',
+        cutShortNote(result.data, 'results'),
         malformed > 0 ? `${malformed} unreadable result(s) were skipped.` : undefined,
       ].filter(Boolean);
       return formatter.formatMetadataList(events, args.response_format, `Provider results for book ${args.bookId}`, notes.join(' '));

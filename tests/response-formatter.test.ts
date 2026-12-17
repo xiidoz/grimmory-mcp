@@ -121,3 +121,18 @@ describe("size helpers", () => {
     expect(peak).toBe(2);
   });
 });
+
+describe("ResponseFormatter with one item that is too long", () => {
+  const small = new ResponseFormatter(600);
+  const items = [{ id: 1, text: "word ".repeat(400) }];
+
+  it("shows the item shortened instead of leaving it out", () => {
+    const markdown = text(small.list(items, "markdown", { title: "Items", markdown: (item) => `- ${item.id}: ${item.text}` }));
+    expect(markdown.length).toBeLessThanOrEqual(600);
+    expect(markdown).toContain("- 1: word");
+    expect(markdown).not.toMatch(/more not shown/);
+
+    const json = JSON.parse(text(small.list(items, "json", { title: "Items", markdown: () => "" })));
+    expect(json.content).toHaveLength(1);
+  });
+});

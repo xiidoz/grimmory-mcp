@@ -86,13 +86,7 @@ On Windows, write the path with forward slashes or doubled backslashes, for exam
 
 ### Docker
 
-Instead of Node.js, you can run the server in a container. No image is published yet: clone the repository as in [Installation](#installation), skip the npm steps, and build the image in the clone:
-
-```bash
-docker build -t grimmory-mcp .
-```
-
-The build needs BuildKit, Docker's default builder since Docker Engine 23 (with the buildx plugin, which Docker Desktop and Docker's own packages include). If the build stops with "failed to parse platform", BuildKit is off.
+Instead of Node.js, you can run the server in a container. The image `ghcr.io/xiidoz/grimmory-mcp` is built for amd64 and arm64. Its tag `edge` follows `main`, and `latest` will follow a release. Docker pulls the image the first time the client starts it.
 
 The client starts the container itself, with `-i` so that it can talk to the server over stdin and stdout. Never add `-t` (or `-it`): the client's stdin is a pipe, not a terminal, so Docker would refuse to start the container. `-e NAME` without a value hands the container the variable from the client's `env`, so the password does not appear in the command line:
 
@@ -101,7 +95,7 @@ The client starts the container itself, with `-i` so that it can talk to the ser
   "mcpServers": {
     "grimmory": {
       "command": "docker",
-      "args": ["run", "-i", "--rm", "-e", "GRIMMORY_URL", "-e", "GRIMMORY_USERNAME", "-e", "GRIMMORY_PASSWORD", "grimmory-mcp"],
+      "args": ["run", "-i", "--rm", "-e", "GRIMMORY_URL", "-e", "GRIMMORY_USERNAME", "-e", "GRIMMORY_PASSWORD", "ghcr.io/xiidoz/grimmory-mcp:edge"],
       "env": {
         "GRIMMORY_URL": "https://books.example.org",
         "GRIMMORY_USERNAME": "reader",
@@ -112,9 +106,17 @@ The client starts the container itself, with `-i` so that it can talk to the ser
 }
 ```
 
-With Claude Code, replace `-- node ...` at the end of the `claude mcp add` command above with `-- docker run -i --rm -e GRIMMORY_URL -e GRIMMORY_USERNAME -e GRIMMORY_PASSWORD grimmory-mcp`. Further variables, such as `GRIMMORY_MCP_ENABLE_TOOLS`, need both a value in the client's configuration and `-e NAME` in the `docker run` arguments.
+With Claude Code, replace `-- node ...` at the end of the `claude mcp add` command above with `-- docker run -i --rm -e GRIMMORY_URL -e GRIMMORY_USERNAME -e GRIMMORY_PASSWORD ghcr.io/xiidoz/grimmory-mcp:edge`. Further variables, such as `GRIMMORY_MCP_ENABLE_TOOLS`, need both a value in the client's configuration and `-e NAME` in the `docker run` arguments.
 
 Inside the container, `localhost` is the container itself. If Grimmory runs on the same computer, use `http://host.docker.internal:<port>` with Docker Desktop. On Linux, add `--network host` to the `docker run` options, before the image name (in the JSON above: `"--network", "host"` after `"run"`).
+
+To build the image yourself, clone the repository as in [Installation](#installation), skip the npm steps, build it in the clone, and use `grimmory-mcp` in place of `ghcr.io/xiidoz/grimmory-mcp:edge` above:
+
+```bash
+docker build -t grimmory-mcp .
+```
+
+The build needs BuildKit, Docker's default builder since Docker Engine 23 (with the buildx plugin, which Docker Desktop and Docker's own packages include). If the build stops with "failed to parse platform", BuildKit is off.
 
 ## Permissions
 

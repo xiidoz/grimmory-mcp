@@ -117,8 +117,8 @@ Outside the repository files:
 
 - The rule for `main` is a ruleset under Settings, Rules: a pull request is required, and so are the status checks "CI passed" and "Conventional Commits" together with "Require branches to be up to date before merging". Nobody is exempt from it.
 - Under Settings, Actions, General, "Allow GitHub Actions to create and approve pull requests" has to be switched on, or release-please cannot open its pull request.
-- The first push of the image creates the package `grimmory-mcp` on ghcr.io as private. Make it public once, under its Package settings, Change visibility; a public package cannot be made private again.
-- Dependabot version updates are switched on under Settings, Advanced Security. Its pull requests follow the commit message convention (`.github/dependabot.yml`).
+- The image's package `grimmory-mcp` on ghcr.io took the visibility of the repository when it was first pushed: it is public, and anyone can pull it without signing in.
+- Dependabot alerts and security updates are switched on under Settings, Advanced Security. Version updates need no switch there: `.github/dependabot.yml` turns them on and sets their commit messages.
 
 ## Reporting bugs
 

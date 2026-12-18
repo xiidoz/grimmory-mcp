@@ -35,11 +35,11 @@ interface Route {
   handler: Handler;
 }
 
-/** A JWT whose payload expires in an hour. */
-export function fakeJwt(expiresInSeconds = 3600): string {
+/** A JWT for `subject` (Grimmory puts the username there) whose payload expires in an hour. */
+export function fakeJwt(expiresInSeconds = 3600, subject = "reader"): string {
   const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
   const exp = Math.floor(Date.now() / 1000) + expiresInSeconds;
-  return `${encode({ alg: "HS256", typ: "JWT" })}.${encode({ sub: "1", exp })}.signature`;
+  return `${encode({ alg: "HS256", typ: "JWT" })}.${encode({ sub: subject, exp })}.signature`;
 }
 
 export function json(body: unknown, status = 200): Response {
@@ -177,20 +177,30 @@ export interface Harness {
  *
  * @param options.readOnly  leave only the read tools on (GRIMMORY_MCP_READ_ONLY).
  * @param options.disable  tools to turn off by full name (GRIMMORY_MCP_DISABLE_TOOLS).
+ * @param options.client  a client of the test's own.
  */
 export async function createHarness(
-  options: { readOnly?: boolean; disable?: string[]; timeoutMs?: number; longTimeoutMs?: number } = {},
+  options: {
+    readOnly?: boolean;
+    disable?: string[];
+    timeoutMs?: number;
+    longTimeoutMs?: number;
+    /** A client of the test's own, in place of one signed in as "reader". */
+    client?: GrimmoryClient;
+  } = {},
 ): Promise<Harness> {
   const fake = new FakeGrimmory();
   vi.stubGlobal("fetch", fake.fetch);
 
-  const client = new GrimmoryClient({
-    baseUrl: BASE_URL,
-    username: "reader",
-    password: "secret",
-    timeoutMs: options.timeoutMs ?? 2000,
-    longTimeoutMs: options.longTimeoutMs ?? 2000,
-  });
+  const client =
+    options.client ??
+    new GrimmoryClient({
+      baseUrl: BASE_URL,
+      username: "reader",
+      password: "secret",
+      timeoutMs: options.timeoutMs ?? 2000,
+      longTimeoutMs: options.longTimeoutMs ?? 2000,
+    });
   const { server } = createGrimmoryServer(client, {
     readOnly: options.readOnly,
     disabled: options.disable && new Set(options.disable),

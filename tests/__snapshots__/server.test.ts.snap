@@ -158,6 +158,12 @@ exports[`annotations > keeps the annotations stable 1`] = `
     true,
     false,
   ],
+  "grimmory_get_sign_in_status": [
+    true,
+    false,
+    true,
+    false,
+  ],
   "grimmory_get_similar_books": [
     true,
     false,

@@ -10,6 +10,7 @@ import {
   SIGN_IN_RETRY_MS,
   TESTED_GRIMMORY_VERSION,
 } from '../constants.js';
+import { readFileSync } from 'node:fs';
 import type { AuthResponse, ErrorBody } from '../types.js';
 import { logError, logInfo } from '../utils.js';
 
@@ -25,7 +26,8 @@ export type ApiErrorKind =
   | 'parse' // the body was not the JSON or event stream we expected
   | 'timeout' // our own time limit ended the request
   | 'aborted' // the MCP client cancelled the call
-  | 'network'; // fetch itself failed
+  | 'network' // fetch itself failed
+  | 'setup'; // the server's settings are wrong, so it sends no request
 
 /** Discriminated union for type-safe API responses. */
 export type ApiResponse<T> =
@@ -79,19 +81,32 @@ const ENV_URL = 'GRIMMORY_URL';
 const ENV_USERNAME = 'GRIMMORY_USERNAME';
 const ENV_EMAIL = 'GRIMMORY_EMAIL';
 const ENV_PASSWORD = 'GRIMMORY_PASSWORD';
+const ENV_PASSWORD_FILE = 'GRIMMORY_PASSWORD_FILE';
+const ENV_HEADERS = 'GRIMMORY_HEADERS';
+const ENV_HEADERS_FILE = 'GRIMMORY_HEADERS_FILE';
 const ENV_TIMEOUT = 'GRIMMORY_TIMEOUT_MS';
 const ENV_LONG_TIMEOUT = 'GRIMMORY_LONG_TIMEOUT_MS';
 
 export interface GrimmoryClientConfig {
   /** Base URL of Grimmory, without `/api/v1`. */
   baseUrl: string;
-  /** Grimmory username (not the e-mail address). */
-  username: string;
-  password: string;
+  /** Grimmory username (not the e-mail address). Needed with a password; a proxy that signs users in names its own. */
+  username?: string;
+  /** Without a password, the server signs in by the proxy in front of Grimmory, if Grimmory allows that. */
+  password?: string;
+  /** Where the password came from, for grimmory_get_sign_in_status. */
+  passwordSource?: 'environment' | 'file';
+  /** Headers for a proxy in front of Grimmory, sent with every request. */
+  headers?: Record<string, string>;
   /** Timeout of one ordinary request in milliseconds. */
   timeoutMs: number;
   /** Timeout of event streams and other long requests in milliseconds. */
   longTimeoutMs: number;
+  /**
+   * Why the settings cannot be used. The client then sends no request, and every call fails with this reason, so
+   * that the tools can tell the user what to fix.
+   */
+  problem?: string;
 }
 
 /** Thrown for configuration errors the server cannot recover from. */
@@ -142,22 +157,91 @@ function readPositiveInt(env: NodeJS.ProcessEnv, key: string, fallback: number):
   return value;
 }
 
+/** Headers this server sets itself, or that carry Grimmory's own token. */
+const OWN_HEADERS = new Set(['authorization', 'host', 'origin', 'content-type', 'content-length']);
+const HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
+/** What fetch accepts in a header value: Latin-1 without control characters other than tab. */
+const HEADER_VALUE = /^[\t\x20-\x7e\x80-\xff]*$/;
+
+/**
+ * Read headers for a proxy in front of Grimmory: one per line, `Name: value`, as `curl -H` takes them. Empty lines
+ * are skipped. Error messages name the line, never its value, which may be a secret.
+ */
+export function parseHeaders(text: string, source: string = ENV_HEADERS): Record<string, string> {
+  const headers: Record<string, string> = {};
+  const seen = new Set<string>();
+  text.split(/\r?\n/).forEach((raw, index) => {
+    const line = raw.trim();
+    if (!line) return;
+    const where = `${source}, line ${index + 1}`;
+    const colon = line.indexOf(':');
+    const name = colon > 0 ? line.slice(0, colon).trim() : '';
+    if (!HEADER_NAME.test(name)) {
+      throw new ConfigurationError(`${where}: write each header as "Name: value".`);
+    }
+    const value = line.slice(colon + 1).trim();
+    const key = name.toLowerCase();
+    if (key === 'authorization') {
+      throw new ConfigurationError(
+        `${source} must not set Authorization: it carries Grimmory's own token. A proxy that needs credentials of ` +
+          'its own has to take them in another header, such as Proxy-Authorization.',
+      );
+    }
+    if (OWN_HEADERS.has(key)) throw new ConfigurationError(`${source} must not set ${name}: this server sets it itself.`);
+    if (seen.has(key)) throw new ConfigurationError(`${source} sets ${name} twice.`);
+    if (!value) throw new ConfigurationError(`${where}: ${name} has no value.`);
+    if (!HEADER_VALUE.test(value)) {
+      throw new ConfigurationError(`${where}: the value of ${name} holds characters that a header cannot carry.`);
+    }
+    seen.add(key);
+    headers[name] = value;
+  });
+  return headers;
+}
+
+/** The text of the file an environment variable names, such as a Docker secret. */
+function readSettingFile(key: string, path: string): string {
+  try {
+    return readFileSync(path, 'utf8').replace(/^\uFEFF/, '');
+  } catch (error) {
+    const code = (error as { code?: unknown }).code;
+    throw new ConfigurationError(`${key} names a file that cannot be read: ${path}${typeof code === 'string' ? ` (${code})` : ''}.`);
+  }
+}
+
+/** A setting given directly or as a file, such as GRIMMORY_PASSWORD and GRIMMORY_PASSWORD_FILE. */
+function readValueOrFile(env: NodeJS.ProcessEnv, key: string, fileKey: string): { value: string; from: 'environment' | 'file' } | undefined {
+  const value = env[key] || undefined;
+  const file = env[fileKey]?.trim() || undefined;
+  if (value !== undefined && file !== undefined) throw new ConfigurationError(`Set ${key} or ${fileKey}, not both.`);
+  if (value !== undefined) return { value, from: 'environment' };
+  if (file !== undefined) return { value: readSettingFile(fileKey, file), from: 'file' };
+  return undefined;
+}
+
 /**
  * Read the client configuration from environment variables.
  *
  * `GRIMMORY_USERNAME` is the Grimmory username. `GRIMMORY_EMAIL` is accepted
- * as a deprecated alias: Grimmory signs in by username only.
+ * as a deprecated alias: Grimmory signs in by username only. Without a password, the client signs in by the proxy
+ * in front of Grimmory, if Grimmory allows that.
  */
 export function readClientConfig(env: NodeJS.ProcessEnv = process.env): GrimmoryClientConfig {
-  const url = env[ENV_URL];
+  const url = env[ENV_URL]?.trim() || undefined;
   const username = env[ENV_USERNAME]?.trim() || undefined;
   const email = env[ENV_EMAIL]?.trim() || undefined;
-  const password = env[ENV_PASSWORD];
+  const passwordSetting = readValueOrFile(env, ENV_PASSWORD, ENV_PASSWORD_FILE);
+  // A file usually ends with a line break that is not part of the password.
+  const password = passwordSetting?.from === 'file' ? passwordSetting.value.replace(/\r?\n$/, '') : passwordSetting?.value;
+  if (passwordSetting?.from === 'file' && !password) throw new ConfigurationError(`The file in ${ENV_PASSWORD_FILE} is empty.`);
+  const headersSetting = readValueOrFile(env, ENV_HEADERS, ENV_HEADERS_FILE);
+  const headers = headersSetting
+    ? parseHeaders(headersSetting.value, headersSetting.from === 'file' ? `The file in ${ENV_HEADERS_FILE}` : ENV_HEADERS)
+    : {};
 
   const missing: string[] = [];
   if (!url) missing.push(ENV_URL);
-  if (!username && !email) missing.push(ENV_USERNAME);
-  if (!password) missing.push(ENV_PASSWORD);
+  if (password !== undefined && !username && !email) missing.push(ENV_USERNAME);
   if (missing.length > 0) {
     throw new ConfigurationError(
       `Missing required environment variables: ${missing.join(', ')}. ` +
@@ -176,8 +260,9 @@ export function readClientConfig(env: NodeJS.ProcessEnv = process.env): Grimmory
 
   return {
     baseUrl: normaliseBaseUrl(url!),
-    username: (username ?? email)!,
-    password: password!,
+    ...(username ?? email ? { username: (username ?? email)! } : {}),
+    ...(passwordSetting ? { password: password!, passwordSource: passwordSetting.from } : {}),
+    headers,
     timeoutMs: readPositiveInt(env, ENV_TIMEOUT, DEFAULT_TIMEOUT_MS),
     longTimeoutMs: readPositiveInt(env, ENV_LONG_TIMEOUT, DEFAULT_LONG_TIMEOUT_MS),
   };
@@ -216,6 +301,8 @@ export function apiPath(strings: TemplateStringsArray, ...values: Array<string |
 
 interface DecodedToken {
   exp: number;
+  /** Grimmory puts the username here. */
+  sub?: string;
   [key: string]: unknown;
 }
 
@@ -291,10 +378,40 @@ function isCancelledBody(data: unknown): boolean {
 }
 
 class AuthError extends Error {
-  constructor(message: string, readonly status?: number) {
+  constructor(
+    message: string,
+    readonly status?: number,
+    readonly kind: 'auth' | 'setup' = 'auth',
+  ) {
     super(message);
     this.name = 'AuthError';
   }
+}
+
+/** How the server signs in: with a password from the environment or a file, or by the proxy in front of Grimmory. */
+export type SignInMethod = 'password' | 'password-file' | 'proxy';
+
+/** What grimmory_get_sign_in_status reports. Holds no token and no password. */
+export interface SignInStatus {
+  /** Grimmory's address, or undefined when the settings are wrong. */
+  url?: string;
+  /** Why the settings cannot be used; nothing is sent to Grimmory then. */
+  problem?: string;
+  method?: SignInMethod;
+  /** The username in the settings. */
+  username?: string;
+  /** The account the current session belongs to, as Grimmory named it in the token. */
+  signedInAs?: string;
+  /** When the access token ends, as an ISO time; the server renews it before then. */
+  accessTokenExpires?: string;
+  /** When the session ends unless it is used: the refresh token's end, as an ISO time. */
+  sessionExpires?: string;
+  /** The last sign-in or refresh. */
+  last?: { what: 'sign-in' | 'refresh'; at: string; ok: boolean; error?: string };
+  /** After a refused password: the earliest time the server tries again, as an ISO time. */
+  retryAfter?: string;
+  /** The names of the proxy headers sent with every request; never their values. */
+  proxyHeaders: string[];
 }
 
 // ---------------------------------------------------------------------------
@@ -315,18 +432,51 @@ export class GrimmoryClient {
   private refreshMutex: Promise<void> | null = null;
   /** A sign-in Grimmory refused, kept so that the server does not lock the account by trying again and again. */
   private refusedSignIn: { until: number; error: string; status: number } | null = null;
+  /** The last sign-in or refresh, for grimmory_get_sign_in_status. */
+  private lastAttempt: { what: 'sign-in' | 'refresh'; at: number; ok: boolean; error?: string } | null = null;
 
+  /**
+   * Without a configuration, or with one that lacks the address, the client reads the environment variables and
+   * throws a ConfigurationError when they are wrong. GrimmoryClient.unusable makes a client that reports a problem
+   * instead.
+   */
   constructor(config?: Partial<GrimmoryClientConfig>) {
-    const base = config?.baseUrl && config.username && config.password
-      ? {
-          timeoutMs: DEFAULT_TIMEOUT_MS,
-          longTimeoutMs: DEFAULT_LONG_TIMEOUT_MS,
-          ...config,
-          baseUrl: normaliseBaseUrl(config.baseUrl),
-        } as GrimmoryClientConfig
+    const defaults = { timeoutMs: DEFAULT_TIMEOUT_MS, longTimeoutMs: DEFAULT_LONG_TIMEOUT_MS, headers: {} };
+    if (config?.problem !== undefined) {
+      this.config = { baseUrl: '', ...defaults, ...config };
+      return;
+    }
+    this.config = config?.baseUrl
+      ? { ...defaults, ...config, baseUrl: normaliseBaseUrl(config.baseUrl) }
       : { ...readClientConfig(), ...config };
-    this.config = base;
     logInfo(`Client configured for ${this.config.baseUrl}`);
+  }
+
+  /**
+   * A client for settings that cannot be used: it sends nothing, and every call fails with `problem`, so that the
+   * server can start and its tools can say what to fix.
+   */
+  static unusable(problem: string): GrimmoryClient {
+    return new GrimmoryClient({ problem });
+  }
+
+  /** The error every call gets from a client whose settings cannot be used. */
+  private setupError(): string {
+    return (
+      `This server cannot reach Grimmory, because its settings are wrong: ${this.config.problem} ` +
+      "Fix them in the MCP client's configuration and restart the server."
+    );
+  }
+
+  /** How the client signs in. */
+  get method(): SignInMethod {
+    if (this.config.password === undefined) return 'proxy';
+    return this.config.passwordSource === 'file' ? 'password-file' : 'password';
+  }
+
+  /** Headers for the proxy in front of Grimmory, then these. */
+  private headers(extra: Record<string, string>): Record<string, string> {
+    return { ...this.config.headers, ...extra };
   }
 
   // -------------------------------------------------------------------------
@@ -337,6 +487,9 @@ export class GrimmoryClient {
    * Sign in with the username and password. Stores both tokens in memory.
    */
   async authenticate(signal?: AbortSignal): Promise<ApiResponse<void>> {
+    if (this.config.problem !== undefined) {
+      return { success: false, error: this.setupError(), isError: true, kind: 'setup' };
+    }
     const refused = this.refusedSignIn;
     if (refused && Date.now() < refused.until) {
       const minutes = Math.ceil((refused.until - Date.now()) / 60_000);
@@ -348,16 +501,23 @@ export class GrimmoryClient {
         status: refused.status,
       };
     }
+    const result = this.config.password === undefined ? await this.signInByProxy(signal) : await this.signInWithPassword(signal);
+    this.lastAttempt = { what: 'sign-in', at: Date.now(), ok: result.success, ...(result.success ? {} : { error: result.error }) };
+    return result;
+  }
 
+  /** Sign in with the username and password. */
+  private async signInWithPassword(signal?: AbortSignal): Promise<ApiResponse<void>> {
     const url = `${this.config.baseUrl}${API_BASE_PATH}/auth/login`;
-    logInfo(`Signing in to Grimmory as "${this.config.username}"...`);
+    const username = this.config.username ?? '';
+    logInfo(`Signing in to Grimmory as "${username}"...`);
 
     let response: Response;
     try {
       response = await fetch(url, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify({ username: this.config.username, password: this.config.password }),
+        headers: this.headers({ 'Content-Type': 'application/json', Accept: 'application/json' }),
+        body: JSON.stringify({ username, password: this.config.password }),
         signal: this.withTimeout(signal),
       });
     } catch (err) {
@@ -368,7 +528,7 @@ export class GrimmoryClient {
     if (!response.ok) {
       let message = `Sign-in failed (${response.status}): ${describeErrorBody(text) || response.statusText}`;
       if (!/[.!?]$/.test(message)) message += '.';
-      if (response.status === 401 && this.config.username.includes('@')) {
+      if (response.status === 401 && username.includes('@')) {
         message += ' Grimmory signs in with the username, not the e-mail address: set GRIMMORY_USERNAME to the username.';
       } else if (SIGN_IN_HINTS[response.status]) {
         message += ` ${SIGN_IN_HINTS[response.status]}`;
@@ -384,28 +544,127 @@ export class GrimmoryClient {
       return { success: false, error: message, isError: true, kind: 'auth', status: response.status };
     }
 
+    const accepted = this.acceptTokens(response, text);
+    if (accepted.success) this.refusedSignIn = null;
+    return accepted;
+  }
+
+  /**
+   * Sign in as the user the proxy in front of Grimmory names in its headers, with Grimmory's remote authentication.
+   * Used when no password is set.
+   */
+  private async signInByProxy(signal?: AbortSignal): Promise<ApiResponse<void>> {
+    const noPassword = `No password is set (${ENV_PASSWORD} or ${ENV_PASSWORD_FILE})`;
+    let settings: Response;
+    try {
+      settings = await fetch(`${this.config.baseUrl}${API_BASE_PATH}/public-settings`, {
+        headers: this.headers({ Accept: 'application/json' }),
+        signal: this.withTimeout(signal),
+      });
+    } catch (err) {
+      return this.failure(err, 'GET', 'public-settings');
+    }
+    const settingsText = await settings.text().catch(() => '');
+    let remoteAuthEnabled: unknown;
+    try {
+      remoteAuthEnabled = (JSON.parse(settingsText) as { remoteAuthEnabled?: unknown }).remoteAuthEnabled;
+    } catch {
+      remoteAuthEnabled = undefined;
+    }
+    if (!settings.ok || typeof remoteAuthEnabled !== 'boolean') {
+      const message =
+        `Sign-in failed: ${noPassword}, and Grimmory's public settings could not be read ` +
+        `(${settings.status}${isHtml(settings.headers.get('content-type'), settingsText) ? ', a web page' : ''}), ` +
+        `so this server cannot tell whether a proxy signs users in. Check ${ENV_URL}, or set ${ENV_USERNAME} and ${ENV_PASSWORD}.`;
+      logError(message);
+      return { success: false, error: message, isError: true, kind: 'auth', status: settings.status };
+    }
+    if (!remoteAuthEnabled) {
+      const message =
+        `Sign-in failed: ${noPassword}, and Grimmory does not let a proxy sign users in (its remote authentication ` +
+        `is off). Set ${ENV_USERNAME} and ${ENV_PASSWORD} in the MCP client's configuration.`;
+      logError(message);
+      return { success: false, error: message, isError: true, kind: 'auth' };
+    }
+
+    logInfo('Signing in to Grimmory by the proxy in front of it...');
+    let response: Response;
+    try {
+      response = await fetch(`${this.config.baseUrl}${API_BASE_PATH}/auth/remote`, {
+        headers: this.headers({ Accept: 'application/json' }),
+        signal: this.withTimeout(signal),
+      });
+    } catch (err) {
+      return this.failure(err, 'GET', 'auth/remote');
+    }
+    const text = await response.text().catch(() => '');
+    if (!response.ok) {
+      let message = `Sign-in by the proxy failed (${response.status}): ${describeErrorBody(text) || response.statusText}`;
+      if (!/[.!?]$/.test(message)) message += '.';
+      if (response.status === 400) {
+        message +=
+          ' The proxy in front of Grimmory named no user: check that it signs this server in, with the headers in ' +
+          `${ENV_HEADERS} if it needs credentials.`;
+      }
+      logError(message);
+      return { success: false, error: message, isError: true, kind: 'auth', status: response.status };
+    }
+    return this.acceptTokens(response, text);
+  }
+
+  /** Keep the tokens of a successful sign-in. */
+  private acceptTokens(response: Response, text: string): ApiResponse<void> {
+    const refuse = (error: string): ApiResponse<void> => {
+      logError(error);
+      return { success: false, error, isError: true, kind: 'auth', status: response.status };
+    };
     let data: AuthResponse;
     try {
       data = JSON.parse(text) as AuthResponse;
     } catch {
-      return {
-        success: false,
-        error: isHtml(response.headers.get('content-type'), text)
+      return refuse(
+        isHtml(response.headers.get('content-type'), text)
           ? `Sign-in failed: ${this.config.baseUrl} answered with a web page, not Grimmory's API. Check GRIMMORY_URL.`
           : 'Sign-in failed: Grimmory sent an unreadable answer.',
-        isError: true,
-        kind: 'auth',
-        status: response.status,
-      };
+      );
     }
-    if (!data?.accessToken) {
-      return { success: false, error: 'Sign-in failed: Grimmory sent no access token.', isError: true, kind: 'auth', status: response.status };
-    }
+    if (!data?.accessToken) return refuse('Sign-in failed: Grimmory sent no access token.');
     this.accessToken = data.accessToken;
     this.refreshToken = data.refreshToken ?? null;
-    this.refusedSignIn = null;
-    logInfo('Signed in successfully');
+    logInfo(`Signed in successfully as "${decodeJWTPayload(data.accessToken)?.sub ?? 'unknown'}"`);
     return { success: true, data: undefined, status: response.status };
+  }
+
+  /**
+   * How the client signs in and whether it works. Unless the settings are wrong or a refused password is waiting
+   * out its pause, it first signs in or renews the session if that is due, so that the answer is current.
+   */
+  async signInStatus(signal?: AbortSignal): Promise<SignInStatus> {
+    const paused = this.refusedSignIn !== null && Date.now() < this.refusedSignIn.until;
+    if (this.config.problem === undefined && !paused && isTokenExpired(this.accessToken)) {
+      await this.refreshOnce(signal).catch(() => undefined);
+    }
+    const proxyHeaders = Object.keys(this.config.headers ?? {});
+    if (this.config.problem !== undefined) return { problem: this.config.problem, proxyHeaders };
+    const access = this.accessToken ? decodeJWTPayload(this.accessToken) : null;
+    const refresh = this.refreshToken ? decodeJWTPayload(this.refreshToken) : null;
+    const valid = access !== null && !isTokenExpired(this.accessToken, 0);
+    const iso = (seconds: number | undefined) => (seconds ? new Date(seconds * 1000).toISOString() : undefined);
+    const last = this.lastAttempt;
+    const refused = this.refusedSignIn;
+    return {
+      url: this.config.baseUrl,
+      method: this.method,
+      ...(this.config.username ? { username: this.config.username } : {}),
+      ...(valid && access.sub ? { signedInAs: access.sub } : {}),
+      ...(valid ? { accessTokenExpires: iso(access.exp) } : {}),
+      ...(valid && refresh?.exp ? { sessionExpires: iso(refresh.exp) } : {}),
+      ...(last
+        ? { last: { what: last.what, at: new Date(last.at).toISOString(), ok: last.ok, ...(last.error ? { error: last.error } : {}) } }
+        : {}),
+      ...(refused && Date.now() < refused.until ? { retryAfter: new Date(refused.until).toISOString() } : {}),
+      proxyHeaders,
+    };
   }
 
   /**
@@ -420,7 +679,7 @@ export class GrimmoryClient {
       try {
         const response = await fetch(url, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          headers: this.headers({ 'Content-Type': 'application/json', Accept: 'application/json' }),
           body: JSON.stringify({ refreshToken: this.refreshToken }),
           signal: this.withTimeout(undefined),
         });
@@ -429,6 +688,7 @@ export class GrimmoryClient {
           if (data?.accessToken) {
             this.accessToken = data.accessToken;
             this.refreshToken = data.refreshToken ?? null;
+            this.lastAttempt = { what: 'refresh', at: Date.now(), ok: true };
             logInfo('Tokens refreshed successfully');
             return;
           }
@@ -443,7 +703,7 @@ export class GrimmoryClient {
     const result = await this.authenticate();
     if (!result.success) {
       this.accessToken = null;
-      throw new AuthError(result.error, result.status);
+      throw new AuthError(result.error, result.status, result.kind === 'setup' ? 'setup' : 'auth');
     }
   }
 
@@ -503,16 +763,16 @@ export class GrimmoryClient {
   }
 
   private authHeaders(extra: Record<string, string>): Record<string, string> {
-    return {
+    return this.headers({
       ...extra,
       ...(this.accessToken ? { Authorization: `Bearer ${this.accessToken}` } : {}),
-    };
+    });
   }
 
   /** Map a thrown error to a failed ApiResponse. */
   private failure<T>(err: unknown, method: string, path: string, signal?: AbortSignal): ApiResponse<T> {
     if (err instanceof AuthError) {
-      return { success: false, error: err.message, isError: true, kind: 'auth', ...(err.status ? { status: err.status } : {}) };
+      return { success: false, error: err.message, isError: true, kind: err.kind, ...(err.status ? { status: err.status } : {}) };
     }
     const name = err instanceof Error ? err.name : '';
     const write = method !== 'GET';

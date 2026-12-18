@@ -4,6 +4,9 @@
  *
  * Signs in to Grimmory and serves MCP over stdio. Everything this process logs goes to stderr: stdout carries the
  * protocol. Programs that embed the server import lib.ts instead.
+ *
+ * The server starts even when its settings are wrong or Grimmory refuses the sign-in: its tools then answer with the
+ * reason, which the assistant can pass on, while a client shows little more than a stopped server.
  */
 
 import { constants } from 'node:os';
@@ -12,7 +15,7 @@ import type { McpServer } from '@modelcontextprotocol/server';
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio';
 import { DISABLE_TOOLS_ENV, ENABLE_TOOLS_ENV, READ_ONLY_ENV, TESTED_GRIMMORY_VERSION } from './constants.js';
 import { createGrimmoryServer } from './server.js';
-import { ConfigurationError, GrimmoryClient } from './services/grimmory-client.js';
+import { ConfigurationError, GrimmoryClient, readClientConfig, type GrimmoryClientConfig } from './services/grimmory-client.js';
 import { parseReadOnly, parseToolNames } from './tools/common.js';
 import { logError, logInfo } from './utils.js';
 
@@ -71,18 +74,22 @@ async function main() {
   process.stderr.on('error', () => undefined);
   const input = watchStdin();
 
-  let client: GrimmoryClient;
-  let readOnly: boolean;
-  try {
-    client = new GrimmoryClient();
-    readOnly = parseReadOnly(process.env[READ_ONLY_ENV]);
-  } catch (error) {
-    if (error instanceof ConfigurationError) {
+  // Wrong settings do not end the server: every tool answers with them instead. A misspelt read-only switch leaves
+  // only the read tools listed.
+  const problems: string[] = [];
+  const setting = <T>(read: () => T, fallback: T): T => {
+    try {
+      return read();
+    } catch (error) {
+      if (!(error instanceof ConfigurationError)) throw error;
       logError(error.message);
-      process.exit(1);
+      problems.push(error.message);
+      return fallback;
     }
-    throw error;
-  }
+  };
+  const config = setting<GrimmoryClientConfig | undefined>(() => readClientConfig(), undefined);
+  const readOnly = setting(() => parseReadOnly(process.env[READ_ONLY_ENV]), true);
+  const client = config && problems.length === 0 ? new GrimmoryClient(config) : GrimmoryClient.unusable(problems.join(' '));
 
   const disabled = parseToolNames(process.env[DISABLE_TOOLS_ENV]);
   if (process.env[ENABLE_TOOLS_ENV]?.trim()) {
@@ -92,11 +99,13 @@ async function main() {
     );
   }
 
-  const authResult = await client.authenticate();
-  if (stopping) return;
-  if (!authResult.success) {
-    logError(authResult.error);
-    process.exit(1);
+  if (problems.length > 0) {
+    logInfo('The server starts anyway: every tool answers with the reason, until the settings are fixed and the server restarted.');
+  } else {
+    const authResult = await client.authenticate();
+    if (stopping) return;
+    // The client has logged why. A refused password waits out its pause; otherwise the next tool call tries again.
+    if (!authResult.success) logInfo('The server starts anyway: its tools answer with the reason until a sign-in works.');
   }
 
   const created = createGrimmoryServer(client, { readOnly, disabled });

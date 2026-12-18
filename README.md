@@ -1,6 +1,6 @@
 # Grimmory MCP Server
 
-A [Model Context Protocol (MCP)](https://modelcontextprotocol.io) server for [Grimmory](https://github.com/grimmory-tools/grimmory), the self-hosted book library. It lets AI assistants such as Claude read and manage a Grimmory library through 52 tools.
+A [Model Context Protocol (MCP)](https://modelcontextprotocol.io) server for [Grimmory](https://github.com/grimmory-tools/grimmory), the self-hosted book library. It lets AI assistants such as Claude read and manage a Grimmory library through 53 tools.
 
 This is a fork of [bannert1337/grimmory-mcp](https://github.com/bannert1337/grimmory-mcp), the original server by bannert1337, repaired and checked against Grimmory v3.6.0. Install it from this fork until the changes are available upstream.
 
@@ -8,9 +8,9 @@ Tested with **Grimmory v3.6.0**.
 
 ## Features
 
-- **52 tools** for books, libraries, shelves, authors, reading status, notes, reviews, metadata, sidecar files and statistics
+- **53 tools** for books, libraries, shelves, authors, reading status, notes, reviews, metadata, sidecar files and statistics
 - **Write tools are marked as such**, so clients that honour MCP tool annotations can ask before each change. Turn them all off with one setting, or single tools by name
-- **Signs in with username and password** and refreshes the session on its own
+- **Signs in with username and password, or through the proxy in front of Grimmory**, and refreshes the session on its own. Starts even when the sign-in fails, and says why in every tool's answer
 - **JSON or Markdown** output, kept within a size limit
 - **Stdio transport**, for Claude Code, Claude Desktop and other MCP clients
 
@@ -37,17 +37,22 @@ The server reads its settings from environment variables, which you set in your 
 | Variable | Required | Meaning |
 |---|---|---|
 | `GRIMMORY_URL` | yes | Address of your Grimmory, for example `https://books.example.org`. A trailing `/api/v1` is ignored. |
-| `GRIMMORY_USERNAME` | yes | Your Grimmory **username**. Grimmory does not sign in with the e-mail address. |
-| `GRIMMORY_PASSWORD` | yes | The account's password. |
+| `GRIMMORY_USERNAME` | with a password | Your Grimmory **username**. Grimmory does not sign in with the e-mail address. |
+| `GRIMMORY_PASSWORD` | see below | The account's password. |
+| `GRIMMORY_PASSWORD_FILE` | see below | A file that holds the password, such as a Docker secret, in place of `GRIMMORY_PASSWORD`. A line break at its end is not part of the password. |
+| `GRIMMORY_HEADERS` | no | Headers for a proxy in front of Grimmory, one per line as `Name: value`. See [A proxy in front of Grimmory](#a-proxy-in-front-of-grimmory). |
+| `GRIMMORY_HEADERS_FILE` | no | A file that holds these headers, in place of `GRIMMORY_HEADERS`. |
 | `GRIMMORY_EMAIL` | no | Old name of `GRIMMORY_USERNAME`; still read, but set it to the username. |
 | `GRIMMORY_TIMEOUT_MS` | no | How long to wait for Grimmory, in milliseconds. Default `30000`. |
 | `GRIMMORY_LONG_TIMEOUT_MS` | no | Limit for slow calls such as provider searches and library-wide jobs. Default `50000`. |
 | `GRIMMORY_MCP_READ_ONLY` | no | `true` turns off every tool that changes something, so that only reading tools remain. Default `false`. See [Turning tools off](#turning-tools-off). |
 | `GRIMMORY_MCP_DISABLE_TOOLS` | no | Tools to turn off, separated by commas, for example `delete_authors,delete_note`. The `grimmory_` prefix is optional. See [Turning tools off](#turning-tools-off). |
 
-Your MCP client keeps these values in its configuration file, the password included. Keep that file private.
+Set `GRIMMORY_PASSWORD` or `GRIMMORY_PASSWORD_FILE`, not both. Without either, the server asks the proxy in front of Grimmory to sign it in, which works only where Grimmory's remote authentication is on; see [A proxy in front of Grimmory](#a-proxy-in-front-of-grimmory).
 
-The server signs in to Grimmory when it starts, and exits with a message on stderr if it cannot.
+Your MCP client keeps these values in its configuration file, the password included. Keep that file private, or keep the password in a file of its own with `GRIMMORY_PASSWORD_FILE`.
+
+The server signs in to Grimmory when it starts. If a setting is wrong or the sign-in fails, it starts anyway and logs why on stderr: every tool then answers with the reason, and `grimmory_get_sign_in_status` shows how the server signs in and what went wrong. Fix a wrong setting in the client's configuration and restart the server. A sign-in that failed for another reason is tried again with the next tool call, but after a refused password not for 15 minutes, so that Grimmory does not block the account.
 
 ### Claude Code
 
@@ -109,6 +114,8 @@ The client starts the container itself, with `-i` so that it can talk to the ser
 
 With Claude Code, replace `-- node ...` at the end of the `claude mcp add` command above with `-- docker run -i --rm -e GRIMMORY_URL -e GRIMMORY_USERNAME -e GRIMMORY_PASSWORD ghcr.io/xiidoz/grimmory-mcp:edge`. Further variables, such as `GRIMMORY_MCP_READ_ONLY`, need both a value in the client's configuration and `-e NAME` in the `docker run` arguments.
 
+A file named in `GRIMMORY_PASSWORD_FILE` or `GRIMMORY_HEADERS_FILE` has to be inside the container: mount it, for example with `-v /path/to/password:/run/secrets/grimmory-password:ro`, and set `GRIMMORY_PASSWORD_FILE` to `/run/secrets/grimmory-password`. The server runs as user 1000, which must be able to read the file.
+
 Inside the container, `localhost` is the container itself. If Grimmory runs on the same computer, use `http://host.docker.internal:<port>` with Docker Desktop. On Linux, add `--network host` to the `docker run` options, before the image name (in the JSON above: `"--network", "host"` after `"run"`).
 
 To build the image yourself, clone the repository as in [Installation](#installation), skip the npm steps, build it in the clone, and use `grimmory-mcp` in place of `ghcr.io/xiidoz/grimmory-mcp:edge` above:
@@ -119,13 +126,26 @@ docker build -t grimmory-mcp .
 
 The build needs BuildKit, Docker's default builder since Docker Engine 23 (with the buildx plugin, which Docker Desktop and Docker's own packages include). If the build stops with "failed to parse platform", BuildKit is off.
 
+### A proxy in front of Grimmory
+
+Some proxies in front of Grimmory, such as an access gateway, let a request through only with credentials of their own. `GRIMMORY_HEADERS` sends headers with every request to Grimmory, sign-in included: one per line, `Name: value`, as `curl -H` takes them. Put them in a file and use `GRIMMORY_HEADERS_FILE` to keep them out of the client's configuration. The server refuses `Authorization`, which carries Grimmory's own token, and the headers it sets itself: `Host`, `Origin`, `Content-Type` and `Content-Length`. It shows the names of the headers it sends, never their values.
+
+Where Grimmory's remote authentication is on (`REMOTE_AUTH_ENABLED=true` in Grimmory's environment), the proxy names the user, and Grimmory signs in whoever it names. Leave out the password then: the server asks Grimmory's public settings whether remote authentication is on, and signs in by the proxy if it is. A password, if set, is used instead.
+
+What the proxies' documentation says about programs:
+
+- **Cloudflare Access**: a service token in `CF-Access-Client-Id` and `CF-Access-Client-Secret`. It identifies the token, not a user, so set the password too.
+- **Authelia**: `Proxy-Authorization: Basic …`, with the user's name and password in Base64, once Authelia's `HeaderProxyAuthorization` strategy is switched on. Authelia then names the user in `Remote-User`, so with remote authentication on, no Grimmory password is needed.
+- **Tailscale Serve** needs no header: it names the user of the device in `Tailscale-User-Login`, which Grimmory's `REMOTE_AUTH_HEADER_USER` can point to.
+- **authentik** and **oauth2-proxy** take a program's credentials only in `Authorization`, which Grimmory's own token needs, so this server cannot pass them.
+
 ## Permissions
 
 What an account may do is set in Grimmory under user management. The server can only do what the account is allowed to do; Grimmory refuses the rest, and the tool says which permission is missing. Admins have every permission.
 
 | Grimmory permission | Tools it unlocks |
 |---|---|
-| none (any account) | Every reading tool for books, libraries, shelves, authors, notes, reviews, the notebook, similar books, file metadata, ComicInfo, lock names and sidecar files; your own read status, rating and progress; your own notes |
+| none (any account) | `get_sign_in_status`; every reading tool for books, libraries, shelves, authors, notes, reviews, the notebook, similar books, file metadata, ComicInfo, lock names and sidecar files; your own read status, rating and progress; your own notes |
 | Edit Single Metadata | `update_author`, `search_author_metadata`, `match_author`, `quick_match_author`, `unmatch_authors`, `auto_match_authors`, `search_author_photos`, `set_author_photo_url`, `refresh_reviews`, `delete_review`, `delete_all_book_reviews`, `update_book_metadata`, `toggle_field_locks`, `prospective_metadata`, `export_sidecar`, `import_sidecar`, `bulk_export_sidecar`, `bulk_import_sidecar` |
 | Access Bulk Metadata Editor | `bulk_edit_metadata`, `consolidate_metadata`, `delete_metadata_values` |
 | Bulk Lock/Unlock Metadata | `toggle_all_locks` |
@@ -261,6 +281,12 @@ At start, the server logs on stderr how many tools it turned off, and which name
 | `grimmory_get_recommendations` | Old name of `grimmory_get_similar_books`; will be removed |
 | `grimmory_get_notebook` | Your highlights, notes and bookmarks from Grimmory's reader |
 
+### Sign-in
+
+| Tool | Description |
+|---|---|
+| `grimmory_get_sign_in_status` | How the server signs in to Grimmory, whether that works, and why not; never shows a password or token |
+
 ## Examples
 
 ```
@@ -274,7 +300,9 @@ At start, the server logs on stderr how many tools it turned off, and which name
 
 ## Troubleshooting
 
+- **Every tool answers with an error about the sign-in or the settings.** Ask for `grimmory_get_sign_in_status`: it shows how the server signs in, the last sign-in and why it failed. After fixing a setting, restart the server.
 - **"Sign-in failed (401)".** Check `GRIMMORY_USERNAME`: it must be the username, not the e-mail address. After 5 failed sign-ins, Grimmory blocks the username and your address for 15 minutes.
+- **"Sign-in by the proxy failed".** The server has no password, so it asked the proxy in front of Grimmory to sign it in. Set `GRIMMORY_USERNAME` and `GRIMMORY_PASSWORD`, or see [A proxy in front of Grimmory](#a-proxy-in-front-of-grimmory).
 - **"answered with its web page".** `GRIMMORY_URL` points somewhere other than Grimmory, or your Grimmory version lacks this route. The server is tested with v3.6.0.
 - **403 or "Access denied".** The account lacks the permission the tool names, or the library is not assigned to it.
 - **Single sign-on.** The server signs in with username and password only. If your Grimmory allows only OIDC sign-in, password sign-in works only for admin accounts.

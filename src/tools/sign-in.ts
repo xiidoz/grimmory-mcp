@@ -1,0 +1,70 @@
+// ============================================================================
+// Grimmory MCP Server — Sign-in status
+// ============================================================================
+
+import type { GrimmoryClient, SignInMethod, SignInStatus } from '../services/grimmory-client.js';
+import type { ResponseFormatter } from '../services/response-formatter.js';
+import { GetSignInStatusInputSchema } from '../schemas/index.js';
+import { READ_ONLY, type ToolServer } from './common.js';
+
+const METHODS: Record<SignInMethod, string> = {
+  password: 'the password in GRIMMORY_PASSWORD',
+  'password-file': 'the password in the file GRIMMORY_PASSWORD_FILE names',
+  proxy: 'the proxy in front of Grimmory, with Grimmory\'s remote authentication (no password is set)',
+};
+
+/** The status as markdown, for the user to read. */
+function describe(status: SignInStatus): string {
+  const lines = ['# Sign-in to Grimmory', ''];
+  if (status.problem !== undefined) {
+    lines.push(
+      `- **Settings:** wrong, so this server sends nothing to Grimmory: ${status.problem}`,
+      "- **To do:** fix the settings in the MCP client's configuration and restart the server.",
+    );
+    return lines.join('\n');
+  }
+  lines.push(`- **Grimmory:** ${status.url}`);
+  if (status.method) lines.push(`- **Signs in with:** ${METHODS[status.method]}`);
+  if (status.username) lines.push(`- **Username in the settings:** ${status.username}`);
+  if (status.signedInAs) {
+    lines.push(`- **Signed in as:** ${status.signedInAs}`);
+    if (status.accessTokenExpires) {
+      lines.push(`- **Access token:** until ${status.accessTokenExpires}; this server renews it before then.`);
+    }
+    if (status.sessionExpires) lines.push(`- **Session:** ends ${status.sessionExpires} unless it is used before then.`);
+  } else {
+    lines.push('- **Signed in:** no');
+  }
+  if (status.last) {
+    const what = status.last.what === 'refresh' ? 'Last renewal of the session' : 'Last sign-in';
+    lines.push(
+      status.last.ok
+        ? `- **${what}:** worked, ${status.last.at}`
+        : `- **${what}:** failed, ${status.last.at}: ${status.last.error ?? 'no reason given'}`,
+    );
+  }
+  if (status.retryAfter) lines.push(`- **Next try:** not before ${status.retryAfter}, so that Grimmory does not block the account.`);
+  lines.push(
+    `- **Proxy headers sent:** ${status.proxyHeaders.length > 0 ? status.proxyHeaders.join(', ') : 'none'}`,
+  );
+  return lines.join('\n');
+}
+
+export function registerSignInTools(server: ToolServer, client: GrimmoryClient, formatter: ResponseFormatter): void {
+  server.registerTool(
+    'grimmory_get_sign_in_status',
+    {
+      description:
+        'How this server signs in to Grimmory and whether that works: the address, the method, the account, how ' +
+        'long the session lasts, and why the last sign-in failed or the settings are wrong. Call it when other ' +
+        'tools report a sign-in or settings problem. Needs no Grimmory permission, and never shows a password or ' +
+        'token.',
+      inputSchema: GetSignInStatusInputSchema,
+      annotations: READ_ONLY,
+    },
+    async (args, ctx) => {
+      const status = await client.signInStatus(ctx.mcpReq.signal);
+      return formatter.format(status, args.response_format, { markdown: describe });
+    },
+  );
+}

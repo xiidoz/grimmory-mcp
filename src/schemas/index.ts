@@ -169,6 +169,12 @@ export const GetBookInputSchema = z
 
 export const ListLibrariesInputSchema = z.object({ response_format: ResponseFormatSchema }).strict();
 
+// ---------------------------------------------------------------------------
+// Sign-in
+// ---------------------------------------------------------------------------
+
+export const GetSignInStatusInputSchema = z.object({ response_format: ResponseFormatSchema }).strict();
+
 export const GetLibraryInputSchema = z
   .object({
     libraryId: idSchema('libraryId').describe('ID of the library'),

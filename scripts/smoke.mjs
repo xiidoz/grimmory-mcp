@@ -723,17 +723,51 @@ async function checkLeavingDuringToolCall() {
   });
 }
 
+/** Calls `name` without arguments and returns its text, which must be an error. */
+async function expectToolError(server, name) {
+  const result = await server.request('tools/call', { name, arguments: {} });
+  const text = (result?.content ?? []).map((part) => part.text ?? '').join('\n');
+  if (!result?.isError) throw new Error(`${name} answered without an error: ${excerpt(text)}`);
+  return text;
+}
+
+/** A refused sign-in does not end the server: its tools answer with the reason, and it does not sign in again. */
 async function checkRefusedSignIn() {
-  await withServer('refuse', async (server) => {
+  await withServer('refuse', async (server, fake) => {
     await check('sign-in refused (401)', async () => {
-      // stdin stays open: closing it would shut the server down instead.
-      const exit = await server.waitExit(REPLY_LIMIT_MS);
-      if (exit.code !== 1) throw new Error(`exited with ${describeExit(exit)}, not code 1`);
-      if (server.stdout) throw new Error(`wrote to stdout: ${excerpt(server.stdout)}`);
+      await server.request('initialize', INITIALIZE);
+      server.send({ jsonrpc: '2.0', method: 'notifications/initialized' });
+      const first = await expectToolError(server, 'grimmory_list_libraries');
+      if (!first.includes('Sign-in failed (401)')) throw new Error(`the tool does not give the reason: ${excerpt(first)}`);
+      const second = await expectToolError(server, 'grimmory_list_libraries');
+      if (!second.includes('at the earliest')) throw new Error(`the second call does not name the pause: ${excerpt(second)}`);
+      const logins = fake.requests.filter((r) => r.method === 'POST' && r.path === '/api/v1/auth/login').length;
+      if (logins !== 1) throw new Error(`${logins} sign-ins, not 1`);
       if (!server.stderr.includes('Sign-in failed (401)')) throw new Error('stderr does not give the reason');
-      return 'exit 1, nothing on stdout, the reason on stderr';
+      return 'the server stays up; its tools give the reason, and it signs in once';
     });
   });
+}
+
+/** Wrong settings do not end the server either: its tools name them, and it sends nothing. */
+async function checkWrongSettings() {
+  await withServer(
+    'accept',
+    async (server, fake) => {
+      await check('settings wrong (no GRIMMORY_URL)', async () => {
+        await server.request('initialize', INITIALIZE);
+        server.send({ jsonrpc: '2.0', method: 'notifications/initialized' });
+        const text = await expectToolError(server, 'grimmory_list_libraries');
+        if (!text.includes('GRIMMORY_URL')) throw new Error(`the tool does not name the setting: ${excerpt(text)}`);
+        if (fake.requests.length > 0) throw new Error(`the server sent ${fake.requests.length} request(s) to Grimmory`);
+        if (!server.stderr.includes('Missing required environment variables: GRIMMORY_URL')) {
+          throw new Error('stderr does not name the setting');
+        }
+        return 'the server stays up; its tools name the setting, and it sends nothing';
+      });
+    },
+    { GRIMMORY_URL: '' },
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -755,6 +789,7 @@ try {
   await checkLeavingDuringSignIn();
   await checkLeavingDuringToolCall();
   await checkRefusedSignIn();
+  await checkWrongSettings();
 } catch (error) {
   report('FAIL', 'smoke test', error instanceof Error ? (error.stack ?? error.message) : String(error));
   failed += 1;

@@ -159,7 +159,7 @@ for (const { number, text } of [...prose.filter(({ text }) => text.trim().starts
   for (const [, value] of text.matchAll(/\bfor example `([^`]+)`/gi)) checkDisableValue(`${README}:${number}`, value);
 }
 
-// The number of tools the README states: "52 tools".
+// The number of tools the README states, such as "53 tools".
 const expected = tools.registered.length;
 let stated = 0;
 for (const { number, text } of prose) {

@@ -24,7 +24,7 @@ const READ_ONLY = [
   "grimmory_search_author_photos", "grimmory_list_notes", "grimmory_list_reviews", "grimmory_lookup_isbn",
   "grimmory_batch_isbn_lookup", "grimmory_get_file_metadata", "grimmory_get_comic_info", "grimmory_get_lock_fields",
   "grimmory_prospective_metadata", "grimmory_get_stats", "grimmory_get_similar_books", "grimmory_get_recommendations",
-  "grimmory_get_notebook", "grimmory_get_sidecar", "grimmory_get_sidecar_status",
+  "grimmory_get_notebook", "grimmory_get_sidecar", "grimmory_get_sidecar_status", "grimmory_get_sign_in_status",
 ];
 
 async function listTools(harness: Harness) {
@@ -47,7 +47,7 @@ describe("turning tools off", () => {
 
     const names = (await listTools(h)).map((tool) => tool.name);
 
-    expect(names).toHaveLength(52);
+    expect(names).toHaveLength(53);
     expect(names).toContain("grimmory_delete_authors");
     expect(names).toContain("grimmory_update_book_metadata");
   });
@@ -65,7 +65,7 @@ describe("turning tools off", () => {
 
     const names = (await listTools(h)).map((tool) => tool.name);
 
-    expect(names).toHaveLength(50);
+    expect(names).toHaveLength(51);
     expect(names).not.toContain("grimmory_delete_authors");
     expect(names).not.toContain("grimmory_list_books");
     expect(names).toContain("grimmory_update_rating");
@@ -101,7 +101,7 @@ describe("annotations", () => {
     h = await createHarness();
     const tools = await listTools(h);
 
-    expect(tools).toHaveLength(52);
+    expect(tools).toHaveLength(53);
     expect(tools.filter((t) => t.annotations?.readOnlyHint === true).map((t) => t.name).sort()).toEqual([...READ_ONLY].sort());
     for (const tool of tools.filter((t) => !READ_ONLY.includes(t.name))) {
       expect(tool.annotations?.readOnlyHint, tool.name).toBe(false);

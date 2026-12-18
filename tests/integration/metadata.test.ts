@@ -3,7 +3,7 @@
 // ============================================================================
 
 import { afterAll, describe, expect, it } from "vitest";
-import { accounts, bookId, readManifest, storedMetadata, type ManifestBook } from "./helpers.js";
+import { accounts, bookId, changeSetting, readManifest, storedMetadata, type ManifestBook } from "./helpers.js";
 
 const as = accounts();
 afterAll(() => as.close());
@@ -121,6 +121,17 @@ describe("grimmory_lookup_isbn and grimmory_batch_isbn_lookup", () => {
 
     expect(result.isError).toBe(true);
     expect(result.text).toMatch(/isbn-lookup with 403/);
+
+    // The batch reports each ISBN, and stops at the first refusal.
+    const batch = await as.call("reader", "grimmory_batch_isbn_lookup", { isbns: [isbn13, "9780141439518"] });
+    expect(batch.isError, batch.text).toBe(false);
+    const { content, note } = batch.json<{
+      content: { isbn: string; found: boolean; error?: string }[];
+      note: string;
+    }>();
+    expect(content).toMatchObject([{ isbn: isbn13, found: false }]);
+    expect(content[0]!.error).toMatch(/isbn-lookup with 403/);
+    expect(note).toBe("Not looked up: 9780141439518.");
   });
 });
 
@@ -132,5 +143,24 @@ describe("grimmory_prospective_metadata", () => {
 
     expect(result.isError).toBe(true);
     expect(result.text).toBe("Error: No metadata provider is enabled in Grimmory.");
+  });
+
+  it("is refused without the Edit Single Metadata permission", async () => {
+    // With a provider on, the tool leaves the call to Grimmory, which refuses before it searches anything.
+    const restore = await changeSetting<Record<string, { enabled: boolean }>>(
+      "METADATA_PROVIDER_SETTINGS",
+      "metadataProviderSettings",
+      (settings) => ({ ...settings, openLibrary: { ...settings.openLibrary!, enabled: true } }),
+    );
+    try {
+      const result = await as.call("reader", "grimmory_prospective_metadata", {
+        bookId: bookId("Reading/Pride and Prejudice.epub"),
+      });
+
+      expect(result.isError).toBe(true);
+      expect(result.text).toMatch(/prospective with 403/);
+    } finally {
+      await restore();
+    }
   });
 });

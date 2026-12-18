@@ -81,12 +81,36 @@ jobs:
           push: false
           cache-from: type=gha
 
+  # The tools against a real Grimmory in Docker, as integration/compose.yaml pins it. Linux only: the runners for
+  # Windows run no Linux containers.
+  integration:
+    name: Integration tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - run: npm ci
+      - run: npm run test:integration
+      - name: Keep Grimmory's log
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: grimmory-log
+          path: integration/.run/grimmory.log
+          if-no-files-found: ignore
+
   # The one check that the rule protecting main asks for, so that it need not name the jobs above, which change
   # with the versions of Node.js. It runs also when one of them failed or was cancelled, and then fails itself: a
   # check that was skipped would count as passed.
   passed:
     name: CI passed
-    needs: [check, docker]
+    needs: [check, docker, integration]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     steps:

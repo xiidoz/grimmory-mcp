@@ -7,6 +7,9 @@
  *   node integration/run.mjs --keep    leave the instance running afterwards, for debugging
  *   node integration/run.mjs --down    remove an instance that --keep left running
  *
+ * GRIMMORY_IT_IMAGE runs the tests against another Grimmory image, given with its tag, such as
+ * ghcr.io/grimmory-tools/grimmory:nightly-20261218-7d7a74348: Grimmory has to report that tag as its version.
+ *
  * The seed's file, Grimmory's log and, with --keep, the copy of the test set stay in integration/.run/.
  */
 
@@ -20,7 +23,6 @@ const ROOT = join(HERE, '..');
 const RUN = join(HERE, '.run');
 const PROJECT = 'grimmory-mcp-it';
 const COMPOSE = ['compose', '--project-name', PROJECT, '--file', join(HERE, 'compose.yaml')];
-const EXPECTED_VERSION = 'v3.6.0';
 /** A fresh database takes Grimmory a minute or two to migrate; on a slow runner, longer. */
 const READY_TIMEOUT_MS = 5 * 60_000;
 
@@ -57,7 +59,18 @@ function runShown(command, args, env) {
   });
 }
 
-async function waitUntilReady(url) {
+/** The Grimmory image compose.yaml starts, and the version it has to report: the image's tag. */
+function grimmoryImage() {
+  const config = docker(['config', '--format', 'json'], { stdio: ['ignore', 'pipe', 'inherit'] });
+  if (config.status !== 0) throw new Error('docker compose config failed.');
+  const image = JSON.parse(config.stdout).services.grimmory.image;
+  const name = image.split('@')[0];
+  const version = name.slice(name.lastIndexOf('/') + 1).split(':')[1];
+  if (!version) throw new Error(`The Grimmory image ${image} has no tag, so the version it should report is unknown.`);
+  return { image, version };
+}
+
+async function waitUntilReady(url, expected) {
   const deadline = Date.now() + READY_TIMEOUT_MS;
   let last = '';
   while (Date.now() < deadline) {
@@ -66,7 +79,7 @@ async function waitUntilReady(url) {
       if (response.ok) {
         const body = await response.json();
         const version = body?.data?.version ?? body?.version;
-        if (version === EXPECTED_VERSION) return version;
+        if (version === expected) return;
         last = `version ${String(version)}`;
       } else {
         last = `HTTP ${response.status}`;
@@ -76,7 +89,7 @@ async function waitUntilReady(url) {
     }
     await new Promise((resolve) => setTimeout(resolve, 2_000));
   }
-  throw new Error(`Grimmory was not ready within ${READY_TIMEOUT_MS / 1000} s (last: ${last}); expected ${EXPECTED_VERSION}.`);
+  throw new Error(`Grimmory was not ready within ${READY_TIMEOUT_MS / 1000} s (last: ${last}); expected ${expected}.`);
 }
 
 async function main() {
@@ -86,6 +99,9 @@ async function main() {
     return 0;
   }
   if (!existsSync(join(ROOT, 'dist', 'index.js'))) throw new Error('dist/index.js is missing: run `npm run build` first.');
+
+  const grimmory = grimmoryImage();
+  console.log(`Grimmory image: ${grimmory.image}`);
 
   rmSync(RUN, { recursive: true, force: true });
   mkdirSync(RUN, { recursive: true });
@@ -103,7 +119,8 @@ async function main() {
     if (!port) throw new Error('Grimmory publishes no port.');
     const url = `http://${port.replace(/^0\.0\.0\.0:/, '127.0.0.1:')}`;
     console.log(`Grimmory: ${url}`);
-    console.log(`Grimmory ${await waitUntilReady(url)} is ready.`);
+    await waitUntilReady(url, grimmory.version);
+    console.log(`Grimmory ${grimmory.version} is ready.`);
 
     const seedFile = join(RUN, 'seed.json');
     const seeded = await runShown(process.execPath, ['--disable-warning=ExperimentalWarning', join(HERE, 'seed.ts'), url, seedFile], process.env);

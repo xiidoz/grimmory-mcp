@@ -71,7 +71,7 @@ The convention is checked twice. `npm ci` installs a git hook that rejects a mal
 - **One feature or fix per pull request,** on a branch named after it: `feat/series-tools`, `fix/shelf-id-check`, `docs/permissions`. Pull requests are squashed: the whole branch becomes one commit on `main`.
 - **The title becomes that commit's message and the line in the changelog.** It follows [the commit message convention](#commit-messages), and so do the commits of the branch.
 - **The description begins with the change:** what was wrong or missing, as a user met it, then what is different now. Say how it was tested, and whether against the fake Grimmory only or against a throwaway instance as well.
-- `npm run check` passes. CI runs it on Linux and Windows, with Node.js 24 and 26, and smoke-tests the Docker image.
+- `npm run check` passes. CI runs it on Linux and Windows, with Node.js 24 and 26, runs the integration tests and smoke-tests the Docker image.
 - A new or changed tool comes with tests against the fake Grimmory, and with the README's tool tables and the skills updated: `npm run check:docs` compares them with the tools the server registers.
 - `CHANGELOG.md` and the version in `package.json` are not edited by hand: release-please writes them.
 

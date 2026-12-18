@@ -4,8 +4,7 @@ name: grimmory-mcp-it
 
 services:
   mariadb:
-    # mariadb:11.4
-    image: mariadb@sha256:a106fece95d9c406df814614fb6c7922df0687a04b38810c794223e12758eca0
+    image: mariadb:11.4@sha256:a106fece95d9c406df814614fb6c7922df0687a04b38810c794223e12758eca0
     environment:
       # Reachable only from Grimmory's container: no port is published.
       MARIADB_ROOT_PASSWORD: grimmory-mcp-it
@@ -19,8 +18,9 @@ services:
       retries: 60
 
   grimmory:
-    # ghcr.io/grimmory-tools/grimmory:v3.6.0
-    image: ghcr.io/grimmory-tools/grimmory@sha256:d410bb532922f0487af68e3d8f120906411d746d4b6b8e0b7e7811783f286f77
+    # The Grimmory version the tests are written for. GRIMMORY_IT_IMAGE runs them against another one; run.mjs
+    # expects the version Grimmory reports to be the image's tag.
+    image: ${GRIMMORY_IT_IMAGE:-ghcr.io/grimmory-tools/grimmory:v3.6.0@sha256:d410bb532922f0487af68e3d8f120906411d746d4b6b8e0b7e7811783f286f77}
     depends_on:
       mariadb:
         condition: service_healthy

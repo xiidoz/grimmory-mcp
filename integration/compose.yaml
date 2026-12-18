@@ -1,0 +1,41 @@
+# The throwaway Grimmory the integration tests run against. integration/run.mjs starts it with a copy of the
+# test set and removes it afterwards; it is not meant for anything else.
+name: grimmory-mcp-it
+
+services:
+  mariadb:
+    # mariadb:11.4
+    image: mariadb@sha256:a106fece95d9c406df814614fb6c7922df0687a04b38810c794223e12758eca0
+    environment:
+      # Reachable only from Grimmory's container: no port is published.
+      MARIADB_ROOT_PASSWORD: grimmory-mcp-it
+      MARIADB_DATABASE: grimmory
+    command: [--innodb-flush-log-at-trx-commit=0, --innodb-doublewrite=0, --innodb-buffer-pool-size=256M]
+    tmpfs: [/var/lib/mysql]
+    healthcheck:
+      test: [CMD, healthcheck.sh, --connect, --innodb_initialized]
+      interval: 2s
+      timeout: 5s
+      retries: 60
+
+  grimmory:
+    # ghcr.io/grimmory-tools/grimmory:v3.6.0
+    image: ghcr.io/grimmory-tools/grimmory@sha256:d410bb532922f0487af68e3d8f120906411d746d4b6b8e0b7e7811783f286f77
+    depends_on:
+      mariadb:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: jdbc:mariadb://mariadb:3306/grimmory?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true
+      DATABASE_USERNAME: root
+      DATABASE_PASSWORD: grimmory-mcp-it
+      TZ: UTC
+      FORCE_DISABLE_OIDC: "true"
+      API_DOCS_ENABLED: "true"
+      # Grimmory runs as this user, so it can change the files of the copy; run.mjs passes the host's user on Linux.
+      USER_ID: ${GRIMMORY_IT_UID:-1000}
+      GROUP_ID: ${GRIMMORY_IT_GID:-1000}
+    volumes:
+      - ${GRIMMORY_IT_BOOKS:?run integration/run.mjs, which sets GRIMMORY_IT_BOOKS}:/books
+    tmpfs: [/app/data, /bookdrop]
+    ports:
+      - 127.0.0.1::6060

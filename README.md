@@ -284,19 +284,22 @@ At start, the server logs on stderr how many tools it turned off, and which name
 ## Development
 
 ```bash
-npm ci                 # install the locked dependencies
-npm run build          # build dist/
-npm run dev            # compile on change
-npm test               # run the tests
-npm run test:coverage  # run the tests and report coverage
-npm run typecheck      # type-check the source and the tests
-npm run lint           # lint with ESLint and typescript-eslint
-npm run smoke          # start the built server against a fake Grimmory
-npm run check:docs     # compare the README and the skills with the registered tools
-npm run check          # lint, typecheck, test:coverage, build, smoke and check:docs
+npm ci                    # install the locked dependencies
+npm run build             # build dist/
+npm run dev               # compile on change
+npm test                  # run the tests
+npm run test:coverage     # run the tests and report coverage
+npm run test:integration  # run the integration tests against a real Grimmory in Docker
+npm run typecheck         # type-check the source and the tests
+npm run lint              # lint with ESLint and typescript-eslint
+npm run smoke             # start the built server against a fake Grimmory
+npm run check:docs        # compare the README and the skills with the registered tools
+npm run check             # lint, typecheck, test:coverage, build, smoke and check:docs
 ```
 
 The tests replace `fetch` with a fake Grimmory, so they need no server. They check the method, path, query and body of every request. The smoke test starts `dist/index.js` against a small fake Grimmory on 127.0.0.1 and checks the protocol, the tool list, sign-in failure and shutdown. `SMOKE_IMAGE=grimmory-mcp npm run smoke` runs it against a Docker image instead; with Docker Desktop, also set `SMOKE_DOCKER_HOST=host.docker.internal`.
+
+The integration tests need Docker. `npm run test:integration` builds the server, starts Grimmory v3.6.0 and MariaDB with `integration/compose.yaml`, seeds them with two libraries and five accounts, and calls the tools through the built server as a client would. The libraries hold a fixed test set of public-domain books, committed under `integration/library/`: EPUBs from [Standard Ebooks](https://standardebooks.org), and comics, a PDF and audiobooks made by `integration/build-library.mjs`. The tests use a copy of it, and everything is removed afterwards; `npm run test:integration -- --keep` leaves the instance running, and `node integration/run.mjs --down` removes it.
 
 GitHub Actions runs `npm ci`, these checks and `npm pack --dry-run` on Linux and Windows with Node.js 24 and 26, and smoke-tests the Docker image.
 
@@ -314,6 +317,8 @@ src/
 │   └── response-formatter.ts  # JSON and Markdown output
 └── tools/                     # one file per tool group; common.ts holds what they share
 tests/                         # Vitest tests against a fake Grimmory
+tests/integration/             # Vitest tests against a real Grimmory
+integration/                   # the integration stack: compose file, test set, seed and runner
 scripts/                       # smoke test and documentation check
 ```
 

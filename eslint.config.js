@@ -11,7 +11,7 @@ export default defineConfig(
     extends: [tseslint.configs.recommendedTypeChecked],
     languageOptions: {
       parserOptions: {
-        // Covers src/, tests/ and vitest.config.ts.
+        // Covers src/, tests/, integration/ and the vitest configs.
         project: './tsconfig.test.json',
         tsconfigRootDir: import.meta.dirname,
       },

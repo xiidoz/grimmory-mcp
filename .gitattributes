@@ -1,1 +1,10 @@
 * text=auto eol=lf
+
+# The integration test set: book files are kept exactly as integration/build-library.mjs writes them.
+integration/library/**/*.epub binary
+integration/library/**/*.pdf binary
+integration/library/**/*.cbz binary
+integration/library/**/*.cb7 binary
+integration/library/**/*.cbr binary
+integration/library/**/*.m4b binary
+integration/library/**/*.mp3 binary

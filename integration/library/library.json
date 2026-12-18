@@ -1,0 +1,254 @@
+{
+  "comics": {
+    "little-nemo-1": {
+      "pages": 3,
+      "comicInfo": {
+        "Title": "Little Nemo in Slumberland",
+        "Series": "Little Nemo in Slumberland",
+        "Number": 1,
+        "Writer": "Winsor McCay",
+        "Penciller": "Winsor McCay",
+        "Publisher": "New York Herald",
+        "Genre": "Fantasy",
+        "Year": 1905,
+        "Month": 10,
+        "Day": 15,
+        "LanguageISO": "en",
+        "PageCount": 3
+      }
+    }
+  },
+  "books": [
+    {
+      "file": "Reading/Pride and Prejudice.epub",
+      "format": "epub",
+      "source": {
+        "standardEbooks": {
+          "repository": "jane-austen_pride-and-prejudice",
+          "commit": "91ffbebc833e7e4d06730afbb81a6024dc92e7cc"
+        }
+      }
+    },
+    {
+      "file": "Reading/The Sign of the Four.epub",
+      "format": "epub",
+      "source": {
+        "standardEbooks": {
+          "repository": "arthur-conan-doyle_the-sign-of-the-four",
+          "commit": "97386e1f494bed3c34278c7b43ce2c57d5ff3962"
+        }
+      }
+    },
+    {
+      "file": "Reading/The Hound of the Baskervilles.epub",
+      "format": "epub",
+      "source": {
+        "standardEbooks": {
+          "repository": "arthur-conan-doyle_the-hound-of-the-baskervilles",
+          "commit": "fee16ecc2adbcbcfcb877ce61002c9cf7d21b45b"
+        }
+      }
+    },
+    {
+      "file": "Reading/The Valley of Fear.epub",
+      "format": "epub",
+      "source": {
+        "standardEbooks": {
+          "repository": "arthur-conan-doyle_the-valley-of-fear",
+          "commit": "9062649721b7708f673e9f283a65b1cf8d052cb1"
+        }
+      }
+    },
+    {
+      "file": "Reading/The Communist Manifesto.epub",
+      "format": "epub",
+      "source": {
+        "standardEbooks": {
+          "repository": "karl-marx_friedrich-engels_the-communist-manifesto_samuel-moore",
+          "commit": "307b9ceb323cd47c057843585762837a4853aecc"
+        }
+      }
+    },
+    {
+      "file": "Reading/The Gambler.epub",
+      "format": "epub",
+      "source": {
+        "standardEbooks": {
+          "repository": "fyodor-dostoevsky_the-gambler_c-j-hogarth",
+          "commit": "620063a836773214839c59495a6e5835dc577d4a",
+          "edits": [
+            {
+              "op": "author",
+              "name": "Фёдор Достоевский",
+              "fileAs": "Достоевский, Фёдор"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "file": "Reading/Poetry - Wilfred Owen.epub",
+      "format": "epub",
+      "source": {
+        "standardEbooks": {
+          "repository": "wilfred-owen_poetry",
+          "commit": "00cbe37becb6504e677de6c33766a566f6eeec2a",
+          "edits": [
+            {
+              "op": "noLanguage"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "file": "Reading/Poetry - T. S. Eliot.epub",
+      "format": "epub",
+      "source": {
+        "standardEbooks": {
+          "repository": "t-s-eliot_poetry",
+          "commit": "e16f7ef73b834745b5a4a8a0bf6f4f4b130d5d7e"
+        }
+      }
+    },
+    {
+      "file": "Reading/Narrative of the Life of Frederick Douglass.epub",
+      "format": "epub",
+      "source": {
+        "standardEbooks": {
+          "repository": "frederick-douglass_narrative-of-the-life-of-frederick-douglass",
+          "commit": "c6d67391bc74e7d685d346da5289221f22dc1da2",
+          "edits": [
+            {
+              "op": "isbn",
+              "value": "978-0-00-000000-2"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "file": "Reading/The Raven.epub",
+      "format": "epub",
+      "source": {
+        "made": {
+          "kind": "epub",
+          "text": "the-raven",
+          "title": "The Raven",
+          "author": "Edgar Allan Poe",
+          "language": "en",
+          "date": "1845"
+        }
+      }
+    },
+    {
+      "file": "Reading/The Art of War.pdf",
+      "format": "pdf",
+      "source": {
+        "made": {
+          "kind": "pdf",
+          "text": "the-art-of-war",
+          "info": {
+            "Title": "The Art of War",
+            "Author": "Sun Tzu",
+            "Subject": "Military strategy",
+            "Keywords": "war, strategy"
+          }
+        }
+      }
+    },
+    {
+      "file": "Reading/Little Nemo in Slumberland 001.cbz",
+      "format": "cbz",
+      "source": {
+        "made": {
+          "kind": "comic",
+          "comic": "little-nemo-1"
+        }
+      }
+    },
+    {
+      "file": "Reading/A Christmas Carol.m4b",
+      "format": "m4b",
+      "source": {
+        "made": {
+          "kind": "audiobook",
+          "seconds": 10,
+          "tags": {
+            "title": "A Christmas Carol",
+            "artist": "Charles Dickens",
+            "album_artist": "Charles Dickens",
+            "album": "A Christmas Carol",
+            "genre": "Fiction",
+            "date": "1843"
+          },
+          "chapters": [
+            "Stave One",
+            "Stave Two",
+            "Stave Three",
+            "Stave Four",
+            "Stave Five"
+          ]
+        }
+      }
+    },
+    {
+      "file": "Workbench/Northanger Abbey.epub",
+      "format": "epub",
+      "source": {
+        "standardEbooks": {
+          "repository": "jane-austen_northanger-abbey",
+          "commit": "04dd8991635862573deae71bd05f6e8c0a06a720"
+        }
+      }
+    },
+    {
+      "file": "Workbench/Little Nemo in Slumberland 001.cbz",
+      "format": "cbz",
+      "source": {
+        "made": {
+          "kind": "comic",
+          "comic": "little-nemo-1"
+        }
+      }
+    },
+    {
+      "file": "Workbench/Little Nemo in Slumberland 001.cb7",
+      "format": "cb7",
+      "source": {
+        "made": {
+          "kind": "comic",
+          "comic": "little-nemo-1"
+        }
+      }
+    },
+    {
+      "file": "Workbench/Little Nemo in Slumberland 001.cbr",
+      "format": "cbr",
+      "source": {
+        "made": {
+          "kind": "comic",
+          "comic": "little-nemo-1"
+        }
+      }
+    },
+    {
+      "file": "Workbench/The Tell-Tale Heart.mp3",
+      "format": "mp3",
+      "source": {
+        "made": {
+          "kind": "audiobook",
+          "seconds": 6,
+          "tags": {
+            "title": "The Tell-Tale Heart",
+            "artist": "Edgar Allan Poe",
+            "album_artist": "Edgar Allan Poe",
+            "album": "The Tell-Tale Heart",
+            "genre": "Fiction",
+            "date": "1843"
+          }
+        }
+      }
+    }
+  ]
+}

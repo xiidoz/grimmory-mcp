@@ -100,7 +100,9 @@ function seriesLabel(metadata: BookMetadata | undefined): string | undefined {
 
 function fileLabel(file: BookFile | undefined): string | undefined {
   if (!file) return undefined;
-  const parts = [file.bookType, file.fileName, file.fileSizeKb != null ? `${file.fileSizeKb} KB` : undefined];
+  const folder = file.fileSubPath?.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+  const name = folder && file.fileName ? `${folder}/${file.fileName}` : file.fileName;
+  const parts = [file.bookType, name, file.fileSizeKb != null ? `${file.fileSizeKb} KB` : undefined];
   const text = parts.filter(Boolean).join(', ');
   return text || undefined;
 }

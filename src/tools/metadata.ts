@@ -33,27 +33,32 @@ import type {
 } from '../types.js';
 import {
   asArray,
+  AUTO_MOVE_NOTE,
+  checkFileSettings,
   cutShortNote,
   failure,
-  fileChangeRefusal,
+  fileMoves,
+  movesNote,
   READ_ONLY,
   READ_ONLY_EXTERNAL,
   RETRY_NOTE,
   type ToolServer,
+  unlistedMovesNote,
+  withNote,
   writeHints,
 } from './common.js';
 
 const EDIT_PERMISSION = 'Needs the "Edit Single Metadata" permission or admin.';
 const BULK_PERMISSION = 'Needs the "Access Bulk Metadata Editor" permission or admin.';
 const FILE_NOTE =
-  "Depending on Grimmory's settings, the change is also written into the book file and its sidecar file. Refused " +
-  'while "Auto-Move Files on Metadata Update" is on, and for .cbr and .cb7 comics while "Write Metadata to CBX" is ' +
-  'on: Grimmory would move or convert the file and could replace another file.';
+  "Depending on Grimmory's settings, the change is also written into the book file and its sidecar file. " +
+  `${AUTO_MOVE_NOTE} The answer lists every file that moved. Refused for .cbr and .cb7 comics while "Write ` +
+  'Metadata to CBX" is on: Grimmory would convert the file and could replace another file.';
 const MANAGE_FILE_NOTE =
   "Depending on Grimmory's settings, the change is also written into the book files, but not into sidecar files: " +
   'export those again with grimmory_bulk_export_sidecar, or a later sidecar import brings the old values back. ' +
-  'Refused while "Auto-Move Files on Metadata Update" or "Write Metadata to CBX" is on: Grimmory would move or ' +
-  'convert files, and in Grimmory v3.6.0 this change fails halfway on .cbr and .cb7 comics.';
+  `${AUTO_MOVE_NOTE} Refused while "Write Metadata to CBX" is on: in Grimmory v3.6.0 this change fails halfway on ` +
+  '.cbr and .cb7 comics.';
 const LOCK_NOTE =
   'Grimmory lets edits change locked fields (its locks only stop its own automatic updates), but this tool refuses ' +
   'locked fields; unlock them first with grimmory_toggle_field_locks if the change is wanted.';
@@ -181,8 +186,9 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
         );
       }
 
-      const refusal = await fileChangeRefusal(client, ctx.mcpReq.signal, [{ ...current.data, id: args.bookId }]);
-      if (refusal) return formatter.formatError(refusal);
+      const before = { ...current.data, id: args.bookId };
+      const files = await checkFileSettings(client, ctx.mcpReq.signal, [before]);
+      if (!files.ok) return formatter.formatError(files.refusal);
 
       const body = {
         metadata: args.metadata,
@@ -196,7 +202,11 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
         timeoutMs: client.config.longTimeoutMs,
       });
       if (!result.success) return failure(formatter, result, { notFound: `No book with ID ${args.bookId}` });
-      return formatter.formatMetadata(result.data, args.response_format, `Metadata of book ${args.bookId}`, 'Saved.');
+      const saved = formatter.formatMetadata(result.data, args.response_format, `Metadata of book ${args.bookId}`, 'Saved.');
+      if (files.autoMove === false) return saved;
+      const after = await readBooks([args.bookId], ctx.mcpReq.signal);
+      const unread = after.books.length === 0 ? [args.bookId] : [];
+      return withNote(saved, movesNote(files.autoMove, fileMoves([before], after.books), after.books, unread));
     },
   );
 
@@ -289,8 +299,8 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
         );
       }
 
-      const refusal = await fileChangeRefusal(client, ctx.mcpReq.signal, books);
-      if (refusal) return formatter.formatError(refusal);
+      const files = await checkFileSettings(client, ctx.mcpReq.signal, books);
+      if (!files.ok) return formatter.formatError(files.refusal);
 
       const body: BulkMetadataUpdateRequest = { bookIds: args.bookIds };
       const target = body as unknown as Record<string, unknown>;
@@ -307,10 +317,14 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
         timeoutMs: client.config.longTimeoutMs,
       });
       if (!result.success) return failure(formatter, result);
-      return formatter.text(
+      const accepted = formatter.text(
         `Grimmory accepted the change for ${args.bookIds.length} book(s). It skips books it cannot update and only ` +
           'logs why, so read the books again to confirm.',
       );
+      if (files.autoMove === false) return accepted;
+      const after = await readBooks(args.bookIds, ctx.mcpReq.signal);
+      const unread = args.bookIds.filter((id) => !after.books.some((book) => book.id === id));
+      return withNote(accepted, movesNote(files.autoMove, fileMoves(books, after.books), after.books, unread));
     },
   );
 
@@ -433,8 +447,8 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
       annotations: writeHints({ destructive: true, idempotent: true }),
     },
     async (args, ctx) => {
-      const refusal = await fileChangeRefusal(client, ctx.mcpReq.signal, 'any');
-      if (refusal) return formatter.formatError(refusal);
+      const files = await checkFileSettings(client, ctx.mcpReq.signal, 'any');
+      if (!files.ok) return formatter.formatError(files.refusal);
       const body: MergeMetadataRequest = {
         metadataType: args.metadataType,
         targetValues: [args.targetValue],
@@ -445,8 +459,11 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
         timeoutMs: client.config.longTimeoutMs,
       });
       if (!result.success) return failure(formatter, result);
-      return formatter.text(
-        `Merged ${args.valuesToMerge.map((v) => `"${v}"`).join(', ')} into "${args.targetValue}" (${args.metadataType}).`,
+      return withNote(
+        formatter.text(
+          `Merged ${args.valuesToMerge.map((v) => `"${v}"`).join(', ')} into "${args.targetValue}" (${args.metadataType}).`,
+        ),
+        unlistedMovesNote(files.autoMove),
       );
     },
   );
@@ -465,16 +482,17 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
       annotations: writeHints({ destructive: true, idempotent: true }),
     },
     async (args, ctx) => {
-      const refusal = await fileChangeRefusal(client, ctx.mcpReq.signal, 'any');
-      if (refusal) return formatter.formatError(refusal);
+      const files = await checkFileSettings(client, ctx.mcpReq.signal, 'any');
+      if (!files.ok) return formatter.formatError(files.refusal);
       const body: DeleteMetadataRequest = { metadataType: args.metadataType, valuesToDelete: args.valuesToDelete };
       const result = await client.post<void>('books/metadata/manage/delete', body, {
         signal: ctx.mcpReq.signal,
         timeoutMs: client.config.longTimeoutMs,
       });
       if (!result.success) return failure(formatter, result);
-      return formatter.text(
-        `Deleted ${args.valuesToDelete.map((v) => `"${v}"`).join(', ')} (${args.metadataType}) from every book.`,
+      return withNote(
+        formatter.text(`Deleted ${args.valuesToDelete.map((v) => `"${v}"`).join(', ')} (${args.metadataType}) from every book.`),
+        unlistedMovesNote(files.autoMove),
       );
     },
   );

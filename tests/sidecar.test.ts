@@ -152,6 +152,24 @@ describe("sidecar writes", () => {
     expect(h.fake.find("POST", "/api/v1/libraries/2/sidecar/export-all")).toBeUndefined();
   });
 
+  it("grimmory_import_sidecar goes ahead while auto-move is on, and lists the moved files", async () => {
+    h.fake.on("GET", "/api/v1/settings", {
+      metadataPersistenceSettings: { moveFilesToLibraryPattern: true, sidecarSettings: { enabled: true } },
+    });
+    const before = createBook();
+    const after = { ...before, primaryFile: { ...before.primaryFile, fileSubPath: "Jane Austen/Pride and Prejudice" } };
+    let reads = 0;
+    h.fake.on("GET", "/api/v1/books/1", () => json(++reads === 1 ? before : after));
+    h.fake.on("POST", "/api/v1/books/1/sidecar/import", { message: "Imported" });
+
+    const result = await h.call("grimmory_import_sidecar", { bookId: 1 });
+
+    expect(result.isError).toBe(false);
+    expect(result.text).toContain(
+      "- book 1: `Jane Austen/Pride and Prejudice - Jane Austen.epub` → `Jane Austen/Pride and Prejudice/Pride and Prejudice - Jane Austen.epub`",
+    );
+  });
+
   it("grimmory_bulk_import_sidecar checks library and auto-move, then imports", async () => {
     h.fake.on("GET", "/api/v1/libraries/1", createLibrary());
     h.fake.on("GET", "/api/v1/libraries/1/format-counts", { EPUB: 3 });

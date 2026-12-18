@@ -103,6 +103,14 @@ describe("grimmory_get_book", () => {
     expect(result.json<Book>().metadata?.title).toBe("Pride and Prejudice");
   });
 
+  it("shows each file with its folder in the library", async () => {
+    h.fake.on("GET", "/api/v1/books/1", createBook());
+
+    const result = await h.call("grimmory_get_book", { bookId: 1, response_format: "markdown" });
+
+    expect(result.text).toContain("EPUB, Jane Austen/Pride and Prejudice - Jane Austen.epub, 512 KB");
+  });
+
   it("accepts a numeric string ID", async () => {
     h.fake.on("GET", "/api/v1/books/42", createBook({ id: 42 }));
 

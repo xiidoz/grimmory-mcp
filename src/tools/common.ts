@@ -6,7 +6,7 @@ import type { McpServer, ToolAnnotations } from '@modelcontextprotocol/server';
 import { READ_ONLY_ENV } from '../constants.js';
 import { ConfigurationError, type ApiResponse, type GrimmoryClient, type SseResult } from '../services/grimmory-client.js';
 import type { FormattedResponse, ResponseFormatter } from '../services/response-formatter.js';
-import type { AppSettingsSubset, Book } from '../types.js';
+import type { AppSettingsSubset, Book, BookFile } from '../types.js';
 
 // ---------------------------------------------------------------------------
 // Turning tools off
@@ -141,10 +141,16 @@ export function asArray<T>(data: T[] | null | undefined): T[] {
 }
 
 // ---------------------------------------------------------------------------
-// Book file guard
+// Book files: the CBX guard and the moves of auto-move
 // ---------------------------------------------------------------------------
 
-const AUTO_MOVE_SETTING = '"Auto-Move Files on Metadata Update" in the metadata settings';
+const AUTO_MOVE_SETTING = '"Auto-Move Files on Metadata Update"';
+
+/** What Grimmory does with "Auto-Move Files on Metadata Update" on, for the descriptions of the tools it affects. */
+export const AUTO_MOVE_NOTE =
+  'With "Auto-Move Files on Metadata Update" on, Grimmory then moves and renames the book files to the ' +
+  "library's naming pattern, for example into the folder of a new author, and replaces a file that already sits " +
+  'at a new path: two books that lead to the same path end up as one file.';
 const CBX_SETTING = '"Write Metadata to CBX" in the Metadata Persistence settings';
 
 /**
@@ -159,65 +165,192 @@ export function convertsToCbz(book: Book | undefined): boolean {
   return extension === 'cbr' || extension === 'cb7';
 }
 
+/** What Grimmory does to book files after a metadata change, or why the change may not go ahead. */
+export type FileSettingsCheck =
+  | { ok: false; refusal: string }
+  | {
+      ok: true;
+      /** "Auto-Move Files on Metadata Update": on, off, or undefined when Grimmory's answer does not say. */
+      autoMove: boolean | undefined;
+    };
+
 /**
  * Check Grimmory's file settings before a metadata change that it may write into book files.
  *
- * - "Auto-Move Files on Metadata Update" moves the file to the library pattern afterwards. The move overwrites
- *   any file already at the target path, so two books that resolve to the same name can lose a file.
- * - "Write Metadata to CBX" rebuilds .cbr and .cb7 comics as .cbz files (see convertsToCbz).
+ * - "Write Metadata to CBX" rebuilds .cbr and .cb7 comics as .cbz files (see convertsToCbz): refused.
+ * - "Auto-Move Files on Metadata Update" moves and renames the book's files to the library's naming pattern
+ *   afterwards. The change goes ahead; the tool tells which files moved (see fileMoves and movesNote). The move
+ *   replaces any file already at the new path.
  *
  * The settings response holds secrets for admins: only these flags are read and nothing of it is returned to the
  * model.
  *
  * @param books The books whose files the change writes into, or 'any' when this server cannot tell which.
- * @returns null when the write may go ahead, otherwise the reason it may not.
  */
-export async function fileChangeRefusal(
+export async function checkFileSettings(
   client: GrimmoryClient,
   signal: AbortSignal | undefined,
   books: readonly Book[] | 'any',
-): Promise<string | null> {
+): Promise<FileSettingsCheck> {
   const result = await client.get<AppSettingsSubset>('settings', undefined, { signal });
   if (!result.success) {
-    return (
-      'This change could move or convert book files, so this server first reads what Grimmory does to book files ' +
-      `after metadata changes. That failed: ${result.error}. Nothing was changed.`
-    );
+    return {
+      ok: false,
+      refusal:
+        'This change could convert comics, so this server first reads what Grimmory does to book files after ' +
+        `metadata changes. That failed: ${result.error}. Nothing was changed.`,
+    };
   }
   const settings = result.data?.metadataPersistenceSettings;
   const move = settings?.moveFilesToLibraryPattern;
-  if (move === true) {
-    return (
-      `Refused: Grimmory is set to move book files to the library pattern after metadata changes (${AUTO_MOVE_SETTING}). ` +
-      'In Grimmory v3.6.0 such a move overwrites any file already at the target path, so this change could lose a ' +
-      'book file. Nothing was changed. Make this change in Grimmory itself, or turn the setting off and call this ' +
-      'tool again.'
-    );
-  }
-  if (move !== false) {
-    return (
-      'This change could move book files, and this server could not read whether Grimmory moves files after metadata ' +
-      'changes. Nothing was changed.'
-    );
-  }
+  const autoMove = typeof move === 'boolean' ? move : undefined;
 
   // Grimmory treats a missing setting as off.
-  if (settings?.saveToOriginalFile?.cbx?.enabled !== true) return null;
+  if (settings?.saveToOriginalFile?.cbx?.enabled !== true) return { ok: true, autoMove };
   if (books === 'any') {
-    return (
-      `Refused: ${CBX_SETTING} is on. This change writes into the files of books this server cannot check first, and ` +
-      'Grimmory v3.6.0 rebuilds a .cbr or .cb7 comic as a .cbz file of the same name when it writes metadata into it, ' +
-      'replacing any file already there, and deletes the original. Nothing was changed. Turn the setting off and call ' +
-      'this tool again.'
-    );
+    return {
+      ok: false,
+      refusal:
+        `Refused: ${CBX_SETTING} is on. This change writes into the files of books this server cannot check ` +
+        'first, and Grimmory v3.6.0 rebuilds a .cbr or .cb7 comic as a .cbz file of the same name when it writes ' +
+        'metadata into it, replacing any file already there, and deletes the original. Nothing was changed. Turn ' +
+        'the setting off and call this tool again.',
+    };
   }
   const comics = books.filter(convertsToCbz);
-  if (comics.length === 0) return null;
+  if (comics.length === 0) return { ok: true, autoMove };
   const which = comics.map((book) => `book ${book.id}`).join(', ');
-  return (
-    `Refused: ${CBX_SETTING} is on, and ${which} ${comics.length === 1 ? 'is a .cbr or .cb7 comic' : 'are .cbr or .cb7 comics'}. ` +
-    'Grimmory v3.6.0 would rebuild such a file as a .cbz file of the same name, replacing any file already there, and ' +
-    'delete the original. Nothing was changed. Make this change in Grimmory itself, or turn the setting off and call ' +
-    'this tool again.'
+  return {
+    ok: false,
+    refusal:
+      `Refused: ${CBX_SETTING} is on, and ${which} ${comics.length === 1 ? 'is a .cbr or .cb7 comic' : 'are .cbr or .cb7 comics'}. ` +
+      'Grimmory v3.6.0 would rebuild such a file as a .cbz file of the same name, replacing any file already ' +
+      'there, and delete the original. Nothing was changed. Make this change in Grimmory itself, or turn the ' +
+      'setting off and call this tool again.',
+  };
+}
+
+/** The place of a file within its library: its folder and its name, joined with `/`. */
+export function libraryPath(file: BookFile): string | undefined {
+  if (!file.fileName) return undefined;
+  const folder = (file.fileSubPath ?? '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+  return folder ? `${folder}/${file.fileName}` : file.fileName;
+}
+
+/** Every file of a book that Grimmory moves with it: the book file, other formats and supplementary files. */
+function bookFiles(book: Book): BookFile[] {
+  return [book.primaryFile, ...(book.alternativeFormats ?? []), ...(book.supplementaryFiles ?? [])].filter(
+    (file): file is BookFile => file !== undefined,
   );
+}
+
+/** A file whose path changed between two reads of its book. */
+export interface FileMove {
+  bookId: number;
+  from: string;
+  to: string;
+}
+
+/**
+ * Compare the files of books read before and after a change. Files are matched by their ID; the book file also by
+ * its role, in case Grimmory's answer leaves out the ID.
+ */
+export function fileMoves(before: readonly Book[], after: readonly Book[]): FileMove[] {
+  const moves: FileMove[] = [];
+  for (const old of before) {
+    const now = after.find((book) => book.id === old.id);
+    if (old.id === undefined || !now) continue;
+    const nowFiles = bookFiles(now);
+    for (const file of bookFiles(old)) {
+      const match =
+        file.id !== undefined
+          ? nowFiles.find((candidate) => candidate.id === file.id)
+          : file === old.primaryFile
+            ? now.primaryFile
+            : undefined;
+      const from = libraryPath(file);
+      const to = match && libraryPath(match);
+      if (from && to && from !== to) moves.push({ bookId: old.id, from, to });
+    }
+  }
+  return moves;
+}
+
+/** Paths that more than one of these books point at, as Grimmory leaves them when a move replaced a file. */
+export function sharedPaths(books: readonly Book[]): { path: string; bookIds: number[] }[] {
+  const owners = new Map<string, { path: string; bookIds: Set<number> }>();
+  for (const book of books) {
+    if (book.id === undefined || book.libraryId === undefined) continue;
+    for (const file of bookFiles(book)) {
+      const path = libraryPath(file);
+      if (!path) continue;
+      // Paths are compared within a library and without regard to case, as on most volumes Grimmory runs on.
+      const key = `${book.libraryId}:${path.normalize('NFC').toLowerCase()}`;
+      const owner = owners.get(key) ?? { path, bookIds: new Set<number>() };
+      owners.set(key, { path: owner.path, bookIds: owner.bookIds.add(book.id) });
+    }
+  }
+  return [...owners.values()]
+    .filter((owner) => owner.bookIds.size > 1)
+    .map((owner) => ({ path: owner.path, bookIds: [...owner.bookIds].sort((a, b) => a - b) }));
+}
+
+/** "1", "1 and 2", "1, 2 and 3". */
+function andList(items: readonly (number | string)[]): string {
+  return items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
+}
+
+/**
+ * What to tell the user about the files of a change, after it was made: the files Grimmory moved, books that now
+ * share a file, and books whose files could not be read again. Undefined when there is nothing to tell.
+ */
+export function movesNote(
+  autoMove: boolean | undefined,
+  moves: readonly FileMove[],
+  after: readonly Book[],
+  unread: readonly number[] = [],
+): string | undefined {
+  const lines: string[] = [];
+  if (moves.length > 0) {
+    lines.push(
+      `Grimmory moved ${moves.length === 1 ? 'this file' : `these ${moves.length} files`} to the library's naming ` +
+        `pattern${autoMove === true ? ` (${AUTO_MOVE_SETTING} is on)` : ''}:`,
+      ...moves.map((move) => `- book ${move.bookId}: \`${move.from}\` → \`${move.to}\``),
+    );
+  } else if (autoMove === true && unread.length === 0) {
+    lines.push(`${AUTO_MOVE_SETTING} is on; Grimmory moved no file, as the paths already follow the naming pattern.`);
+  }
+  for (const shared of sharedPaths(after)) {
+    lines.push(
+      `Books ${andList(shared.bookIds)} now point at the same file, \`${shared.path}\`: Grimmory v3.6.0 ` +
+        'replaced the file of one with another. Restore the lost file from a backup, and give the books metadata ' +
+        'that leads to different paths.',
+    );
+  }
+  if (unread.length > 0 && autoMove !== false) {
+    lines.push(
+      `Grimmory may have moved the files of book ${andList(unread)} (${AUTO_MOVE_SETTING}), but reading ` +
+        `${unread.length === 1 ? 'it' : 'them'} again failed; grimmory_get_book shows where the files are now.`,
+    );
+  }
+  return lines.length > 0 ? lines.join('\n') : undefined;
+}
+
+/**
+ * For changes across many books, whose files this server does not read before and after: what Grimmory may have
+ * done to the files. Undefined when auto-move is off.
+ */
+export function unlistedMovesNote(autoMove: boolean | undefined): string | undefined {
+  if (autoMove === false) return undefined;
+  return (
+    `${autoMove === true ? `${AUTO_MOVE_SETTING} is on: Grimmory also moved` : `If ${AUTO_MOVE_SETTING} is on, Grimmory also moved`} ` +
+    "and renamed the files of the changed books to the library's naming pattern, replacing any file already at a " +
+    'new path. This tool does not list them; grimmory_get_book shows where the files of a book are now.'
+  );
+}
+
+/** Add a note as a text block of its own after a tool's answer. */
+export function withNote(response: FormattedResponse, note: string | undefined): FormattedResponse {
+  if (!note) return response;
+  return { ...response, content: [...response.content, { type: 'text', text: note }] };
 }

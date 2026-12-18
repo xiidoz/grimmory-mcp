@@ -17,7 +17,19 @@ import {
   ImportSidecarInputSchema,
 } from '../schemas/index.js';
 import type { AppSettingsSubset, Book, Library, SidecarMetadata } from '../types.js';
-import { failure, fileChangeRefusal, READ_ONLY, RETRY_NOTE, type ToolServer, writeHints } from './common.js';
+import {
+  AUTO_MOVE_NOTE,
+  checkFileSettings,
+  failure,
+  fileMoves,
+  movesNote,
+  READ_ONLY,
+  RETRY_NOTE,
+  type ToolServer,
+  unlistedMovesNote,
+  withNote,
+  writeHints,
+} from './common.js';
 
 const EDIT_PERMISSION = 'Needs the "Edit Single Metadata" permission or admin.';
 const SIDECAR_SETTING = '"Enable Sidecar JSON", under "Sidecar JSON Files" in the Metadata Persistence settings';
@@ -138,22 +150,27 @@ export function registerSidecarTools(server: ToolServer, client: GrimmoryClient,
     {
       description:
         "Read a book's sidecar file from disk into Grimmory, replacing the book's metadata with it (locked fields " +
-        'stay). Depending on its settings, Grimmory then writes the metadata into the book file. Refused while ' +
-        '"Auto-Move Files on Metadata Update" is on, and for a .cbr or .cb7 comic while "Write Metadata to CBX" is ' +
-        `on: Grimmory would move or convert the file and could replace another file. ${EDIT_PERMISSION} ${RETRY_NOTE}`,
+        `stay). Depending on its settings, Grimmory then writes the metadata into the book file. ${AUTO_MOVE_NOTE} ` +
+        'The answer lists every file that moved. Refused for a .cbr or .cb7 comic while "Write Metadata to CBX" is ' +
+        `on: Grimmory would convert the file and could replace another file. ${EDIT_PERMISSION} ${RETRY_NOTE}`,
       inputSchema: ImportSidecarInputSchema,
       annotations: writeHints({ destructive: true, idempotent: true }),
     },
     async (args, ctx) => {
       const book = await client.get<Book>(apiPath`books/${args.bookId}`, undefined, { signal: ctx.mcpReq.signal });
       if (!book.success) return failure(formatter, book, { notFound: `No book with ID ${args.bookId}` });
-      const refusal = await fileChangeRefusal(client, ctx.mcpReq.signal, [{ ...book.data, id: args.bookId }]);
-      if (refusal) return formatter.formatError(refusal);
+      const before = { ...book.data, id: args.bookId };
+      const files = await checkFileSettings(client, ctx.mcpReq.signal, [before]);
+      if (!files.ok) return formatter.formatError(files.refusal);
       const result = await client.post<{ message?: string }>(apiPath`books/${args.bookId}/sidecar/import`, {}, {
         signal: ctx.mcpReq.signal,
       });
       if (!result.success) return failure(formatter, result, bookHints(args.bookId));
-      return formatter.text(result.data?.message ?? `Imported the sidecar file of book ${args.bookId}.`);
+      const imported = formatter.text(result.data?.message ?? `Imported the sidecar file of book ${args.bookId}.`);
+      if (files.autoMove === false) return imported;
+      const after = await client.get<Book>(apiPath`books/${args.bookId}`, undefined, { signal: ctx.mcpReq.signal });
+      const books = after.success ? [{ ...after.data, id: args.bookId }] : [];
+      return withNote(imported, movesNote(files.autoMove, fileMoves([before], books), books, after.success ? [] : [args.bookId]));
     },
   );
 
@@ -197,9 +214,9 @@ export function registerSidecarTools(server: ToolServer, client: GrimmoryClient,
       description:
         'Read the sidecar file of every book in a library into Grimmory, replacing their metadata. Runs as one long ' +
         'job in Grimmory, which goes on even if this call is cancelled. Depending on its settings, Grimmory then ' +
-        'writes the metadata into the book files. Refused while "Auto-Move Files on Metadata Update" is on, and for a ' +
-        'library with comics while "Write Metadata to CBX" is on: Grimmory would move or convert files and could ' +
-        `replace other files. ${EDIT_PERMISSION} ${RETRY_NOTE}`,
+        `writes the metadata into the book files. ${AUTO_MOVE_NOTE} Refused for a library with comics while "Write ` +
+        `Metadata to CBX" is on: Grimmory would convert files and could replace other files. ${EDIT_PERMISSION} ` +
+        RETRY_NOTE,
       inputSchema: BulkImportSidecarInputSchema,
       annotations: writeHints({ destructive: true, idempotent: true }),
     },
@@ -211,8 +228,8 @@ export function registerSidecarTools(server: ToolServer, client: GrimmoryClient,
         signal: ctx.mcpReq.signal,
       });
       const comics = !counts.success || (counts.data?.CBX ?? 0) > 0;
-      const refusal = await fileChangeRefusal(client, ctx.mcpReq.signal, comics ? 'any' : []);
-      if (refusal) return formatter.formatError(refusal);
+      const files = await checkFileSettings(client, ctx.mcpReq.signal, comics ? 'any' : []);
+      if (!files.ok) return formatter.formatError(files.refusal);
       const result = await client.post<{ message?: string; imported?: number }>(
         apiPath`libraries/${args.libraryId}/sidecar/import-all`,
         {},
@@ -220,8 +237,9 @@ export function registerSidecarTools(server: ToolServer, client: GrimmoryClient,
       );
       if (!result.success) return failure(formatter, result);
       const count = result.data?.imported;
-      return formatter.text(
-        `Imported sidecar files in "${library.name}"${count != null ? `: ${count} book(s)` : ''}.`,
+      return withNote(
+        formatter.text(`Imported sidecar files in "${library.name}"${count != null ? `: ${count} book(s)` : ''}.`),
+        unlistedMovesNote(files.autoMove),
       );
     },
   );

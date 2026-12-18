@@ -130,7 +130,7 @@ describe("sidecar writes", () => {
       "GET /api/v1/settings",
       "POST /api/v1/libraries/1/sidecar/export-all",
     ]);
-    expect(result.text).toContain('Asked Grimmory to write the sidecar files in "Classics"; it went through 12 book(s).');
+    expect(result.text).toContain('Asked Grimmory to write the sidecar files in "Reading"; it went through 12 book(s).');
   });
 
   it("grimmory_bulk_export_sidecar refuses while sidecar files were never turned on (null setting)", async () => {
@@ -166,7 +166,7 @@ describe("sidecar writes", () => {
 
     expect(result.isError).toBe(false);
     expect(result.text).toContain(
-      "- book 1: `Jane Austen/Pride and Prejudice - Jane Austen.epub` → `Jane Austen/Pride and Prejudice/Pride and Prejudice - Jane Austen.epub`",
+      "- book 1: `Pride and Prejudice.epub` → `Jane Austen/Pride and Prejudice/Pride and Prejudice.epub`",
     );
   });
 
@@ -177,7 +177,7 @@ describe("sidecar writes", () => {
 
     const result = await h.call("grimmory_bulk_import_sidecar", { libraryId: 1 });
 
-    expect(result.text).toBe('Imported sidecar files in "Classics": 3 book(s).');
+    expect(result.text).toBe('Imported sidecar files in "Reading": 3 book(s).');
     expect(h.fake.find("GET", "/api/v1/settings")).toBeDefined();
   });
 

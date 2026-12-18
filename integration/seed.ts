@@ -427,10 +427,18 @@ async function main() {
   for (const library of LIBRARIES) {
     for (const [file, { id }] of await bookIds(token, library)) books[`${library}/${file}`] = id;
   }
+  // and authors by name.
+  const authors: Record<string, number> = {};
+  const authorPage = await request<{ content: { id: number; name: string }[] }>(
+    "GET",
+    "authors/page?page=0&size=100&sort=name",
+    token,
+  );
+  for (const { id, name } of authorPage.content) authors[name] = id;
 
   writeFileSync(
     seedFile,
-    `${JSON.stringify({ url, version: health.version, accounts, libraries, books, shelves }, null, 2)}\n`,
+    `${JSON.stringify({ url, version: health.version, accounts, libraries, books, authors, shelves }, null, 2)}\n`,
   );
   step(`wrote ${seedFile}`);
 }

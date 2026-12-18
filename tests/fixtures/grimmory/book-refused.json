@@ -1,0 +1,14 @@
+{
+  "account": "outsider",
+  "method": "GET",
+  "path": "books/{book:Reading/Pride and Prejudice.epub}",
+  "query": {
+    "withDescription": "true"
+  },
+  "status": 403,
+  "answer": {
+    "message": "You are not authorized to access this book.",
+    "status": 403,
+    "timestamp": "2026-01-01T00:00:00"
+  }
+}

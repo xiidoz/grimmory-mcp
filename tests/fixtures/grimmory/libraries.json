@@ -1,0 +1,42 @@
+{
+  "account": "admin",
+  "method": "GET",
+  "path": "libraries",
+  "status": 200,
+  "answer": [
+    {
+      "id": 1,
+      "name": "Reading",
+      "icon": "book-open",
+      "iconType": "LUCIDE",
+      "watch": false,
+      "paths": [
+        {
+          "id": 1,
+          "path": "/books/Reading"
+        }
+      ],
+      "formatPriority": [],
+      "allowedFormats": [],
+      "organizationMode": "BOOK_PER_FILE",
+      "metadataSource": "EMBEDDED"
+    },
+    {
+      "id": 2,
+      "name": "Workbench",
+      "icon": "book-open",
+      "iconType": "LUCIDE",
+      "watch": false,
+      "paths": [
+        {
+          "id": 2,
+          "path": "/books/Workbench"
+        }
+      ],
+      "formatPriority": [],
+      "allowedFormats": [],
+      "organizationMode": "BOOK_PER_FILE",
+      "metadataSource": "EMBEDDED"
+    }
+  ]
+}

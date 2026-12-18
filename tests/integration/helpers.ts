@@ -8,6 +8,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { inject } from "vitest";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
@@ -21,6 +22,8 @@ export interface Seed {
   libraries: Record<"Reading" | "Workbench", { id: number; path: string }>;
   /** Book IDs by file in the test set, such as "Reading/Pride and Prejudice.epub". */
   books: Record<string, number>;
+  /** Author IDs by name. */
+  authors: Record<string, number>;
   /** Shelf IDs by name, for the shelves the seed made. */
   shelves: Record<string, number>;
 }
@@ -155,14 +158,14 @@ export interface Connection {
 
 /** Starts dist/index.js signed in as one of the seed's accounts and connects to it. */
 export async function connectAs(account: AccountName, env: Record<string, string> = {}): Promise<Connection> {
-  const { url, accounts } = readSeed();
+  const { accounts } = readSeed();
   const transport = new StdioClientTransport({
     command: process.execPath,
     args: [join(ROOT, "dist", "index.js")],
     cwd: ROOT,
     env: {
       PATH: process.env.PATH ?? "",
-      GRIMMORY_URL: url,
+      GRIMMORY_URL: inject("grimmoryUrl"),
       GRIMMORY_USERNAME: accounts[account].username,
       GRIMMORY_PASSWORD: accounts[account].password,
       ...env,

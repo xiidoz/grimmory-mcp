@@ -160,7 +160,7 @@ describe("grimmory_update_book_metadata", () => {
     ]);
     expect(result.text).toContain('Grimmory moved this file to the library\'s naming pattern ("Auto-Move Files on Metadata Update" is on):');
     expect(result.text).toContain(
-      "- book 1: `Jane Austen/Pride and Prejudice - Jane Austen.epub` → `Austen, Jane/Pride and Prejudice/Pride and Prejudice (1813).epub`",
+      "- book 1: `Pride and Prejudice.epub` → `Austen, Jane/Pride and Prejudice/Pride and Prejudice (1813).epub`",
     );
   });
 

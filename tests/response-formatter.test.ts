@@ -22,14 +22,14 @@ describe("stars", () => {
 describe("book helpers", () => {
   it("takes the title from the metadata, then the file name, then the ID", () => {
     expect(bookTitle(createBook())).toBe("Pride and Prejudice");
-    expect(bookTitle(createBook({ metadata: {} }))).toBe("Pride and Prejudice - Jane Austen.epub");
+    expect(bookTitle(createBook({ metadata: {} }))).toBe("Pride and Prejudice.epub");
     expect(bookTitle(createBook({ id: 4, metadata: {}, primaryFile: undefined }))).toBe("Book 4");
   });
 
   it("summarises a list book and drops empty fields", () => {
     const summary = summariseBook(createListBook({ personalRating: 7 }));
 
-    expect(summary).toMatchObject({ id: 1, title: "Pride and Prejudice", authors: ["Jane Austen"], personalRating: 7 });
+    expect(summary).toMatchObject({ id: 4, title: "Northanger Abbey", authors: ["Jane Austen"], personalRating: 7 });
     expect(summary).not.toHaveProperty("tags");
     expect(summary).not.toHaveProperty("description");
   });
@@ -61,8 +61,8 @@ describe("ResponseFormatter", () => {
 
   it("strips HTML from descriptions in markdown", () => {
     const markdown = text(formatter.formatBook(createBook(), "markdown"));
-    expect(markdown).toContain("A novel of manners.");
-    expect(markdown).not.toContain("<p>");
+    expect(markdown).toContain("Pride and Prejudice may today be one of Jane Austen’s most enduring novels");
+    expect(markdown).not.toContain("<");
   });
 
   it("drops items that do not fit and says how many", () => {

@@ -3,12 +3,14 @@ import { BaseSequencer, type TestSpecification } from "vitest/node";
 
 /**
  * The read tests expect Grimmory as the seed left it, so they run first; the tests of the write tools, under
- * tests/integration/write/, run after them. Within each group the files run in alphabetical order.
+ * tests/integration/write/, run after them, and recorded.test.ts, which compares what all of them sent, runs last.
+ * Within each group the files run in alphabetical order.
  */
 class ReadsFirst extends BaseSequencer {
   override sort(files: TestSpecification[]): Promise<TestSpecification[]> {
-    const writes = (file: TestSpecification) => (/[\\/]write[\\/]/.test(file.moduleId) ? 1 : 0);
-    return Promise.resolve([...files].sort((a, b) => writes(a) - writes(b) || a.moduleId.localeCompare(b.moduleId)));
+    const group = (file: TestSpecification) =>
+      /[\\/]recorded\.test\.ts$/.test(file.moduleId) ? 2 : /[\\/]write[\\/]/.test(file.moduleId) ? 1 : 0;
+    return Promise.resolve([...files].sort((a, b) => group(a) - group(b) || a.moduleId.localeCompare(b.moduleId)));
   }
 }
 
@@ -19,6 +21,7 @@ export default defineConfig({
     globals: true,
     environment: "node",
     include: ["tests/integration/**/*.test.ts"],
+    globalSetup: ["tests/integration/record.ts"],
     // The files share one Grimmory, so they run one after the other.
     fileParallelism: false,
     sequence: { sequencer: ReadsFirst },

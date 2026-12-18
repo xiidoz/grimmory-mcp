@@ -6,11 +6,14 @@
  *   node integration/run.mjs           the whole run (npm run test:integration builds first, then calls this)
  *   node integration/run.mjs --keep    leave the instance running afterwards, for debugging
  *   node integration/run.mjs --down    remove an instance that --keep left running
+ *   node integration/run.mjs -u        write what this run recorded into tests/fixtures/grimmory/ (see
+ *                                      tests/integration/recorded.test.ts); other options go to vitest as well
  *
  * GRIMMORY_IT_IMAGE runs the tests against another Grimmory image, given with its tag, such as
  * ghcr.io/grimmory-tools/grimmory:nightly-20261218-7d7a74348: Grimmory has to report that tag as its version.
  *
- * The seed's file, Grimmory's log and, with --keep, the copy of the test set stay in integration/.run/.
+ * The seed's file, Grimmory's log, the requests the servers sent with Grimmory's answers and, with --keep, the copy of
+ * the test set stay in integration/.run/.
  */
 
 import { spawn, spawnSync } from 'node:child_process';
@@ -27,6 +30,7 @@ const COMPOSE = ['compose', '--project-name', PROJECT, '--file', join(HERE, 'com
 const READY_TIMEOUT_MS = 5 * 60_000;
 
 const keep = process.argv.includes('--keep');
+const vitestOptions = process.argv.slice(2).filter((option) => option !== '--keep' && option !== '--down');
 const libraryCopy = join(RUN, 'books');
 const composeEnv = {
   ...process.env,
@@ -127,7 +131,7 @@ async function main() {
     if (seeded !== 0) throw new Error('The seed failed.');
 
     const vitest = join(ROOT, 'node_modules', 'vitest', 'vitest.mjs');
-    code = await runShown(process.execPath, [vitest, 'run', '--config', join(ROOT, 'vitest.integration.config.ts')], {
+    code = await runShown(process.execPath, [vitest, 'run', '--config', join(ROOT, 'vitest.integration.config.ts'), ...vitestOptions], {
       ...process.env,
       GRIMMORY_IT_SEED: seedFile,
     });

@@ -1,0 +1,55 @@
+{
+  "account": "reader",
+  "method": "GET",
+  "path": "notebook",
+  "sortBy": "type",
+  "query": {
+    "page": "0",
+    "size": "20",
+    "types": [
+      "HIGHLIGHT",
+      "NOTE",
+      "BOOKMARK"
+    ],
+    "sort": "desc"
+  },
+  "status": 200,
+  "answer": {
+    "content": [
+      {
+        "id": 1,
+        "type": "BOOKMARK",
+        "bookId": 1,
+        "bookTitle": "The Hound of the Baskervilles",
+        "text": "The legend",
+        "note": null,
+        "color": null,
+        "style": null,
+        "chapterTitle": null,
+        "primaryBookType": "EPUB",
+        "createdAt": "2026-01-01T00:00:00",
+        "updatedAt": "2026-01-01T00:00:00"
+      },
+      {
+        "id": 1,
+        "type": "HIGHLIGHT",
+        "bookId": 2,
+        "bookTitle": "Pride and Prejudice",
+        "text": "It is a truth universally acknowledged",
+        "note": "The first line",
+        "color": "#FFFF00",
+        "style": "highlight",
+        "chapterTitle": "Chapter 1",
+        "primaryBookType": "EPUB",
+        "createdAt": "2026-01-01T00:00:00",
+        "updatedAt": "2026-01-01T00:00:00"
+      }
+    ],
+    "page": {
+      "size": 20,
+      "number": 0,
+      "totalElements": 2,
+      "totalPages": 1
+    }
+  }
+}

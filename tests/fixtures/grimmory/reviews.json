@@ -1,0 +1,27 @@
+{
+  "account": "reader",
+  "method": "GET",
+  "path": "reviews/book/{book:Reading/The Hound of the Baskervilles.epub}",
+  "sortBy": "reviewerName",
+  "status": 200,
+  "answer": [
+    {
+      "id": 1,
+      "metadataProvider": "Amazon",
+      "reviewerName": "A. Reader",
+      "title": "A fine mystery",
+      "rating": 5,
+      "date": "2026-01-01T00:00:00Z",
+      "body": "Fog on the moor and a hound that will not leave the reader alone."
+    },
+    {
+      "id": 2,
+      "metadataProvider": "GoodReads",
+      "reviewerName": "B. Reader",
+      "title": "Too much moor",
+      "rating": 3,
+      "date": "2026-01-01T00:00:00Z",
+      "body": "Holmes is away for half the book."
+    }
+  ]
+}

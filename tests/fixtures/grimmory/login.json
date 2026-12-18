@@ -1,0 +1,16 @@
+{
+  "account": "reader",
+  "method": "POST",
+  "path": "auth/login",
+  "body": {
+    "username": "reader",
+    "password": "<password>"
+  },
+  "status": 200,
+  "answer": {
+    "accessToken": "<token>",
+    "expires": 7200,
+    "isDefaultPassword": true,
+    "refreshToken": "<token>"
+  }
+}

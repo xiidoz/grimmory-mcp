@@ -15,6 +15,12 @@ import {
 import { createAuthorDetails, createAuthorSummary, createBrowsePage } from "./helpers/factories.js";
 import type { AuthorSearchResult, AuthorSummary, CoverImage } from "../src/types.js";
 
+
+/** Jane Austen as Grimmory answers for her, under the ID these tests use. */
+function austen(overrides: Parameters<typeof createAuthorDetails>[0] = {}) {
+  return createAuthorDetails({ id: 7, ...overrides });
+}
+
 let h: Harness;
 
 beforeEach(async () => {
@@ -34,11 +40,11 @@ describe("author reads", () => {
     const request = h.fake.single();
     expect(request.path).toBe("/api/v1/authors/page");
     expect(Object.fromEntries(request.query)).toEqual({ page: "0", size: "5", sort: "-bookCount", query: "austen" });
-    expect(result.json<ListJson<AuthorSummary>>().content[0]).toMatchObject({ id: 7, name: "Jane Austen" });
+    expect(result.json<ListJson<AuthorSummary>>().content[0]).toMatchObject({ id: 6, name: "Jane Austen" });
   });
 
   it("grimmory_get_author reads one author", async () => {
-    h.fake.on("GET", "/api/v1/authors/7", createAuthorDetails());
+    h.fake.on("GET", "/api/v1/authors/7", austen());
 
     const result = await h.call("grimmory_get_author", { authorId: 7, response_format: "markdown" });
 
@@ -68,7 +74,7 @@ describe("author reads", () => {
 
 describe("author metadata search", () => {
   it("grimmory_search_author_metadata sends q and region, defaulting q to the author's name", async () => {
-    h.fake.on("GET", "/api/v1/authors/7", createAuthorDetails());
+    h.fake.on("GET", "/api/v1/authors/7", austen());
     h.fake.on("GET", "/api/v1/authors/7/search-metadata", [
       { source: "AUDNEXUS", asin: "B000AP9A6K", name: "Jane Austen", description: "Novelist", imageUrl: null },
     ]);
@@ -109,7 +115,7 @@ describe("author metadata search", () => {
 
 describe("author writes", () => {
   it("grimmory_update_author sends only the given fields", async () => {
-    h.fake.on("PUT", "/api/v1/authors/7", createAuthorDetails({ description: "New" }));
+    h.fake.on("PUT", "/api/v1/authors/7", austen({ description: "New" }));
 
     const result = await h.call("grimmory_update_author", { authorId: 7, description: "New" });
 
@@ -125,7 +131,7 @@ describe("author writes", () => {
   });
 
   it("grimmory_match_author posts source, asin and region", async () => {
-    h.fake.on("POST", "/api/v1/authors/7/match", createAuthorDetails({ asin: "B000AP9A6K" }));
+    h.fake.on("POST", "/api/v1/authors/7/match", austen({ asin: "B000AP9A6K" }));
 
     await h.call("grimmory_match_author", { authorId: 7, asin: "B000AP9A6K" });
 
@@ -133,7 +139,7 @@ describe("author writes", () => {
   });
 
   it("grimmory_quick_match_author sends region as a query parameter", async () => {
-    h.fake.on("POST", "/api/v1/authors/7/quick-match", createAuthorDetails());
+    h.fake.on("POST", "/api/v1/authors/7/quick-match", austen());
 
     await h.call("grimmory_quick_match_author", { authorId: 7, region: "de" });
 
@@ -143,7 +149,7 @@ describe("author writes", () => {
   });
 
   it("grimmory_unmatch_authors reads the authors, posts a bare array and names them", async () => {
-    h.fake.on("GET", "/api/v1/authors/7", createAuthorDetails());
+    h.fake.on("GET", "/api/v1/authors/7", austen());
     h.fake.on("GET", "/api/v1/authors/8", createAuthorDetails({ id: 8, name: "Charlotte Brontë" }));
     h.fake.on("POST", "/api/v1/authors/unmatch", () => empty());
 
@@ -155,7 +161,7 @@ describe("author writes", () => {
   });
 
   it("grimmory_unmatch_authors refuses authors with locked fields, which Grimmory would clear", async () => {
-    h.fake.on("GET", "/api/v1/authors/7", createAuthorDetails({ descriptionLocked: true, photoLocked: true }));
+    h.fake.on("GET", "/api/v1/authors/7", austen({ descriptionLocked: true, photoLocked: true }));
 
     const result = await h.call("grimmory_unmatch_authors", { authorIds: [7] });
 
@@ -167,7 +173,7 @@ describe("author writes", () => {
   it.each(["grimmory_unmatch_authors", "grimmory_delete_authors"])(
     "%s refuses IDs Grimmory would skip without an error",
     async (tool) => {
-      h.fake.on("GET", "/api/v1/authors/7", createAuthorDetails());
+      h.fake.on("GET", "/api/v1/authors/7", austen());
       h.fake.on("GET", "/api/v1/authors/99", apiError(404, "Author not found with ID: 99"));
 
       const result = await h.call(tool, { authorIds: [7, 99] });
@@ -189,7 +195,7 @@ describe("author writes", () => {
   };
 
   it("grimmory_set_author_photo_url sends url as a query parameter and checks the thumbnail", async () => {
-    h.fake.on("GET", "/api/v1/authors/7", createAuthorDetails());
+    h.fake.on("GET", "/api/v1/authors/7", austen());
     h.fake.on("POST", "/api/v1/authors/7/photo/url", () => empty());
     thumbnails(null, [1, 2, 3]);
 
@@ -212,7 +218,7 @@ describe("author writes", () => {
     { before: [1, 2], after: [1, 2], says: "The photo did not change" },
     { before: [1, 2], after: [3, 4], says: "The photo was replaced." },
   ])("grimmory_set_author_photo_url compares the thumbnails: $says", async ({ before, after, says }) => {
-    h.fake.on("GET", "/api/v1/authors/7", createAuthorDetails());
+    h.fake.on("GET", "/api/v1/authors/7", austen());
     h.fake.on("POST", "/api/v1/authors/7/photo/url", () => empty());
     thumbnails(before, after);
 
@@ -223,7 +229,7 @@ describe("author writes", () => {
   });
 
   it("grimmory_set_author_photo_url refuses a locked photo", async () => {
-    h.fake.on("GET", "/api/v1/authors/7", createAuthorDetails({ photoLocked: true }));
+    h.fake.on("GET", "/api/v1/authors/7", austen({ photoLocked: true }));
 
     const result = await h.call("grimmory_set_author_photo_url", { authorId: 7, url: "https://images.example/a.jpg" });
 
@@ -232,7 +238,7 @@ describe("author writes", () => {
   });
 
   it("grimmory_delete_authors sends a bare array as the DELETE body", async () => {
-    h.fake.on("GET", "/api/v1/authors/7", createAuthorDetails());
+    h.fake.on("GET", "/api/v1/authors/7", austen());
     h.fake.on("DELETE", "/api/v1/authors", () => empty());
 
     const result = await h.call("grimmory_delete_authors", { authorIds: [7] });

@@ -1,0 +1,14 @@
+{
+  "account": "admin",
+  "method": "GET",
+  "path": "authors/{author:Jane Austen}",
+  "status": 200,
+  "answer": {
+    "asinLocked": false,
+    "descriptionLocked": false,
+    "id": 1,
+    "name": "Jane Austen",
+    "nameLocked": false,
+    "photoLocked": false
+  }
+}

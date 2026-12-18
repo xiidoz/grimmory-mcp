@@ -1,7 +1,7 @@
 /**
- * Response fixtures shaped like Grimmory v3.6.0's JSON (see src/types.ts for
- * the DTOs they follow). Every factory takes overrides for the fields a test
- * cares about. The books are public-domain works.
+ * Grimmory's answers for the unit tests. Each factory starts from an answer that the integration tests recorded
+ * from a real Grimmory (tests/fixtures/grimmory/, see recorded.ts) and takes overrides for the fields a test cares
+ * about. The books are the public-domain works of the test set.
  */
 
 import type {
@@ -16,75 +16,56 @@ import type {
   PagedModel,
   Shelf,
 } from "../../src/types.js";
+import { recordedAnswer } from "./recorded.js";
 
+/** The first item of a recorded list whose `key` is `value`. */
+function pick<T>(items: T[], key: keyof T, value: unknown): T {
+  const item = items.find((candidate) => candidate[key] === value);
+  if (!item) throw new Error(`The recording has no item with ${String(key)} ${String(value)}.`);
+  return item;
+}
+
+/** Pride and Prejudice, as Grimmory answers GET books/{id} to the admin. */
 export function createBook(overrides: Partial<Book> = {}): Book {
-  return {
-    id: 1,
-    libraryId: 1,
-    libraryName: "Classics",
-    primaryFile: {
-      id: 11,
-      bookId: 1,
-      fileName: "Pride and Prejudice - Jane Austen.epub",
-      fileSubPath: "Jane Austen",
-      book: true,
-      folderBased: false,
-      bookType: "EPUB",
-      fileSizeKb: 512,
-      extension: "epub",
-      addedOn: "2026-01-01T10:00:00Z",
-    },
-    addedOn: "2026-01-01T10:00:00Z",
-    metadata: {
-      bookId: 1,
-      title: "Pride and Prejudice",
-      publisher: "T. Egerton",
-      publishedDate: "1813-01-28",
-      description: "<p>A novel of manners.</p>",
-      language: "en",
-      pageCount: 432,
-      authors: ["Jane Austen"],
-      categories: ["Fiction", "Romance"],
-      tags: [],
-      titleLocked: false,
-    },
-    readStatus: "UNREAD",
-    shelves: [],
-    alternativeFormats: [],
-    supplementaryFiles: [],
-    ...overrides,
-  };
+  return { ...recordedAnswer<Book>("book"), ...overrides };
 }
 
-/** A book as list endpoints return it: no description, fewer fields. */
+/** Northanger Abbey, as list endpoints return a book: with fewer fields than createBook. */
 export function createListBook(overrides: Partial<Book> = {}): Book {
-  const book = createBook(overrides);
-  const { description: _description, titleLocked: _titleLocked, ...metadata } = book.metadata ?? {};
-  return { ...book, metadata: { ...metadata, allMetadataLocked: false } };
+  const books = recordedAnswer<BrowsePage<Book>>("books-page").content;
+  const book = books.find((candidate) => candidate.metadata?.title === "Northanger Abbey");
+  if (!book) throw new Error("The recording books-page has no Northanger Abbey.");
+  return { ...book, ...overrides };
 }
 
+/** A page of the browse endpoint (books/page). */
 export function createBrowsePage<T>(content: T[], page: Partial<BrowsePage<T>["page"]> = {}): BrowsePage<T> {
+  const recorded = recordedAnswer<BrowsePage<T>>("books-page");
   const size = page.size ?? 20;
   const totalElements = page.totalElements ?? content.length;
   return {
+    ...recorded,
     content,
     page: {
+      ...recorded.page,
       number: page.number ?? 0,
       size,
       totalElements,
       totalPages: page.totalPages ?? Math.ceil(totalElements / size),
-      cursor: "opaque-cursor",
     },
-    links: [{ rel: "self", href: "/api/v1/books/page?cursor=opaque-cursor", type: "application/json" }],
   };
 }
 
+/** A page of Spring's other kind, such as notebook. */
 export function createPagedModel<T>(content: T[], page: Partial<PagedModel<T>["page"]> = {}): PagedModel<T> {
+  const recorded = recordedAnswer<PagedModel<T>>("notebook");
   const size = page.size ?? 20;
   const totalElements = page.totalElements ?? content.length;
   return {
+    ...recorded,
     content,
     page: {
+      ...recorded.page,
       number: page.number ?? 0,
       size,
       totalElements,
@@ -93,82 +74,38 @@ export function createPagedModel<T>(content: T[], page: Partial<PagedModel<T>["p
   };
 }
 
+/** The library Reading. */
 export function createLibrary(overrides: Partial<Library> = {}): Library {
-  return {
-    id: 1,
-    name: "Classics",
-    watch: false,
-    paths: [{ id: 1, path: "/books/classics" }],
-    formatPriority: [],
-    allowedFormats: [],
-    organizationMode: "BOOK_PER_FILE",
-    metadataSource: "EMBEDDED",
-    ...overrides,
-  };
+  return { ...pick(recordedAnswer<Library[]>("libraries"), "name", "Reading"), ...overrides };
 }
 
+/** The reader's Favorites. */
 export function createShelf(overrides: Partial<Shelf> = {}): Shelf {
-  return { id: 3, name: "To read", icon: "bookmark", iconType: "LUCIDE", userId: 1, publicShelf: false, bookCount: 2, ...overrides };
+  return { ...pick(recordedAnswer<Shelf[]>("shelves"), "name", "Favorites"), ...overrides };
 }
 
+/** Jane Austen, with no description: the seed matches no author. */
 export function createAuthorDetails(overrides: Partial<AuthorDetails> = {}): AuthorDetails {
-  return {
-    id: 7,
-    name: "Jane Austen",
-    description: "English novelist.",
-    nameLocked: false,
-    descriptionLocked: false,
-    asinLocked: false,
-    photoLocked: false,
-    ...overrides,
-  };
+  return { ...recordedAnswer<AuthorDetails>("author"), ...overrides };
 }
 
+/** Jane Austen, as the list of authors gives her. */
 export function createAuthorSummary(overrides: Partial<AuthorSummary> = {}): AuthorSummary {
-  return { id: 7, name: "Jane Austen", bookCount: 6, hasPhoto: false, ...overrides };
+  const authors = recordedAnswer<PagedModel<AuthorSummary>>("authors-page").content;
+  return { ...pick(authors, "name", "Jane Austen"), ...overrides };
 }
 
+/** The reader's note on Pride and Prejudice. */
 export function createNote(overrides: Partial<BookNote> = {}): BookNote {
-  return {
-    id: 5,
-    userId: 1,
-    bookId: 1,
-    title: "Opening line",
-    content: "A truth universally acknowledged.",
-    createdAt: "2026-01-02T09:00:00",
-    updatedAt: "2026-01-02T09:00:00",
-    ...overrides,
-  };
+  return { ...recordedAnswer<BookNote[]>("notes")[0]!, ...overrides };
 }
 
+/** A review of The Hound of the Baskervilles. */
 export function createReview(overrides: Partial<BookReview> = {}): BookReview {
-  return {
-    id: 9,
-    metadataProvider: "GoodReads",
-    reviewerName: "A reader",
-    title: "Timeless",
-    rating: 5,
-    date: "2025-05-01T00:00:00Z",
-    body: "Still sharp.",
-    spoiler: false,
-    ...overrides,
-  };
+  return { ...recordedAnswer<BookReview[]>("reviews")[0]!, ...overrides };
 }
 
+/** The reader's highlight in Pride and Prejudice. */
 export function createNotebookEntry(overrides: Partial<NotebookEntry> = {}): NotebookEntry {
-  return {
-    id: 21,
-    type: "HIGHLIGHT",
-    bookId: 1,
-    bookTitle: "Pride and Prejudice",
-    text: "It is a truth universally acknowledged",
-    note: null,
-    color: "#ffff00",
-    style: "highlight",
-    chapterTitle: "Chapter 1",
-    primaryBookType: "EPUB",
-    createdAt: "2026-01-03T08:00:00",
-    updatedAt: "2026-01-03T08:00:00",
-    ...overrides,
-  };
+  return { ...pick(recordedAnswer<PagedModel<NotebookEntry>>("notebook").content, "type", "HIGHLIGHT"), ...overrides };
 }

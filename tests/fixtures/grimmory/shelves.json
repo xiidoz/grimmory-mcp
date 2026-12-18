@@ -1,0 +1,26 @@
+{
+  "account": "reader",
+  "method": "GET",
+  "path": "shelves",
+  "status": 200,
+  "answer": [
+    {
+      "id": 1,
+      "name": "Favorites",
+      "icon": "heart",
+      "iconType": "LUCIDE",
+      "userId": 1,
+      "publicShelf": false,
+      "bookCount": 1
+    },
+    {
+      "id": 2,
+      "name": "Sherlock Holmes",
+      "icon": "search",
+      "iconType": "LUCIDE",
+      "userId": 2,
+      "publicShelf": true,
+      "bookCount": 3
+    }
+  ]
+}

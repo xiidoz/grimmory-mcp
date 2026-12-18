@@ -51,3 +51,24 @@ describe("grimmory_list_libraries", () => {
     }
   });
 });
+
+describe("grimmory_get_library", () => {
+  it("returns a library with its folder", async () => {
+    connection = await connectAs("admin");
+    const { Reading } = readSeed().libraries;
+
+    const result = await connection.call("grimmory_get_library", { libraryId: Reading.id });
+
+    expect(result.isError, result.text).toBe(false);
+    expect(result.json()).toMatchObject({ id: Reading.id, name: "Reading", paths: [{ path: Reading.path }] });
+  });
+
+  it("refuses a library the account is not given", async () => {
+    connection = await connectAs("reader");
+
+    const result = await connection.call("grimmory_get_library", { libraryId: readSeed().libraries.Workbench.id });
+
+    expect(result.isError).toBe(true);
+    expect(result.text).toMatch(/is not assigned to this account/);
+  });
+});

@@ -4,13 +4,14 @@
  *
  *   node integration/seed.ts <grimmory-url> <seed-file>
  *
- * integration/run.mjs calls it once Grimmory answers. Passwords are made new on every run.
+ * integration/run.mjs calls it once Grimmory answers. Passwords are made new on every run. The tests import what
+ * the seed creates from here; only running this file seeds anything.
  */
 
 import { randomBytes } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 /** Where compose.yaml mounts the copy of the test set inside the container. */
@@ -20,11 +21,8 @@ type LibraryName = (typeof LIBRARIES)[number];
 /** Grimmory imports in the background; a few minutes is plenty for the test set. */
 const IMPORT_TIMEOUT_MS = 5 * 60_000;
 
-const [url, seedFile] = process.argv.slice(2);
-if (!url || !seedFile) {
-  console.error("Usage: node integration/seed.ts <grimmory-url> <seed-file>");
-  process.exit(2);
-}
+/** Grimmory's address, from the command line. */
+let url = "";
 
 // ---------------------------------------------------------------------------
 // HTTP
@@ -171,7 +169,7 @@ async function waitForImport(token: string, id: number, expected: number, name: 
   throw new Error(`${name} holds ${count} of ${expected} books after ${IMPORT_TIMEOUT_MS / 1000} s.`);
 }
 
-type Role = "reader" | "editor" | "librarian" | "outsider";
+export type Role = "reader" | "editor" | "librarian" | "outsider";
 
 /** 6. The role accounts: the permissions are Grimmory's, and each sees only the libraries named here. */
 const ROLES: Record<Role, { permissions: string[]; libraries: LibraryName[] }> = {
@@ -206,9 +204,180 @@ async function createAccount(token: string, role: Role, libraries: Record<Librar
   return account;
 }
 
+/** The books of a library, found by file name: Grimmory gives IDs in the order it walks the folders. */
+async function bookIds(token: string, library: LibraryName): Promise<Map<string, { id: number; fileId: number }>> {
+  const books = await request<{ id: number; libraryName: string; primaryFile: { id: number; fileName: string } }[]>(
+    "GET",
+    "books",
+    token,
+  );
+  return new Map(
+    books
+      .filter((book) => book.libraryName === library)
+      .map((book) => [book.primaryFile.fileName, { id: book.id, fileId: book.primaryFile.id }]),
+  );
+}
+
+function find(books: Map<string, { id: number; fileId: number }>, file: string) {
+  const book = books.get(file);
+  if (!book) throw new Error(`No book ${file} in the library.`);
+  return book;
+}
+
+/** What one account has done with books: read status, rating, progress, notes, highlights and bookmarks. */
+export interface Reading {
+  status?: [file: string, status: string][];
+  rating?: [file: string, rating: number][];
+  progress?: [file: string, percent: number][];
+  notes?: { file: string; title: string; content: string }[];
+  highlights?: { file: string; cfi: string; text: string; note: string; chapterTitle: string }[];
+  bookmarks?: { file: string; cfi: string; title: string }[];
+  shelf?: string[];
+}
+
+/**
+ * 7. The state the read tests expect, all in Reading. `reader` reads and annotates two books; `librarian`, who may
+ * see reading statistics, has read one and given up on another. Admin keeps a public shelf of the Sherlock Holmes
+ * novels and adds a review, which Grimmory otherwise only downloads from a provider.
+ */
+export const READING: Partial<Record<Role, Reading>> = {
+  reader: {
+    status: [
+      ["Pride and Prejudice.epub", "READ"],
+      ["The Hound of the Baskervilles.epub", "READING"],
+    ],
+    rating: [["Pride and Prejudice.epub", 9]],
+    progress: [["The Hound of the Baskervilles.epub", 40]],
+    notes: [{ file: "Pride and Prejudice.epub", title: "Opening", content: "The first line sets the tone." }],
+    highlights: [
+      {
+        file: "Pride and Prejudice.epub",
+        cfi: "epubcfi(/6/10!/4/2/1:0)",
+        text: "It is a truth universally acknowledged",
+        note: "The first line",
+        chapterTitle: "Chapter 1",
+      },
+    ],
+    bookmarks: [{ file: "The Hound of the Baskervilles.epub", cfi: "epubcfi(/6/12!/4/2/1:0)", title: "The legend" }],
+    shelf: ["Pride and Prejudice.epub"],
+  },
+  librarian: {
+    status: [
+      ["The Sign of the Four.epub", "READ"],
+      ["The Valley of Fear.epub", "ABANDONED"],
+    ],
+    rating: [["The Sign of the Four.epub", 8]],
+    progress: [["The Valley of Fear.epub", 25]],
+  },
+};
+
+export const PUBLIC_SHELF = {
+  name: "Sherlock Holmes",
+  books: ["The Sign of the Four.epub", "The Hound of the Baskervilles.epub", "The Valley of Fear.epub"],
+};
+export const REVIEW = {
+  file: "The Hound of the Baskervilles.epub",
+  review: {
+    metadataProvider: "Amazon",
+    reviewerName: "A. Reader",
+    title: "A fine mystery",
+    rating: 5,
+    date: "2026-01-01T00:00:00Z",
+    body: "Fog on the moor and a hound that will not leave the reader alone.",
+  },
+};
+/** A book whose similar books the seed waits for, as Grimmory computes them in the background. */
+export const SIMILAR_TO = "The Sign of the Four.epub";
+
+async function applyReading(token: string, books: Map<string, { id: number; fileId: number }>, reading: Reading) {
+  // Progress first: Grimmory sets a book with progress to READING, which would undo a status set before it.
+  for (const [file, percent] of reading.progress ?? []) {
+    const book = find(books, file);
+    await request("POST", "books/progress", token, {
+      bookId: book.id,
+      fileProgress: { bookFileId: book.fileId, progressPercent: percent },
+    });
+  }
+  for (const [file, status] of reading.status ?? []) {
+    await request("POST", "books/status", token, { bookIds: [find(books, file).id], status });
+  }
+  for (const [file, rating] of reading.rating ?? []) {
+    await request("PUT", "books/personal-rating", token, { ids: [find(books, file).id], rating });
+  }
+  for (const { file, ...note } of reading.notes ?? []) {
+    await request("POST", "book-notes", token, { bookId: find(books, file).id, ...note });
+  }
+  for (const { file, ...highlight } of reading.highlights ?? []) {
+    const bookId = find(books, file).id;
+    await request("POST", "annotations", token, { bookId, color: "#FFFF00", style: "highlight", ...highlight });
+  }
+  for (const { file, ...bookmark } of reading.bookmarks ?? []) {
+    await request("POST", "bookmarks", token, { bookId: find(books, file).id, ...bookmark });
+  }
+  if (reading.shelf) {
+    // Every account starts with a shelf of its own, "Favorites".
+    const [favorites] = await request<{ id: number }[]>("GET", "shelves", token);
+    const bookIdsOnShelf = reading.shelf.map((file) => find(books, file).id);
+    await request("POST", "books/shelves", token, {
+      bookIds: bookIdsOnShelf,
+      shelvesToAssign: [favorites!.id],
+      shelvesToUnassign: [],
+    });
+  }
+}
+
+async function createReadingState(
+  token: string,
+  accounts: Record<"admin" | Role, { username: string; password: string }>,
+) {
+  const books = await bookIds(token, "Reading");
+
+  const shelf = await request<{ id: number }>("POST", "shelves", token, {
+    name: PUBLIC_SHELF.name,
+    icon: "search",
+    iconType: "LUCIDE",
+    publicShelf: true,
+  });
+  await request("POST", "books/shelves", token, {
+    bookIds: PUBLIC_SHELF.books.map((file) => find(books, file).id),
+    shelvesToAssign: [shelf.id],
+    shelvesToUnassign: [],
+  });
+
+  // Without REPLACE_WHEN_PROVIDED, Grimmory empties every field the request leaves out.
+  await request("PUT", `books/${find(books, REVIEW.file).id}/metadata?replaceMode=REPLACE_WHEN_PROVIDED`, token, {
+    metadata: { bookReviews: [REVIEW.review] },
+    clearFlags: {},
+  });
+
+  for (const [role, reading] of Object.entries(READING) as [Role, Reading][]) {
+    await applyReading(await signIn(accounts[role].username, accounts[role].password), books, reading);
+  }
+
+  // Similar books come from a task that the seed disabled on its schedule; it runs once here.
+  await request("POST", "tasks/start", token, {
+    taskType: "UPDATE_BOOK_RECOMMENDATIONS",
+    triggeredByCron: false,
+    options: null,
+  });
+  const deadline = Date.now() + IMPORT_TIMEOUT_MS;
+  const similarTo = find(books, SIMILAR_TO).id;
+  while ((await request<unknown[]>("GET", `books/${similarTo}/recommendations?limit=1`, token)).length === 0) {
+    if (Date.now() > deadline) throw new Error("Grimmory computed no similar books.");
+    await sleep(1_000);
+  }
+  return { shelves: { [PUBLIC_SHELF.name]: shelf.id } };
+}
+
 // ---------------------------------------------------------------------------
 
 async function main() {
+  const [address, seedFile] = process.argv.slice(2);
+  if (!address || !seedFile) {
+    console.error("Usage: node integration/seed.ts <grimmory-url> <seed-file>");
+    process.exit(2);
+  }
+  url = address;
   const manifest = JSON.parse(readFileSync(join(HERE, "library", "library.json"), "utf8")) as { books: { file: string }[] };
   const { data: health } = await request<{ data: { version: string } }>("GET", "healthcheck", undefined);
 
@@ -239,11 +408,25 @@ async function main() {
   }
   step(`created the accounts ${Object.keys(accounts).join(", ")}`);
 
-  writeFileSync(seedFile!, `${JSON.stringify({ url, version: health.version, accounts, libraries }, null, 2)}\n`);
+  const { shelves } = await createReadingState(token, accounts);
+  step("created the shelves, reading state, notes, highlights, review and similar books the read tests expect");
+
+  // The tests find books by their file in the test set, as library.json names them.
+  const books: Record<string, number> = {};
+  for (const library of LIBRARIES) {
+    for (const [file, { id }] of await bookIds(token, library)) books[`${library}/${file}`] = id;
+  }
+
+  writeFileSync(
+    seedFile,
+    `${JSON.stringify({ url, version: health.version, accounts, libraries, books, shelves }, null, 2)}\n`,
+  );
   step(`wrote ${seedFile}`);
 }
 
-main().catch((error: unknown) => {
-  console.error(`seed: ${error instanceof Error ? error.message : String(error)}`);
-  process.exit(1);
-});
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main().catch((error: unknown) => {
+    console.error(`seed: ${error instanceof Error ? error.message : String(error)}`);
+    process.exit(1);
+  });
+}

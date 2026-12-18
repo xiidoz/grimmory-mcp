@@ -19,10 +19,60 @@ export interface Seed {
   version: string;
   accounts: Record<AccountName, { username: string; password: string }>;
   libraries: Record<"Reading" | "Workbench", { id: number; path: string }>;
+  /** Book IDs by file in the test set, such as "Reading/Pride and Prejudice.epub". */
+  books: Record<string, number>;
+  /** Shelf IDs by name, for the shelves the seed made. */
+  shelves: Record<string, number>;
+}
+
+/** What Grimmory stores for a book once it has imported it, as library.json records it. */
+export interface StoredMetadata {
+  title: string;
+  authors: string[];
+  seriesName?: string;
+  seriesNumber?: number;
+  language?: string;
+  isbn13?: string;
+  publishedDate?: string;
+  publisher?: string;
+  categories?: string[];
+  pageCount?: number;
+}
+
+const STORED_FIELDS = [
+  "title",
+  "authors",
+  "seriesName",
+  "seriesNumber",
+  "language",
+  "isbn13",
+  "publishedDate",
+  "publisher",
+  "categories",
+  "pageCount",
+] as const satisfies readonly (keyof StoredMetadata)[];
+
+/** The fields of Grimmory's metadata that library.json records: empty ones left out, categories sorted. */
+export function storedMetadata(metadata: Record<string, unknown>): StoredMetadata {
+  const stored: Record<string, unknown> = {};
+  for (const field of STORED_FIELDS) {
+    const value = metadata[field];
+    if (value === undefined || value === null || (Array.isArray(value) && value.length === 0)) continue;
+    stored[field] = field === "categories" ? [...(value as string[])].sort() : value;
+  }
+  return stored as unknown as StoredMetadata;
+}
+
+export interface ManifestBook {
+  file: string;
+  format: string;
+  source: { made?: { kind: string; chapters?: string[]; comic?: string } };
+  metadata: StoredMetadata;
 }
 
 export interface LibraryManifest {
-  books: { file: string; format: string }[];
+  comics: Record<string, { pages: number; comicInfo: Record<string, string | number> }>;
+  books: ManifestBook[];
 }
 
 let seed: Seed | undefined;
@@ -34,6 +84,13 @@ export function readSeed(): Seed {
   if (!path) throw new Error("GRIMMORY_IT_SEED is not set: run the integration tests with `npm run test:integration`.");
   seed = JSON.parse(readFileSync(path, "utf8")) as Seed;
   return seed;
+}
+
+/** The ID Grimmory gave the book in this file of the test set, such as "Reading/The Raven.epub". */
+export function bookId(file: string): number {
+  const id = readSeed().books[file];
+  if (id === undefined) throw new Error(`The seed found no book ${file}.`);
+  return id;
 }
 
 /** The test set's manifest, integration/library/library.json. */
@@ -92,6 +149,31 @@ export async function connectAs(account: AccountName, env: Record<string, string
     },
     async close() {
       await client.close();
+    },
+  };
+}
+
+export interface Accounts {
+  /** Calls a tool as one of the seed's accounts, starting the server for that account on first use. */
+  call(account: AccountName, name: string, args?: Record<string, unknown>): Promise<ToolResult>;
+  close(): Promise<void>;
+}
+
+/** One server per account, shared by the tests of a file; close it in afterAll. */
+export function accounts(): Accounts {
+  const open = new Map<AccountName, Promise<Connection>>();
+  return {
+    async call(account, name, args) {
+      let connection = open.get(account);
+      if (!connection) {
+        connection = connectAs(account);
+        open.set(account, connection);
+      }
+      return (await connection).call(name, args);
+    },
+    async close() {
+      for (const connection of open.values()) await (await connection).close();
+      open.clear();
     },
   };
 }

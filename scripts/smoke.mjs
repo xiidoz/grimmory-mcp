@@ -63,9 +63,10 @@ const LIBRARY_EXPORTS = [
   'ConfigurationError',
   'readClientConfig',
   'ResponseFormatter',
-  'OPT_IN_TOOLS',
-  'parseEnabledTools',
-  'ENABLE_TOOLS_ENV',
+  'parseToolNames',
+  'parseReadOnly',
+  'DISABLE_TOOLS_ENV',
+  'READ_ONLY_ENV',
   'TESTED_GRIMMORY_VERSION',
 ];
 
@@ -244,15 +245,17 @@ const RUN_ID = `${process.pid}-${randomBytes(4).toString('hex')}`;
 let containerCount = 0;
 
 class ServerProcess {
-  constructor(fake) {
+  /** @param extraEnv further GRIMMORY_* settings for this server, such as GRIMMORY_MCP_READ_ONLY. */
+  constructor(fake, extraEnv = {}) {
     const host = IMAGE && DOCKER_HOST ? DOCKER_HOST : '127.0.0.1';
-    // The only GRIMMORY_* settings: those of this shell are gone (see the top), and GRIMMORY_MCP_ENABLE_TOOLS and the
+    // The only GRIMMORY_* settings: those of this shell are gone (see the top), and GRIMMORY_MCP_READ_ONLY and the
     // like would change the tool list.
     const env = {
       ...process.env,
       GRIMMORY_URL: `http://${host}:${fake.port}`,
       GRIMMORY_USERNAME: USERNAME,
       GRIMMORY_PASSWORD: PASSWORD,
+      ...extraEnv,
     };
     // Named, so that it can be removed: killing the docker run client leaves the container running.
     this.container = IMAGE ? `grimmory-mcp-smoke-${RUN_ID}-${++containerCount}` : undefined;
@@ -270,6 +273,7 @@ class ServerProcess {
             'GRIMMORY_USERNAME',
             '-e',
             'GRIMMORY_PASSWORD',
+            ...Object.keys(extraEnv).flatMap((name) => ['-e', name]),
             '--name',
             this.container,
             IMAGE,
@@ -407,9 +411,9 @@ class ServerProcess {
 }
 
 /** Start a fake Grimmory and the server, run `body`, and clean up; on a failure, show the server's stderr. */
-async function withServer(mode, body) {
+async function withServer(mode, body, extraEnv) {
   const fake = await startFake(mode);
-  const server = new ServerProcess(fake);
+  const server = new ServerProcess(fake, extraEnv);
   const failedBefore = failed;
   try {
     await body(server, fake);
@@ -425,15 +429,42 @@ async function withServer(mode, body) {
 // Checks
 // ---------------------------------------------------------------------------
 
-/** Every tool dist/lib.js registers, and those on by default: all but OPT_IN_TOOLS. */
+/** Every tool dist/lib.js registers, all on by default, and those left on with GRIMMORY_MCP_READ_ONLY. */
 async function expectedTools() {
   const lib = await import(LIBRARY_ENTRY);
   // Registration only keeps the client; it sends nothing.
   const client = new lib.GrimmoryClient({ baseUrl: 'http://127.0.0.1', username: USERNAME, password: PASSWORD });
   const { registered } = lib.createGrimmoryServer(client).tools;
-  const unknown = lib.OPT_IN_TOOLS.filter((name) => !registered.includes(name));
-  if (unknown.length > 0) throw new Error(`OPT_IN_TOOLS names tools that are not registered: ${unknown.join(', ')}`);
-  return { all: registered, defaults: registered.filter((name) => !lib.OPT_IN_TOOLS.includes(name)) };
+  const { disabled } = lib.createGrimmoryServer(client, { readOnly: true }).tools;
+  if (disabled.length === 0) throw new Error('read-only mode turns off no tool');
+  return { all: registered, readOnly: registered.filter((name) => !disabled.includes(name)) };
+}
+
+/** Every tool name tools/list returns, all pages. */
+async function listToolNames(server) {
+  const names = [];
+  let cursor;
+  do {
+    const page = await server.request('tools/list', cursor === undefined ? {} : { cursor });
+    names.push(...page.tools.map((tool) => tool.name));
+    cursor = page.nextCursor;
+  } while (cursor !== undefined);
+  return names;
+}
+
+/** Throw unless `names` holds each of `expected` exactly once and nothing else. */
+function expectNames(names, expected) {
+  const missing = expected.filter((name) => !names.includes(name));
+  const extra = names.filter((name) => !expected.includes(name));
+  const twice = names.filter((name, index) => names.indexOf(name) !== index);
+  if (missing.length > 0 || extra.length > 0 || twice.length > 0) {
+    const parts = [
+      missing.length > 0 && `missing ${missing.join(', ')}`,
+      extra.length > 0 && `not expected ${extra.join(', ')}`,
+      twice.length > 0 && `listed twice ${twice.join(', ')}`,
+    ];
+    throw new Error(parts.filter(Boolean).join('; '));
+  }
 }
 
 /**
@@ -498,25 +529,9 @@ async function checkSession(tools) {
 
       await check('tools/list', async () => {
         if (tools instanceof Error) throw new Error(`no expected tool list: ${tools.message}`);
-        const names = [];
-        let cursor;
-        do {
-          const page = await server.request('tools/list', cursor === undefined ? {} : { cursor });
-          names.push(...page.tools.map((tool) => tool.name));
-          cursor = page.nextCursor;
-        } while (cursor !== undefined);
-        const missing = tools.defaults.filter((name) => !names.includes(name));
-        const extra = names.filter((name) => !tools.defaults.includes(name));
-        const twice = names.filter((name, index) => names.indexOf(name) !== index);
-        if (missing.length > 0 || extra.length > 0 || twice.length > 0) {
-          const parts = [
-            missing.length > 0 && `missing ${missing.join(', ')}`,
-            extra.length > 0 && `not expected ${extra.join(', ')}`,
-            twice.length > 0 && `listed twice ${twice.join(', ')}`,
-          ];
-          throw new Error(parts.filter(Boolean).join('; '));
-        }
-        return `the ${names.length} default tools; the ${tools.all.length - names.length} opt-in tools are off`;
+        const names = await listToolNames(server);
+        expectNames(names, tools.all);
+        return `all ${names.length} tools`;
       });
 
       await check('tools/call grimmory_list_libraries', async () => {
@@ -563,6 +578,31 @@ async function checkSession(tools) {
       return `${server.lines} lines, each a JSON-RPC 2.0 message`;
     });
   });
+}
+
+/**
+ * GRIMMORY_MCP_READ_ONLY leaves only the read tools, and GRIMMORY_MCP_ENABLE_TOOLS, which no longer has an effect,
+ * gets a note on stderr. Both are read by the command line only, so only this check sees them work end to end.
+ */
+async function checkReadOnly(tools) {
+  const env = { GRIMMORY_MCP_READ_ONLY: 'true', GRIMMORY_MCP_ENABLE_TOOLS: 'update_rating' };
+  await withServer(
+    'accept',
+    async (server) => {
+      await check('read-only mode', async () => {
+        if (tools instanceof Error) throw new Error(`no expected tool list: ${tools.message}`);
+        await server.request('initialize', INITIALIZE);
+        server.send({ jsonrpc: '2.0', method: 'notifications/initialized' });
+        const names = await listToolNames(server);
+        expectNames(names, tools.readOnly);
+        if (!server.stderr.includes('GRIMMORY_MCP_ENABLE_TOOLS has no effect any more')) {
+          throw new Error('stderr has no note that GRIMMORY_MCP_ENABLE_TOOLS has no effect');
+        }
+        return `the ${names.length} read tools; a note on GRIMMORY_MCP_ENABLE_TOOLS`;
+      });
+    },
+    env,
+  );
 }
 
 /**
@@ -709,6 +749,7 @@ try {
     : new Error('dist/lib.js failed the library check');
   await checkCommandLineEntry();
   await checkSession(tools);
+  await checkReadOnly(tools);
   await checkAnswersAtExit();
   await checkSigterm();
   await checkLeavingDuringSignIn();

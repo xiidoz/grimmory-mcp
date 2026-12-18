@@ -43,7 +43,7 @@ function lockedBook(id: number, locks: Record<string, boolean>): Book {
 }
 
 beforeEach(async () => {
-  h = await createHarness({ enable: "all" });
+  h = await createHarness();
   h.fake.on("GET", "/api/v1/settings", settings(false));
 });
 

@@ -10,10 +10,10 @@ import { constants } from 'node:os';
 import { PassThrough } from 'node:stream';
 import type { McpServer } from '@modelcontextprotocol/server';
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio';
-import { ENABLE_TOOLS_ENV, TESTED_GRIMMORY_VERSION } from './constants.js';
+import { DISABLE_TOOLS_ENV, ENABLE_TOOLS_ENV, READ_ONLY_ENV, TESTED_GRIMMORY_VERSION } from './constants.js';
 import { createGrimmoryServer } from './server.js';
 import { ConfigurationError, GrimmoryClient } from './services/grimmory-client.js';
-import { parseEnabledTools, reportEnabledTools } from './tools/common.js';
+import { parseReadOnly, parseToolNames } from './tools/common.js';
 import { logError, logInfo } from './utils.js';
 
 /** How long shutdown waits for the MCP server to close. */
@@ -72,8 +72,10 @@ async function main() {
   const input = watchStdin();
 
   let client: GrimmoryClient;
+  let readOnly: boolean;
   try {
     client = new GrimmoryClient();
+    readOnly = parseReadOnly(process.env[READ_ONLY_ENV]);
   } catch (error) {
     if (error instanceof ConfigurationError) {
       logError(error.message);
@@ -82,8 +84,13 @@ async function main() {
     throw error;
   }
 
-  const { enabled, ignored } = parseEnabledTools(process.env[ENABLE_TOOLS_ENV]);
-  reportEnabledTools(enabled, ignored);
+  const disabled = parseToolNames(process.env[DISABLE_TOOLS_ENV]);
+  if (process.env[ENABLE_TOOLS_ENV]?.trim()) {
+    logInfo(
+      `${ENABLE_TOOLS_ENV} has no effect any more: every tool is on. Turn tools off by name with ` +
+        `${DISABLE_TOOLS_ENV}, or all write tools with ${READ_ONLY_ENV}=true.`,
+    );
+  }
 
   const authResult = await client.authenticate();
   if (stopping) return;
@@ -92,12 +99,15 @@ async function main() {
     process.exit(1);
   }
 
-  const created = createGrimmoryServer(client, { enabledTools: enabled });
+  const created = createGrimmoryServer(client, { readOnly, disabled });
   const { tools } = created;
+  const unknown = [...disabled].filter((name) => !tools.registered.includes(name));
+  if (unknown.length > 0) logInfo(`${DISABLE_TOOLS_ENV} ignores ${unknown.join(', ')}: there is no such tool.`);
   const active = tools.registered.length - tools.disabled.length;
+  const by = [readOnly && READ_ONLY_ENV, disabled.size > 0 && DISABLE_TOOLS_ENV].filter(Boolean).join(' and ');
   logInfo(
     `${active} tools registered` +
-      (tools.disabled.length ? `; ${tools.disabled.length} opt-in tools stay off (see ${ENABLE_TOOLS_ENV})` : '') +
+      (tools.disabled.length ? `; ${tools.disabled.length} turned off by ${by}` : '') +
       `. Tested with Grimmory v${TESTED_GRIMMORY_VERSION}.`,
   );
 

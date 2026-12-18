@@ -10,7 +10,7 @@ import type { BookStatusUpdateResponse } from "../src/types.js";
 let h: Harness;
 
 beforeEach(async () => {
-  h = await createHarness({ enable: "all" });
+  h = await createHarness();
 });
 
 afterEach(async () => {

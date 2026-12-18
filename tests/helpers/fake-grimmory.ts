@@ -11,7 +11,6 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import { GrimmoryClient } from "../../src/services/grimmory-client.js";
 import type { PageInfo, summariseBook } from "../../src/services/response-formatter.js";
 import { createGrimmoryServer } from "../../src/server.js";
-import { OPT_IN_TOOLS } from "../../src/tools/common.js";
 
 export const BASE_URL = "https://grimmory.example";
 
@@ -175,10 +174,11 @@ export interface Harness {
 /**
  * Start the real server with a fake Grimmory behind it.
  *
- * @param options.enable  opt-in tools to enable; "all" enables every one.
+ * @param options.readOnly  leave only the read tools on (GRIMMORY_MCP_READ_ONLY).
+ * @param options.disable  tools to turn off by full name (GRIMMORY_MCP_DISABLE_TOOLS).
  */
 export async function createHarness(
-  options: { enable?: string[] | "all"; timeoutMs?: number; longTimeoutMs?: number } = {},
+  options: { readOnly?: boolean; disable?: string[]; timeoutMs?: number; longTimeoutMs?: number } = {},
 ): Promise<Harness> {
   const fake = new FakeGrimmory();
   vi.stubGlobal("fetch", fake.fetch);
@@ -190,8 +190,10 @@ export async function createHarness(
     timeoutMs: options.timeoutMs ?? 2000,
     longTimeoutMs: options.longTimeoutMs ?? 2000,
   });
-  const enabled = new Set<string>(options.enable === "all" ? OPT_IN_TOOLS : (options.enable ?? []));
-  const { server } = createGrimmoryServer(client, { enabledTools: enabled });
+  const { server } = createGrimmoryServer(client, {
+    readOnly: options.readOnly,
+    disabled: options.disable && new Set(options.disable),
+  });
 
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   const mcp = new Client({ name: "test-client", version: "0.0.1" });

@@ -18,7 +18,7 @@ import type { AuthorSearchResult, AuthorSummary, CoverImage } from "../src/types
 let h: Harness;
 
 beforeEach(async () => {
-  h = await createHarness({ enable: "all" });
+  h = await createHarness();
 });
 
 afterEach(async () => {

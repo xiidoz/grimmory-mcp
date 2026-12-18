@@ -17,22 +17,15 @@ try {
   console.error(`check-docs: cannot load dist/lib.js. Run npm run build first. (${error.message})`);
   process.exit(1);
 }
-const { createGrimmoryServer, GrimmoryClient, OPT_IN_TOOLS, parseEnabledTools } = lib;
+const { createGrimmoryServer, GrimmoryClient, parseToolNames } = lib;
 
 const client = new GrimmoryClient({ baseUrl: 'http://127.0.0.1', username: 'check-docs', password: 'check-docs' });
 const { tools } = createGrimmoryServer(client);
 const registered = new Set(tools.registered);
-const optIn = new Set(OPT_IN_TOOLS);
 
 const problems = [];
 const report = (where, message) => problems.push(`${where}: ${message}`);
 const fullName = (name) => (name.startsWith('grimmory_') ? name : `grimmory_${name}`);
-
-for (const name of OPT_IN_TOOLS) {
-  if (!registered.has(name)) {
-    report('src/tools/common.ts', `OPT_IN_TOOLS names ${name}, which the server does not register.`);
-  }
-}
 
 // Every grimmory_* name in the text must be a registered tool.
 function checkToolNames(file, text) {
@@ -48,38 +41,29 @@ function checkToolNames(file, text) {
   });
 }
 
-/** Report every name in a GRIMMORY_MCP_ENABLE_TOOLS value that the server would ignore. */
-function checkEnableValue(where, value) {
+/** Report every name in a GRIMMORY_MCP_DISABLE_TOOLS value that is not a registered tool. */
+function checkDisableValue(where, value) {
   if (value.includes('<')) return; // a placeholder such as <names>
-  for (const name of parseEnabledTools(value).ignored) {
-    if (name.startsWith('grimmory_')) continue; // checkToolNames reports these
-    const what = registered.has(fullName(name.toLowerCase())) ? 'is always on' : 'is not a registered tool';
-    report(where, `GRIMMORY_MCP_ENABLE_TOOLS ignores ${name}, which ${what}.`);
+  for (const name of parseToolNames(value)) {
+    if (!registered.has(name)) report(where, `GRIMMORY_MCP_DISABLE_TOOLS names ${name}, which is not a registered tool.`);
   }
 }
 
-// GRIMMORY_MCP_ENABLE_TOOLS=<names>, and quoted values after = or : with or without spaces: shell, PowerShell,
-// TOML, YAML and JSON ("GRIMMORY_MCP_ENABLE_TOOLS": "<names>").
-const ENABLE_VALUE = /GRIMMORY_MCP_ENABLE_TOOLS(?:=([\w,;]+)|"?\s*[=:]\s*(["'])(.*?)\2)/g;
-// "(needs update_rating enabled)", also with several names, in backticks or not.
-const TOOL_NAME = /[a-z][a-z0-9]*(?:_[a-z0-9]+)+/g;
-const NAME = `\`?${TOOL_NAME.source}\`?`;
-const NEEDS_ENABLED = new RegExp(`\\b[Nn]eeds (${NAME}(?:(?:, |,? and )${NAME})*) enabled\\b`, 'g');
+// GRIMMORY_MCP_DISABLE_TOOLS=<names>, and quoted values after = or : with or without spaces: shell, PowerShell,
+// TOML, YAML and JSON ("GRIMMORY_MCP_DISABLE_TOOLS": "<names>").
+const DISABLE_VALUE = /GRIMMORY_MCP_DISABLE_TOOLS(?:=([\w,;]+)|"?\s*[=:]\s*(["'])(.*?)\2)/g;
 
-// Examples that enable tools must name opt-in tools, fenced code blocks included.
-function checkEnableExamples(file, text) {
+// Examples that turn tools off must name registered tools, fenced code blocks included. Since every tool is on,
+// nothing may say that a tool is opt-in or needs to be enabled.
+function checkToolSwitches(file, text, { enableNote = false } = {}) {
   text.split('\n').forEach((line, index) => {
     const where = `${file}:${index + 1}`;
-    for (const match of line.matchAll(ENABLE_VALUE)) checkEnableValue(where, match[1] ?? match[3]);
-    for (const [, list] of line.matchAll(NEEDS_ENABLED)) {
-      for (const [name] of list.matchAll(TOOL_NAME)) {
-        const full = fullName(name);
-        if (registered.has(full) && !optIn.has(full)) {
-          report(where, `says ${name} needs to be enabled, but it is always on.`);
-        } else if (!registered.has(full) && !name.startsWith('grimmory_')) {
-          report(where, `${name} is not a registered tool.`); // checkToolNames reports grimmory_* names
-        }
-      }
+    for (const match of line.matchAll(DISABLE_VALUE)) checkDisableValue(where, match[1] ?? match[3]);
+    if (/\bopt-in\b|\bneeds [\w`, ]+ enabled\b/i.test(line) && !(enableNote && line.includes('has no effect any more'))) {
+      report(where, 'says a tool is opt-in or must be enabled, but every tool is on.');
+    }
+    if (line.includes('GRIMMORY_MCP_ENABLE_TOOLS') && !(enableNote && line.includes('has no effect any more'))) {
+      report(where, 'names GRIMMORY_MCP_ENABLE_TOOLS, which has no effect any more.');
     }
   });
 }
@@ -91,7 +75,7 @@ function checkEnableExamples(file, text) {
 const README = 'README.md';
 const readme = readFileSync(join(root, README), 'utf8').replace(/\r\n?/g, '\n');
 checkToolNames(README, readme);
-checkEnableExamples(README, readme);
+checkToolSwitches(README, readme, { enableNote: true });
 
 // Lines outside fenced code blocks and HTML comments, with their line numbers.
 const prose = [];
@@ -136,9 +120,9 @@ function section(title, required) {
 }
 
 const toolsSection = section('Tools', true);
-const optInSection = section('Opt-in tools', true);
+const switchesSection = section('Turning tools off', true);
 
-// The tool tables: one row per registered tool, "Opt-in." exactly on the opt-in tools.
+// The tool tables: one row per registered tool.
 if (toolsSection) {
   const rows = new Map();
   for (const { number, text } of toolsSection) {
@@ -152,62 +136,15 @@ if (toolsSection) {
   for (const [name, { number, description }] of rows) {
     const where = `${README}:${number}`;
     if (!registered.has(name)) continue; // reported by checkToolNames
-    const marked = description.startsWith('Opt-in.');
-    if (optIn.has(name) && !marked) report(where, `${name} is opt-in, but its row does not start with "Opt-in.".`);
-    if (!optIn.has(name) && marked) report(where, `${name} is always on, but its row starts with "Opt-in.".`);
+    if (!description) report(where, `the row of ${name} has no description.`);
   }
   for (const name of tools.registered) {
     if (!rows.has(name)) report(README, `the tool tables lack ${name}.`);
   }
 }
 
-const NUMBER_WORDS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven',
-  'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen', 'twenty'];
-
-/** The count a sentence such as "Seven delete data ...:" states for the list after it. */
-function statedCount(sentence) {
-  if (!sentence.endsWith(':')) return undefined;
-  const first = sentence.match(/^\w+/)?.[0].toLowerCase();
-  if (first === undefined) return undefined;
-  if (/^\d+$/.test(first)) return Number(first);
-  const index = NUMBER_WORDS.indexOf(first);
-  return index === -1 ? undefined : index;
-}
-
-// The opt-in section: its lines that hold only tool names list exactly OPT_IN_TOOLS.
-if (optInSection) {
-  const listed = new Map();
-  let previous = '';
-  for (const { number, text } of optInSection) {
-    const names = [...text.matchAll(/`([a-z0-9_]+)`/g)].map((match) => fullName(match[1]));
-    const rest = text.replace(/`[a-z0-9_]+`/g, '').replace(/\band\b/g, '').replace(/[\s,.;]/g, '');
-    if (names.length > 0 && rest === '') {
-      const count = statedCount(previous);
-      if (count !== undefined && count !== names.length) {
-        const message = `this list holds ${names.length} tools, but the sentence before it says ${count}.`;
-        report(`${README}:${number}`, message);
-      }
-      for (const name of names) {
-        if (listed.has(name)) report(`${README}:${number}`, `the opt-in section lists ${name} twice.`);
-        listed.set(name, number);
-      }
-    }
-    if (text.trim()) previous = text.trim();
-  }
-  if (listed.size === 0) {
-    report(README, 'the opt-in section has no line that lists the opt-in tools.');
-  } else {
-    for (const name of OPT_IN_TOOLS) {
-      if (!listed.has(name)) report(README, `the opt-in section does not list ${name}.`);
-    }
-    for (const [name, number] of listed) {
-      if (!optIn.has(name)) report(`${README}:${number}`, `the opt-in section lists ${name}, which is not opt-in.`);
-    }
-  }
-}
-
 // These sections name tools without the grimmory_ prefix.
-for (const lines of [section('Permissions'), optInSection, section('Safety')]) {
+for (const lines of [section('Permissions'), switchesSection, section('Safety')]) {
   for (const { number, text } of lines ?? []) {
     for (const [, name] of text.matchAll(/`([a-z][a-z0-9]*(?:_[a-z0-9]+)+)`/g)) {
       if (!name.startsWith('grimmory_') && !registered.has(fullName(name))) {
@@ -217,38 +154,23 @@ for (const lines of [section('Permissions'), optInSection, section('Safety')]) {
   }
 }
 
-// The example in the Configuration table's GRIMMORY_MCP_ENABLE_TOOLS row.
-for (const { number, text } of prose) {
-  if (!text.trim().startsWith('| `GRIMMORY_MCP_ENABLE_TOOLS`')) continue;
-  for (const [, value] of text.matchAll(/\bfor example `([^`]+)`/gi)) checkEnableValue(`${README}:${number}`, value);
+// The example in the Configuration table's GRIMMORY_MCP_DISABLE_TOOLS row, and the names in the switches section.
+for (const { number, text } of [...prose.filter(({ text }) => text.trim().startsWith('| `GRIMMORY_MCP_DISABLE_TOOLS`')), ...(switchesSection ?? [])]) {
+  for (const [, value] of text.matchAll(/\bfor example `([^`]+)`/gi)) checkDisableValue(`${README}:${number}`, value);
 }
 
-// The counts the README states: "52 tools", "21 of them stay off", "These 21 write tools stay hidden".
-const expected = { tools: tools.registered.length, off: tools.disabled.length };
-const COUNTS = [
-  { kind: 'tools', pattern: /\b(\d+) tools\b(?! stay)/g },
-  { kind: 'off', pattern: /\b(\d+) (?:of them|(?:opt-in |write )?tools) stay (?:off|hidden)\b/g },
-  { kind: 'off', pattern: /\b(\d+) opt-in tools\b(?! stay)/g },
-];
-const stated = { tools: 0, off: 0 };
+// The number of tools the README states: "52 tools".
+const expected = tools.registered.length;
+let stated = 0;
 for (const { number, text } of prose) {
-  for (const { kind, pattern } of COUNTS) {
-    for (const match of text.matchAll(pattern)) {
-      stated[kind] += 1;
-      if (Number(match[1]) !== expected[kind]) {
-        const truth =
-          kind === 'tools' ? `the server registers ${expected.tools} tools` : `${expected.off} tools are opt-in`;
-        report(`${README}:${number}`, `says "${match[0]}", but ${truth}.`);
-      }
+  for (const match of text.matchAll(/\b(\d+) tools\b/g)) {
+    stated += 1;
+    if (Number(match[1]) !== expected) {
+      report(`${README}:${number}`, `says "${match[0]}", but the server registers ${expected} tools.`);
     }
   }
 }
-if (stated.tools === 0) {
-  report(README, `states the number of tools nowhere this script recognises ("${expected.tools} tools").`);
-}
-if (stated.off === 0) {
-  report(README, `states nowhere this script recognises how many tools stay off ("${expected.off} of them stay off").`);
-}
+if (stated === 0) report(README, `states the number of tools nowhere this script recognises ("${expected} tools").`);
 
 // ---------------------------------------------------------------------------
 // Skills (their test-results.md files are upstream leftovers and not checked)
@@ -264,7 +186,7 @@ const skillFiles = existsSync(skillsDir)
 for (const file of skillFiles) {
   const text = readFileSync(join(root, file), 'utf8').replace(/\r\n?/g, '\n');
   checkToolNames(file, text);
-  checkEnableExamples(file, text);
+  checkToolSwitches(file, text);
 }
 
 if (problems.length > 0) {
@@ -273,7 +195,6 @@ if (problems.length > 0) {
   process.exitCode = 1;
 } else {
   console.log(
-    `check-docs: ${README} and ${skillFiles.length} skill files match the ${expected.tools} registered tools ` +
-      `(${expected.off} opt-in).`,
+    `check-docs: ${README} and ${skillFiles.length} skill files match the ${expected} registered tools.`,
   );
 }

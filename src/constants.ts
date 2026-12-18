@@ -43,5 +43,11 @@ export const MAX_ITEMS_LOOP = 10;
 /** Grimmory caches recommendations with the first limit asked for, so always ask for the maximum */
 export const RECOMMENDATION_LIMIT = 25;
 
-/** Environment variable that enables opt-in tools by name */
+/** Environment variable that leaves only the tools that change nothing */
+export const READ_ONLY_ENV = 'GRIMMORY_MCP_READ_ONLY';
+
+/** Environment variable that turns tools off by name */
+export const DISABLE_TOOLS_ENV = 'GRIMMORY_MCP_DISABLE_TOOLS';
+
+/** Environment variable that once turned on opt-in tools; read only to say that it has no effect any more */
 export const ENABLE_TOOLS_ENV = 'GRIMMORY_MCP_ENABLE_TOOLS';

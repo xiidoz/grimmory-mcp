@@ -11,6 +11,7 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import { GrimmoryClient } from "../../src/services/grimmory-client.js";
 import type { PageInfo, summariseBook } from "../../src/services/response-formatter.js";
 import { createGrimmoryServer } from "../../src/server.js";
+import { recordedAnswer } from "./recorded.js";
 
 export const BASE_URL = "https://grimmory.example";
 
@@ -50,9 +51,9 @@ export function empty(status = 200): Response {
   return new Response(null, { status });
 }
 
-/** Grimmory's error body. */
+/** Grimmory's error body, as it answered a refused request. */
 export function apiError(status: number, message: string): Response {
-  return json({ status, message, timestamp: "2026-01-01T00:00:00" }, status);
+  return json({ ...recordedAnswer<object>("book-refused"), status, message }, status);
 }
 
 /** What Grimmory answers for a GET to a route it does not have: its web app. */
@@ -78,7 +79,7 @@ export class FakeGrimmory {
   constructor() {
     this.on("POST", "/api/v1/auth/login", () => {
       this.loginCount += 1;
-      return json({ accessToken: fakeJwt(), refreshToken: fakeJwt(86400), expires: 7200, isDefaultPassword: false });
+      return json({ ...recordedAnswer<object>("login"), accessToken: fakeJwt(), refreshToken: fakeJwt(86400) });
     });
   }
 

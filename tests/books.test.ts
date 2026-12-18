@@ -57,7 +57,7 @@ describe("grimmory_list_books", () => {
     const body = (await h.call("grimmory_list_books", { size: 1 })).json<ListJson<BookSummary>>();
 
     expect(body.content).toEqual([
-      expect.objectContaining({ id: 1, title: "Pride and Prejudice", authors: ["Jane Austen"], readStatus: "UNREAD" }),
+      expect.objectContaining({ id: 4, title: "Northanger Abbey", authors: ["Jane Austen"] }),
     ]);
     expect(body.page).toEqual({ number: 0, size: 1, totalElements: 3, totalPages: 3 });
     expect(body.hasNext).toBe(true);
@@ -69,7 +69,7 @@ describe("grimmory_list_books", () => {
     const result = await h.call("grimmory_list_books", { response_format: "markdown" });
 
     expect(result.isError).toBe(false);
-    expect(result.text).toContain("**Pride and Prejudice** by Jane Austen (ID 1");
+    expect(result.text).toContain("**Northanger Abbey** by Jane Austen (ID 4");
     expect(result.text).toContain("8/10");
   });
 
@@ -104,11 +104,12 @@ describe("grimmory_get_book", () => {
   });
 
   it("shows each file with its folder in the library", async () => {
-    h.fake.on("GET", "/api/v1/books/1", createBook());
+    const book = createBook();
+    h.fake.on("GET", "/api/v1/books/1", { ...book, primaryFile: { ...book.primaryFile!, fileSubPath: "Jane Austen" } });
 
     const result = await h.call("grimmory_get_book", { bookId: 1, response_format: "markdown" });
 
-    expect(result.text).toContain("EPUB, Jane Austen/Pride and Prejudice - Jane Austen.epub, 512 KB");
+    expect(result.text).toContain("EPUB, Jane Austen/Pride and Prejudice.epub, 794 KB");
   });
 
   it("accepts a numeric string ID", async () => {
@@ -125,7 +126,7 @@ describe("grimmory_get_book", () => {
 
     const result = await h.call("grimmory_get_book", { bookId: 1, response_format: "markdown" });
 
-    expect(result.text.split("\n")[0]).toBe("# Pride and Prejudice - Jane Austen.epub");
+    expect(result.text.split("\n")[0]).toBe("# Pride and Prejudice.epub");
   });
 
   it("shows personal ratings on Grimmory's 1-10 scale", async () => {
@@ -135,7 +136,7 @@ describe("grimmory_get_book", () => {
 
     expect(result.isError).toBe(false);
     expect(result.text).toContain("★★★★★★★★★☆ 9/10");
-    expect(result.text).toContain("A novel of manners.");
+    expect(result.text).toContain("may today be one of");
   });
 
   it("reports a missing book", async () => {

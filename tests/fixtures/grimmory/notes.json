@@ -1,0 +1,17 @@
+{
+  "account": "reader",
+  "method": "GET",
+  "path": "book-notes/book/{book:Reading/Pride and Prejudice.epub}",
+  "status": 200,
+  "answer": [
+    {
+      "id": 1,
+      "userId": 1,
+      "bookId": 1,
+      "title": "Opening",
+      "content": "The first line sets the tone.",
+      "createdAt": "2026-01-01T00:00:00",
+      "updatedAt": "2026-01-01T00:00:00"
+    }
+  ]
+}

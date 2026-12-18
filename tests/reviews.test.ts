@@ -24,7 +24,7 @@ describe("grimmory_list_reviews", () => {
     const result = await h.call("grimmory_list_reviews", { bookId: 1, response_format: "markdown" });
 
     expect(h.fake.single().path).toBe("/api/v1/reviews/book/1");
-    expect(result.text).toContain("## Timeless");
+    expect(result.text).toContain("## A fine mystery");
   });
 
   it("treats Grimmory's 204 as no reviews", async () => {

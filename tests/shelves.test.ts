@@ -23,8 +23,8 @@ describe("grimmory_list_shelves", () => {
     const result = await h.call("grimmory_list_shelves", { response_format: "markdown" });
 
     expect(h.fake.single().path).toBe("/api/v1/shelves");
-    expect(result.text).toContain("- **To read** (ID 3) · 2 book(s)");
-    expect(result.text).toContain("- **Shared** (ID 4) · 2 book(s) · public");
+    expect(result.text).toContain("- **Favorites** (ID 1) · 1 book(s)");
+    expect(result.text).toContain("- **Shared** (ID 4) · 1 book(s) · public");
     expect(result.text).not.toContain("```");
   });
 });
@@ -43,7 +43,7 @@ describe("grimmory_get_shelf_books", () => {
     expect(books!.query.getAll("facet")).toEqual(["shelf:3"]);
     expect(books!.query.get("sort")).toBe("seriesNumber");
     expect(books!.query.get("size")).toBe("50");
-    expect(result.json<ListJson<BookSummary>>().content[0]?.title).toBe("Pride and Prejudice");
+    expect(result.json<ListJson<BookSummary>>().content[0]?.title).toBe("Northanger Abbey");
   });
 
   it("explains a shelf that is private to another user or missing", async () => {

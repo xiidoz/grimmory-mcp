@@ -26,7 +26,7 @@ describe("grimmory_list_libraries", () => {
     const request = h.fake.single();
     expect(request.path).toBe("/api/v1/libraries");
     expect([...request.query.keys()]).toEqual([]);
-    expect(result.json<ListJson<Library>>().content.map((library) => library.name)).toEqual(["Classics", "Poetry"]);
+    expect(result.json<ListJson<Library>>().content.map((library) => library.name)).toEqual(["Reading", "Poetry"]);
   });
 
   it("renders markdown from the array", async () => {
@@ -35,7 +35,7 @@ describe("grimmory_list_libraries", () => {
     const result = await h.call("grimmory_list_libraries", { response_format: "markdown" });
 
     expect(result.isError).toBe(false);
-    expect(result.text).toContain("- **Classics** (ID 1) · 1 folder(s)");
+    expect(result.text).toContain("- **Reading** (ID 1) · 1 folder(s)");
   });
 
   it("refuses paging inputs the endpoint does not have", async () => {
@@ -53,8 +53,8 @@ describe("grimmory_get_library", () => {
     const result = await h.call("grimmory_get_library", { libraryId: 1, response_format: "markdown" });
 
     expect(h.fake.single().path).toBe("/api/v1/libraries/1");
-    expect(result.text).toContain("# Classics");
-    expect(result.text).toContain("/books/classics");
+    expect(result.text).toContain("# Reading");
+    expect(result.text).toContain("/books/Reading");
   });
 
   it("explains a library outside the account's assignments", async () => {

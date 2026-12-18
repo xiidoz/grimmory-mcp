@@ -1,0 +1,292 @@
+{
+  "account": "outsider",
+  "method": "GET",
+  "path": "books/page",
+  "sortBy": "primaryFile.fileName",
+  "query": {
+    "page": "0",
+    "size": "100",
+    "sort": "title"
+  },
+  "status": 200,
+  "answer": {
+    "content": [
+      {
+        "addedOn": "2026-01-01T00:00:00Z",
+        "id": 1,
+        "isPhysical": false,
+        "libraryId": 1,
+        "libraryName": "Workbench",
+        "metadata": {
+          "bookId": 1,
+          "title": "Little Nemo in Slumberland",
+          "publisher": "New York Herald",
+          "publishedDate": "1905-10-15",
+          "seriesName": "Little Nemo in Slumberland",
+          "seriesNumber": 1,
+          "pageCount": 3,
+          "language": "en",
+          "comicMetadata": {
+            "pencillers": [
+              "Winsor McCay"
+            ],
+            "inkers": [],
+            "colorists": [],
+            "letterers": [],
+            "coverArtists": [],
+            "editors": [],
+            "characters": [],
+            "teams": [],
+            "locations": []
+          },
+          "coverUpdatedOn": "2026-01-01T00:00:00Z",
+          "authors": [
+            "Winsor McCay"
+          ],
+          "categories": [
+            "Fantasy"
+          ],
+          "allMetadataLocked": false
+        },
+        "metadataMatchScore": 53.7634,
+        "primaryFile": {
+          "addedOn": "2026-01-01T00:00:00Z",
+          "archiveType": "SEVEN_ZIP",
+          "book": true,
+          "bookId": 1,
+          "bookType": "CBX",
+          "extension": "cb7",
+          "fileName": "Little Nemo in Slumberland 001.cb7",
+          "filePath": "/books/Workbench/Little Nemo in Slumberland 001.cb7",
+          "fileSizeKb": 4,
+          "fileSubPath": "",
+          "folderBased": false,
+          "id": 1
+        },
+        "shelves": []
+      },
+      {
+        "addedOn": "2026-01-01T00:00:00Z",
+        "id": 2,
+        "isPhysical": false,
+        "libraryId": 1,
+        "libraryName": "Workbench",
+        "metadata": {
+          "bookId": 2,
+          "title": "Little Nemo in Slumberland",
+          "publisher": "New York Herald",
+          "publishedDate": "1905-10-15",
+          "seriesName": "Little Nemo in Slumberland",
+          "seriesNumber": 1,
+          "pageCount": 3,
+          "language": "en",
+          "comicMetadata": {
+            "pencillers": [
+              "Winsor McCay"
+            ],
+            "inkers": [],
+            "colorists": [],
+            "letterers": [],
+            "coverArtists": [],
+            "editors": [],
+            "characters": [],
+            "teams": [],
+            "locations": []
+          },
+          "coverUpdatedOn": "2026-01-01T00:00:00Z",
+          "authors": [
+            "Winsor McCay"
+          ],
+          "categories": [
+            "Fantasy"
+          ],
+          "allMetadataLocked": false
+        },
+        "metadataMatchScore": 53.7634,
+        "primaryFile": {
+          "addedOn": "2026-01-01T00:00:00Z",
+          "archiveType": "RAR",
+          "book": true,
+          "bookId": 2,
+          "bookType": "CBX",
+          "extension": "cbr",
+          "fileName": "Little Nemo in Slumberland 001.cbr",
+          "filePath": "/books/Workbench/Little Nemo in Slumberland 001.cbr",
+          "fileSizeKb": 4,
+          "fileSubPath": "",
+          "folderBased": false,
+          "id": 2
+        },
+        "shelves": []
+      },
+      {
+        "addedOn": "2026-01-01T00:00:00Z",
+        "id": 3,
+        "isPhysical": false,
+        "libraryId": 1,
+        "libraryName": "Workbench",
+        "metadata": {
+          "bookId": 3,
+          "title": "Little Nemo in Slumberland",
+          "publisher": "New York Herald",
+          "publishedDate": "1905-10-15",
+          "seriesName": "Little Nemo in Slumberland",
+          "seriesNumber": 1,
+          "pageCount": 3,
+          "language": "en",
+          "comicMetadata": {
+            "pencillers": [
+              "Winsor McCay"
+            ],
+            "inkers": [],
+            "colorists": [],
+            "letterers": [],
+            "coverArtists": [],
+            "editors": [],
+            "characters": [],
+            "teams": [],
+            "locations": []
+          },
+          "coverUpdatedOn": "2026-01-01T00:00:00Z",
+          "authors": [
+            "Winsor McCay"
+          ],
+          "categories": [
+            "Fantasy"
+          ],
+          "allMetadataLocked": false
+        },
+        "metadataMatchScore": 53.7634,
+        "primaryFile": {
+          "addedOn": "2026-01-01T00:00:00Z",
+          "archiveType": "ZIP",
+          "book": true,
+          "bookId": 3,
+          "bookType": "CBX",
+          "extension": "cbz",
+          "fileName": "Little Nemo in Slumberland 001.cbz",
+          "filePath": "/books/Workbench/Little Nemo in Slumberland 001.cbz",
+          "fileSizeKb": 12,
+          "fileSubPath": "",
+          "folderBased": false,
+          "id": 3
+        },
+        "shelves": []
+      },
+      {
+        "addedOn": "2026-01-01T00:00:00Z",
+        "id": 4,
+        "isPhysical": false,
+        "libraryId": 1,
+        "libraryName": "Workbench",
+        "metadata": {
+          "bookId": 4,
+          "title": "Northanger Abbey",
+          "publisher": "Standard Ebooks",
+          "publishedDate": "2022-05-16",
+          "language": "en-GB",
+          "coverUpdatedOn": "2026-01-01T00:00:00Z",
+          "authors": [
+            "Jane Austen"
+          ],
+          "categories": [
+            "Books and reading--Fiction",
+            "England--Fiction",
+            "England--Social life and customs--19th century--Fiction",
+            "Gentry--England--Fiction",
+            "Gothic fiction",
+            "Horror tales--Appreciation--Fiction",
+            "Love stories",
+            "Marriage--Economic aspects--Fiction",
+            "Satire",
+            "Young women--Fiction"
+          ],
+          "allMetadataLocked": false
+        },
+        "metadataMatchScore": 59.1398,
+        "primaryFile": {
+          "addedOn": "2026-01-01T00:00:00Z",
+          "book": true,
+          "bookId": 4,
+          "bookType": "EPUB",
+          "extension": "epub",
+          "fileName": "Northanger Abbey.epub",
+          "filePath": "/books/Workbench/Northanger Abbey.epub",
+          "fileSizeKb": 815,
+          "fileSubPath": "",
+          "folderBased": false,
+          "id": 4
+        },
+        "shelves": []
+      },
+      {
+        "addedOn": "2026-01-01T00:00:00Z",
+        "id": 5,
+        "isPhysical": false,
+        "libraryId": 1,
+        "libraryName": "Workbench",
+        "metadata": {
+          "bookId": 5,
+          "title": "The Tell-Tale Heart",
+          "publishedDate": "1843-01-01",
+          "language": "en",
+          "audiobookMetadata": {
+            "durationSeconds": 6,
+            "bitrate": 56,
+            "sampleRate": 22050,
+            "channels": 1,
+            "codec": "mp3",
+            "chapterCount": 1
+          },
+          "audiobookCoverUpdatedOn": "2026-01-01T00:00:00Z",
+          "authors": [
+            "Edgar Allan Poe"
+          ],
+          "categories": [
+            "Fiction"
+          ],
+          "allMetadataLocked": false
+        },
+        "metadataMatchScore": 37.6344,
+        "primaryFile": {
+          "addedOn": "2026-01-01T00:00:00Z",
+          "book": true,
+          "bookId": 5,
+          "bookType": "AUDIOBOOK",
+          "extension": "mp3",
+          "fileName": "The Tell-Tale Heart.mp3",
+          "filePath": "/books/Workbench/The Tell-Tale Heart.mp3",
+          "fileSizeKb": 28,
+          "fileSubPath": "",
+          "folderBased": false,
+          "id": 5
+        },
+        "shelves": []
+      }
+    ],
+    "page": {
+      "number": 0,
+      "size": 100,
+      "totalElements": 5,
+      "totalPages": 1,
+      "cursor": "<cursor>"
+    },
+    "links": [
+      {
+        "rel": "facet",
+        "href": "/api/v1/books/facets",
+        "type": "application/json"
+      },
+      {
+        "rel": "self",
+        "href": "/api/v1/books/page?cursor=<cursor>",
+        "type": "application/json"
+      },
+      {
+        "rel": "first",
+        "href": "/api/v1/books/page?cursor=<cursor>",
+        "type": "application/json"
+      }
+    ]
+  }
+}

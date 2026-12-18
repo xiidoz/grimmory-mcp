@@ -23,7 +23,7 @@ describe("grimmory_list_notes", () => {
     const result = await h.call("grimmory_list_notes", { bookId: 1, response_format: "markdown" });
 
     expect(h.fake.single().path).toBe("/api/v1/book-notes/book/1");
-    expect(result.text).toContain("## Opening line");
+    expect(result.text).toContain("## Opening\n");
     expect(result.text).toContain("## Untitled note");
     expect(result.text).not.toContain("null");
   });

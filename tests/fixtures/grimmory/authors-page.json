@@ -1,0 +1,111 @@
+{
+  "account": "admin",
+  "method": "GET",
+  "path": "authors/page",
+  "query": {
+    "page": "0",
+    "size": "100",
+    "sort": "name"
+  },
+  "status": 200,
+  "answer": {
+    "content": [
+      {
+        "id": 1,
+        "name": "Arthur Conan Doyle",
+        "bookCount": 3,
+        "hasPhoto": false
+      },
+      {
+        "id": 2,
+        "name": "Charles Dickens",
+        "bookCount": 1,
+        "hasPhoto": false
+      },
+      {
+        "id": 3,
+        "name": "Edgar Allan Poe",
+        "bookCount": 2,
+        "hasPhoto": false
+      },
+      {
+        "id": 4,
+        "name": "Frederick Douglass",
+        "bookCount": 1,
+        "hasPhoto": false
+      },
+      {
+        "id": 5,
+        "name": "Friedrich Engels",
+        "bookCount": 1,
+        "hasPhoto": false
+      },
+      {
+        "id": 6,
+        "name": "Jane Austen",
+        "bookCount": 2,
+        "hasPhoto": false
+      },
+      {
+        "id": 7,
+        "name": "Karl Marx",
+        "bookCount": 1,
+        "hasPhoto": false
+      },
+      {
+        "id": 8,
+        "name": "Sun Tzu",
+        "bookCount": 1,
+        "hasPhoto": false
+      },
+      {
+        "id": 9,
+        "name": "T. S. Eliot",
+        "bookCount": 1,
+        "hasPhoto": false
+      },
+      {
+        "id": 10,
+        "name": "Wilfred Owen",
+        "bookCount": 1,
+        "hasPhoto": false
+      },
+      {
+        "id": 11,
+        "name": "Winsor McCay",
+        "bookCount": 4,
+        "hasPhoto": false
+      },
+      {
+        "id": 12,
+        "name": "Фёдор Достоевский",
+        "bookCount": 1,
+        "hasPhoto": false
+      }
+    ],
+    "page": {
+      "number": 0,
+      "size": 100,
+      "totalElements": 12,
+      "totalPages": 1,
+      "cursor": "<cursor>"
+    },
+    "links": [
+      {
+        "rel": "facet",
+        "href": "/api/v1/authors/facets",
+        "type": "application/json"
+      },
+      {
+        "rel": "self",
+        "href": "/api/v1/authors/page?cursor=<cursor>",
+        "type": "application/json"
+      },
+      {
+        "rel": "first",
+        "href": "/api/v1/authors/page?cursor=<cursor>",
+        "type": "application/json"
+      }
+    ]
+  }
+}

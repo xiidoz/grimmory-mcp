@@ -76,7 +76,8 @@ describe("grimmory_update_rating", () => {
 
 describe("grimmory_update_progress", () => {
   it("reads the primary file, then posts file progress", async () => {
-    h.fake.on("GET", "/api/v1/books/1", createBook());
+    const book = createBook();
+    h.fake.on("GET", "/api/v1/books/1", { ...book, primaryFile: { ...book.primaryFile!, id: 11 } });
     h.fake.on("POST", "/api/v1/books/progress", () => empty(204));
 
     const result = await h.call("grimmory_update_progress", { bookId: 1, progress: 42.5 });

@@ -5,7 +5,8 @@
 import type { ApiResponse, GrimmoryClient } from '../services/grimmory-client.js';
 import { apiPath } from '../services/grimmory-client.js';
 import type { ResponseFormatter } from '../services/response-formatter.js';
-import { LOCK_FIELD_ALIASES, LOCK_FIELDS } from '../enums.js';
+import { MAX_IDS_READ } from '../constants.js';
+import { LOCK_FIELD_ALIASES, LOCK_FIELDS, SPLIT_METADATA_TYPES } from '../enums.js';
 import {
   BatchIsbnLookupInputSchema,
   BULK_EDIT_FIELDS,
@@ -26,9 +27,11 @@ import { mapWithLimit } from '../utils.js';
 import type {
   Book,
   BookMetadata,
+  BrowsePage,
   BulkMetadataUpdateRequest,
   DeleteMetadataRequest,
   MergeMetadataRequest,
+  MergeMetadataType,
   MetadataProviderStatus,
 } from '../types.js';
 import {
@@ -59,6 +62,33 @@ const MANAGE_FILE_NOTE =
   'export those again with grimmory_bulk_export_sidecar, or a later sidecar import brings the old values back. ' +
   `${AUTO_MOVE_NOTE} Refused while "Write Metadata to CBX" is on: in Grimmory v3.6.0 this change fails halfway on ` +
   '.cbr and .cb7 comics.';
+/** The facet of Grimmory's book list for each kind of value. */
+const FACET_KEY: Record<MergeMetadataType, string> = {
+  authors: 'author',
+  categories: 'genre',
+  moods: 'mood',
+  tags: 'tag',
+  series: 'series',
+  publishers: 'publisher',
+  languages: 'language',
+};
+
+/** What a book has only one of, for the kinds of value that cannot be split. */
+const SINGLE_VALUE_NAME: Partial<Record<MergeMetadataType, string>> = {
+  series: 'series',
+  publishers: 'publisher',
+  languages: 'language',
+};
+
+/** At most this many books of a merge are read before and after it, to list the files it moved. */
+const MAX_LISTED_BOOKS = MAX_IDS_READ;
+
+/** '"a"', '"a" and "b"', '"a", "b" and "c"'. */
+function andQuoted(values: readonly string[]): string {
+  const quoted = values.map((value) => `"${value}"`);
+  return quoted.length < 2 ? quoted.join('') : `${quoted.slice(0, -1).join(', ')} and ${quoted[quoted.length - 1]}`;
+}
+
 const LOCK_NOTE =
   'Grimmory lets edits change locked fields (its locks only stop its own automatic updates), but this tool refuses ' +
   'locked fields; unlock them first with grimmory_toggle_field_locks if the change is wanted.';
@@ -89,6 +119,26 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
       else failed ??= read;
     });
     return { books, missing, failed };
+  };
+  /**
+   * The books this account can see that have one of the values, read in full, at most MAX_LISTED_BOOKS of them, and
+   * how many there are in all. Undefined when Grimmory's book list cannot be read.
+   */
+  const booksWithValues = async (type: MergeMetadataType, values: readonly string[], signal: AbortSignal) => {
+    const ids = new Set<number>();
+    let total = 0;
+    for (const value of values) {
+      // Spring splits a lone list parameter at its commas ("Austen, Jane"), so a single facet is sent twice.
+      const facet = `${FACET_KEY[type]}:${value}`;
+      const page = await client.get<BrowsePage<Book>>('books/page', { page: 0, size: MAX_LISTED_BOOKS, facet: [facet, facet] }, { signal });
+      if (!page.success) return undefined;
+      total += page.data?.page?.totalElements ?? 0;
+      for (const book of asArray(page.data?.content)) {
+        if (book.id !== undefined && ids.size < MAX_LISTED_BOOKS) ids.add(book.id);
+      }
+    }
+    const { books } = await readBooks([...ids], signal);
+    return { books, total: Math.max(total, ids.size) };
   };
   const missingBooks = (missing: readonly number[]) =>
     formatter.formatError(
@@ -438,32 +488,65 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
     {
       description:
         'Merge metadata values into one across all libraries, for example several spellings of an author, genre, ' +
-        'tag, mood, series, publisher or language. Every book with a merged value gets the target value, and the ' +
-        'merged values disappear. Values are matched without regard to case or accents, so a value that differs ' +
-        'from the target only in case is renamed to it. A merged author moves to the end of each book\'s author ' +
-        'list, and a book that lists both the target and a merged author lists the target twice afterwards. ' +
-        `Grimmory applies this to locked fields too. ${MANAGE_FILE_NOTE} ${BULK_PERMISSION} ${RETRY_NOTE}`,
+        'tag, mood, series, publisher or language; or split one author, genre, tag or mood into several, for ' +
+        'example an author entry that names two people. Every book with a merged value gets the target values, and ' +
+        'the merged values disappear. Values are matched without regard to case or accents, so a value that ' +
+        'differs from the target only in case is renamed to it. A merged author is replaced at the end of each ' +
+        "book's author list, so a split author's first name may no longer be the book's first author; a book that " +
+        'lists both a target and a merged author lists the target twice afterwards. Grimmory applies this to ' +
+        `locked fields too. ${MANAGE_FILE_NOTE} With auto-move on, the answer lists the files of the books this ` +
+        `account can see that moved. ${BULK_PERMISSION} ${RETRY_NOTE}`,
       inputSchema: ConsolidateMetadataInputSchema,
       annotations: writeHints({ destructive: true, idempotent: true }),
     },
     async (args, ctx) => {
+      if ((args.targetValue === undefined) === (args.targetValues === undefined)) {
+        return formatter.formatError(
+          args.targetValue === undefined
+            ? 'Give targetValue, or targetValues to split values into several.'
+            : 'Give targetValue or targetValues, not both.',
+        );
+      }
+      const targets = [...new Set(args.targetValues ?? [args.targetValue!])];
+      if (targets.length > 1 && !(SPLIT_METADATA_TYPES as readonly string[]).includes(args.metadataType)) {
+        return formatter.formatError(
+          `A book has only one ${SINGLE_VALUE_NAME[args.metadataType] ?? args.metadataType}, so values of this kind ` +
+            'merge into exactly one target: give targetValue. Nothing was changed.',
+        );
+      }
+
       const files = await checkFileSettings(client, ctx.mcpReq.signal, 'any');
       if (!files.ok) return formatter.formatError(files.refusal);
-      const body: MergeMetadataRequest = {
-        metadataType: args.metadataType,
-        targetValues: [args.targetValue],
-        valuesToMerge: args.valuesToMerge,
-      };
+      // With auto-move on, read the books first that the change moves, to list their files afterwards.
+      const listed = files.autoMove === false ? undefined : await booksWithValues(args.metadataType, args.valuesToMerge, ctx.mcpReq.signal);
+
+      const body: MergeMetadataRequest = { metadataType: args.metadataType, targetValues: targets, valuesToMerge: args.valuesToMerge };
       const result = await client.post<void>('books/metadata/manage/consolidate', body, {
         signal: ctx.mcpReq.signal,
         timeoutMs: client.config.longTimeoutMs,
       });
       if (!result.success) return failure(formatter, result);
+      const merged = formatter.text(
+        `${targets.length > 1 ? 'Split' : 'Merged'} ${andQuoted(args.valuesToMerge)} into ${andQuoted(targets)} ` +
+          `(${args.metadataType}).`,
+      );
+      if (files.autoMove === false) return merged;
+      if (!listed || listed.books.length === 0) return withNote(merged, unlistedMovesNote(files.autoMove));
+
+      const ids = listed.books.map((book) => book.id!);
+      const after = await readBooks(ids, ctx.mcpReq.signal);
+      const unread = ids.filter((id) => !after.books.some((book) => book.id === id));
+      const note = movesNote(files.autoMove, fileMoves(listed.books, after.books), after.books, unread);
+      const rest = listed.total - listed.books.length;
       return withNote(
-        formatter.text(
-          `Merged ${args.valuesToMerge.map((v) => `"${v}"`).join(', ')} into "${args.targetValue}" (${args.metadataType}).`,
-        ),
-        unlistedMovesNote(files.autoMove),
+        merged,
+        [
+          note,
+          rest > 0 ? `${rest} more book(s) had these values; their files are not listed.` : undefined,
+          'Only books this account can see are listed.',
+        ]
+          .filter(Boolean)
+          .join('\n'),
       );
     },
   );

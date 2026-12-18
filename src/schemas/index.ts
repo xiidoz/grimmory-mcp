@@ -26,6 +26,7 @@ import {
   METADATA_PROVIDERS,
   NOTEBOOK_ENTRY_TYPES,
   READ_STATUSES,
+  SPLIT_METADATA_TYPES,
 } from '../enums.js';
 
 // ---------------------------------------------------------------------------
@@ -620,6 +621,9 @@ export const RecalcMatchScoresInputSchema = z.object({ response_format: Response
 
 export const GetMetadataLockFieldsInputSchema = z.object({ response_format: ResponseFormatSchema }).strict();
 
+/** At most this many values one value can be split into. */
+const MAX_TARGET_VALUES = 10;
+
 const metadataValues = (field: string) =>
   z
     .array(textValue(`Each entry of ${field}`, 255), requiredError(`${field} is required`))
@@ -632,8 +636,20 @@ export const ConsolidateMetadataInputSchema = z
     metadataType: z
       .enum(MERGE_METADATA_TYPES, enumMessage('metadataType', MERGE_METADATA_TYPES))
       .describe(`Kind of value: ${MERGE_METADATA_TYPES.join(', ')}`),
-    targetValue: textValue('targetValue', 255).describe('The value to keep; the merged values are renamed to it'),
-    valuesToMerge: metadataValues('valuesToMerge').describe('Values to merge into targetValue; they disappear afterwards'),
+    targetValue: textValue('targetValue', 255)
+      .optional()
+      .describe('The value to keep; the merged values are renamed to it. To split values into several, give targetValues instead'),
+    targetValues: z
+      .array(textValue('Each entry of targetValues', 255), typeError('targetValues must be a list of text values'))
+      .min(1, { error: 'targetValues needs at least one value' })
+      .max(MAX_TARGET_VALUES, { error: `targetValues takes at most ${MAX_TARGET_VALUES} values` })
+      .optional()
+      .describe(
+        'Several values that replace the merged values, to split one value into several: for example ' +
+          '["Robert Louis Stevenson", "Lloyd Osbourne"] for the author "Robert Louis Stevenson & Lloyd Osbourne". ' +
+          `Only for ${SPLIT_METADATA_TYPES.join(', ')}. Give either targetValue or targetValues`,
+      ),
+    valuesToMerge: metadataValues('valuesToMerge').describe('Values to replace with the target values; they disappear afterwards'),
   })
   .strict();
 

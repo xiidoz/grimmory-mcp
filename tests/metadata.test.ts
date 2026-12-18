@@ -383,6 +383,89 @@ describe("library-wide metadata tools", () => {
     });
   });
 
+  it("grimmory_consolidate_metadata splits an author into several", async () => {
+    h.fake.on("POST", "/api/v1/books/metadata/manage/consolidate", () => empty(204));
+
+    const result = await h.call("grimmory_consolidate_metadata", {
+      metadataType: "authors",
+      targetValues: ["Robert Louis Stevenson", "Lloyd Osbourne", "Lloyd Osbourne"],
+      valuesToMerge: ["Robert Louis Stevenson & Lloyd Osbourne"],
+    });
+
+    expect(result.isError).toBe(false);
+    expect(h.fake.find("POST", "/api/v1/books/metadata/manage/consolidate")!.body).toEqual({
+      metadataType: "authors",
+      targetValues: ["Robert Louis Stevenson", "Lloyd Osbourne"],
+      valuesToMerge: ["Robert Louis Stevenson & Lloyd Osbourne"],
+    });
+    expect(result.text).toBe(
+      'Split "Robert Louis Stevenson & Lloyd Osbourne" into "Robert Louis Stevenson" and "Lloyd Osbourne" (authors).',
+    );
+  });
+
+  it("grimmory_consolidate_metadata refuses to split a series, and needs exactly one of the target fields", async () => {
+    const split = await h.call("grimmory_consolidate_metadata", {
+      metadataType: "series",
+      targetValues: ["Barsetshire", "Palliser"],
+      valuesToMerge: ["Barsetshire and Palliser"],
+    });
+    const neither = await h.call("grimmory_consolidate_metadata", { metadataType: "tags", valuesToMerge: ["classics"] });
+    const both = await h.call("grimmory_consolidate_metadata", {
+      metadataType: "tags",
+      targetValue: "Classic",
+      targetValues: ["Classic"],
+      valuesToMerge: ["classics"],
+    });
+
+    expect(split.isError).toBe(true);
+    expect(split.text).toContain("A book has only one series");
+    expect(neither.text).toContain("Give targetValue, or targetValues");
+    expect(both.text).toContain("not both");
+    expect(h.fake.apiRequests).toHaveLength(0);
+  });
+
+  it("grimmory_consolidate_metadata lists the files it moved while auto-move is on", async () => {
+    h.fake.on("GET", "/api/v1/settings", settings(true));
+    h.fake.on("GET", "/api/v1/books/page", {
+      content: [createBook({ id: 3 })],
+      page: { number: 0, size: 100, totalElements: 1, totalPages: 1 },
+    });
+    h.fake.on(
+      "GET",
+      "/api/v1/books/3",
+      readsInTurn(
+        movedBook(3, "Robert Louis Stevenson & Lloyd Osbourne/The Wrong Box", "The Wrong Box.epub"),
+        movedBook(3, "Robert Louis Stevenson/The Wrong Box", "The Wrong Box - Robert Louis Stevenson, Lloyd Osbourne.epub"),
+      ),
+    );
+    h.fake.on("POST", "/api/v1/books/metadata/manage/consolidate", () => empty(204));
+
+    const result = await h.call("grimmory_consolidate_metadata", {
+      metadataType: "authors",
+      targetValues: ["Robert Louis Stevenson", "Lloyd Osbourne"],
+      valuesToMerge: ["Stevenson, Robert Louis & Lloyd Osbourne"],
+    });
+
+    expect(result.isError).toBe(false);
+    // Sent twice, so that Spring does not split the name at its comma.
+    expect(h.fake.find("GET", "/api/v1/books/page")!.query.getAll("facet")).toEqual([
+      "author:Stevenson, Robert Louis & Lloyd Osbourne",
+      "author:Stevenson, Robert Louis & Lloyd Osbourne",
+    ]);
+    expect(h.fake.apiRequests.map((r) => `${r.method} ${r.path}`)).toEqual([
+      "GET /api/v1/settings",
+      "GET /api/v1/books/page",
+      "GET /api/v1/books/3",
+      "POST /api/v1/books/metadata/manage/consolidate",
+      "GET /api/v1/books/3",
+    ]);
+    expect(result.text).toContain(
+      "- book 3: `Robert Louis Stevenson & Lloyd Osbourne/The Wrong Box/The Wrong Box.epub` → " +
+        "`Robert Louis Stevenson/The Wrong Box/The Wrong Box - Robert Louis Stevenson, Lloyd Osbourne.epub`",
+    );
+    expect(result.text).toContain("Only books this account can see are listed.");
+  });
+
   it("grimmory_delete_metadata_values sends valuesToDelete and never selectAll", async () => {
     h.fake.on("POST", "/api/v1/books/metadata/manage/delete", () => empty(204));
 

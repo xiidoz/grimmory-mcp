@@ -111,3 +111,15 @@ describe("grimmory_search_author_photos", () => {
     expect(result.text).toMatch(/search-photos with 500/);
   });
 });
+
+describe("grimmory_search_author_metadata and grimmory_search_author_photos", () => {
+  it("are refused without the Edit Single Metadata permission", async () => {
+    const author = await authorNamed("Jane Austen");
+
+    for (const tool of ["grimmory_search_author_metadata", "grimmory_search_author_photos"]) {
+      const result = await as.call("reader", tool, { authorId: author.id });
+      expect(result.isError, tool).toBe(true);
+      expect(result.text, tool).toMatch(/with 403/);
+    }
+  });
+});

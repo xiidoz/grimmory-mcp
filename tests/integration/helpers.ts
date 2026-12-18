@@ -93,6 +93,49 @@ export function bookId(file: string): number {
   return id;
 }
 
+async function request(method: string, path: string, token: string | undefined, body?: unknown): Promise<unknown> {
+  const response = await fetch(`${readSeed().url}/api/v1/${path}`, {
+    method,
+    headers: {
+      Accept: "application/json",
+      ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+  const text = await response.text();
+  if (!response.ok) throw new Error(`${method} /api/v1/${path}: HTTP ${response.status} ${text.slice(0, 500)}`);
+  return text ? (JSON.parse(text) as unknown) : undefined;
+}
+
+let adminToken: Promise<string> | undefined;
+
+/** Calls Grimmory's API as the admin, for what a test sets up that no tool does, such as a setting. */
+export async function asAdmin<T>(method: string, path: string, body?: unknown): Promise<T> {
+  adminToken ??= request("POST", "auth/login", undefined, readSeed().accounts.admin).then(
+    (answer) => (answer as { accessToken: string }).accessToken,
+  );
+  return (await request(method, path, await adminToken, body)) as T;
+}
+
+/**
+ * Changes one of Grimmory's settings as the admin, and returns a function that puts it back. `name` is the
+ * setting as Grimmory saves it, `field` the same setting as Grimmory lists it, such as "METADATA_PROVIDER_SETTINGS"
+ * and "metadataProviderSettings".
+ */
+export async function changeSetting<T>(
+  name: string,
+  field: string,
+  change: (value: T) => T,
+): Promise<() => Promise<void>> {
+  const before = (await asAdmin<Record<string, T>>("GET", "settings"))[field];
+  if (before === undefined) throw new Error(`Grimmory lists no setting ${field}.`);
+  await asAdmin("PUT", "settings", [{ name, value: change(before) }]);
+  return async () => {
+    await asAdmin("PUT", "settings", [{ name, value: before }]);
+  };
+}
+
 /** The test set's manifest, integration/library/library.json. */
 export function readManifest(): LibraryManifest {
   return JSON.parse(readFileSync(join(ROOT, "integration", "library", "library.json"), "utf8")) as LibraryManifest;

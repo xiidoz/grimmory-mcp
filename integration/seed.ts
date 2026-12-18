@@ -238,7 +238,7 @@ export interface Reading {
 /**
  * 7. The state the read tests expect, all in Reading. `reader` reads and annotates two books; `librarian`, who may
  * see reading statistics, has read one and given up on another. Admin keeps a public shelf of the Sherlock Holmes
- * novels and adds a review, which Grimmory otherwise only downloads from a provider.
+ * novels and adds reviews, which Grimmory otherwise only downloads from a provider.
  */
 export const READING: Partial<Record<Role, Reading>> = {
   reader: {
@@ -275,16 +275,27 @@ export const PUBLIC_SHELF = {
   name: "Sherlock Holmes",
   books: ["The Sign of the Four.epub", "The Hound of the Baskervilles.epub", "The Valley of Fear.epub"],
 };
-export const REVIEW = {
+/** Two, so that the write tests can delete one and then all. */
+export const REVIEWS = {
   file: "The Hound of the Baskervilles.epub",
-  review: {
-    metadataProvider: "Amazon",
-    reviewerName: "A. Reader",
-    title: "A fine mystery",
-    rating: 5,
-    date: "2026-01-01T00:00:00Z",
-    body: "Fog on the moor and a hound that will not leave the reader alone.",
-  },
+  reviews: [
+    {
+      metadataProvider: "Amazon",
+      reviewerName: "A. Reader",
+      title: "A fine mystery",
+      rating: 5,
+      date: "2026-01-01T00:00:00Z",
+      body: "Fog on the moor and a hound that will not leave the reader alone.",
+    },
+    {
+      metadataProvider: "GoodReads",
+      reviewerName: "B. Reader",
+      title: "Too much moor",
+      rating: 3,
+      date: "2026-02-01T00:00:00Z",
+      body: "Holmes is away for half the book.",
+    },
+  ],
 };
 /** A book whose similar books the seed waits for, as Grimmory computes them in the background. */
 export const SIMILAR_TO = "The Sign of the Four.epub";
@@ -345,8 +356,8 @@ async function createReadingState(
   });
 
   // Without REPLACE_WHEN_PROVIDED, Grimmory empties every field the request leaves out.
-  await request("PUT", `books/${find(books, REVIEW.file).id}/metadata?replaceMode=REPLACE_WHEN_PROVIDED`, token, {
-    metadata: { bookReviews: [REVIEW.review] },
+  await request("PUT", `books/${find(books, REVIEWS.file).id}/metadata?replaceMode=REPLACE_WHEN_PROVIDED`, token, {
+    metadata: { bookReviews: REVIEWS.reviews },
     clearFlags: {},
   });
 
@@ -409,7 +420,7 @@ async function main() {
   step(`created the accounts ${Object.keys(accounts).join(", ")}`);
 
   const { shelves } = await createReadingState(token, accounts);
-  step("created the shelves, reading state, notes, highlights, review and similar books the read tests expect");
+  step("created the shelves, reading state, notes, highlights, reviews and similar books the tests expect");
 
   // The tests find books by their file in the test set, as library.json names them.
   const books: Record<string, number> = {};

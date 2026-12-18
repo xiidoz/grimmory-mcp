@@ -10,6 +10,7 @@ export { createGrimmoryServer, SERVER_NAME, SERVER_VERSION, type GrimmoryServerO
 export {
   ConfigurationError,
   GrimmoryClient,
+  parseHeaders,
   readClientConfig,
   type ApiErrorKind,
   type ApiResponse,
@@ -17,6 +18,8 @@ export {
   type QueryParams,
   type QueryValue,
   type RequestOptions,
+  type SignInMethod,
+  type SignInStatus,
   type SseResult,
 } from './services/grimmory-client.js';
 export { ResponseFormatter, type FormattedResponse, type ResponseFormat } from './services/response-formatter.js';

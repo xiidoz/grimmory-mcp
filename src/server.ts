@@ -15,6 +15,7 @@ import { registerReadingTools } from './tools/reading.js';
 import { registerReviewTools } from './tools/reviews.js';
 import { registerShelfTools } from './tools/shelves.js';
 import { registerSidecarTools } from './tools/sidecar.js';
+import { registerSignInTools } from './tools/sign-in.js';
 import { registerStatsTools } from './tools/stats.js';
 
 /**
@@ -51,6 +52,7 @@ export function createGrimmoryServer(
   registerMetadataTools(tools, client, formatter);
   registerStatsTools(tools, client, formatter);
   registerSidecarTools(tools, client, formatter);
+  registerSignInTools(tools, client, formatter);
 
   return { server, tools };
 }

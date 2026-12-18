@@ -31,6 +31,8 @@ services:
       TZ: UTC
       FORCE_DISABLE_OIDC: "true"
       API_DOCS_ENABLED: "true"
+      # For the sign-in by a proxy: Grimmory signs in the account that the Remote-User header names.
+      REMOTE_AUTH_ENABLED: "true"
       # Grimmory runs as this user, so it can change the files of the copy; run.mjs passes the host's user on Linux.
       USER_ID: ${GRIMMORY_IT_UID:-1000}
       GROUP_ID: ${GRIMMORY_IT_GID:-1000}

@@ -10,7 +10,7 @@ Book metadata operations - from individual ISBN lookups to bulk management and s
 
 In Grimmory v3.6.0 a lock stops only Grimmory's own automatic updates, not edits. grimmory_update_book_metadata and grimmory_bulk_edit_metadata refuse locked fields anyway; unlock a field only when the user asks for the change.
 
-While Grimmory's setting "Auto-Move Files on Metadata Update" is on, grimmory_update_book_metadata, grimmory_bulk_edit_metadata, grimmory_consolidate_metadata, grimmory_delete_metadata_values, grimmory_import_sidecar and grimmory_bulk_import_sidecar make Grimmory move and rename the book files to the library's naming pattern. Tell the user which files moved: grimmory_update_book_metadata, grimmory_bulk_edit_metadata and grimmory_import_sidecar list them, the other three only say that files moved. Grimmory v3.6.0 replaces a file already at the new path, so two books that lead to the same path end up as one file; pass on any warning that books now share a file. While "Write Metadata to CBX" is on, Grimmory rebuilds a .cbr or .cb7 comic as a .cbz file when it writes metadata into it, replacing any file of that name, so these tools then refuse .cbr and .cb7 comics; grimmory_consolidate_metadata and grimmory_delete_metadata_values refuse outright, and grimmory_bulk_import_sidecar refuses libraries that hold comics. Make such a change in Grimmory itself, or turn the setting off first.
+While Grimmory's setting "Auto-Move Files on Metadata Update" is on, grimmory_update_book_metadata, grimmory_bulk_edit_metadata, grimmory_consolidate_metadata, grimmory_delete_metadata_values, grimmory_import_sidecar and grimmory_bulk_import_sidecar make Grimmory move and rename the book files to the library's naming pattern. Tell the user which files moved: grimmory_update_book_metadata, grimmory_bulk_edit_metadata and grimmory_import_sidecar list them, grimmory_consolidate_metadata lists those of the books the account can see, and grimmory_delete_metadata_values and grimmory_bulk_import_sidecar only say that files moved. Grimmory v3.6.0 replaces a file already at the new path, so two books that lead to the same path end up as one file; pass on any warning that books now share a file. While "Write Metadata to CBX" is on, Grimmory rebuilds a .cbr or .cb7 comic as a .cbz file when it writes metadata into it, replacing any file of that name, so these tools then refuse .cbr and .cb7 comics; grimmory_consolidate_metadata and grimmory_delete_metadata_values refuse outright, and grimmory_bulk_import_sidecar refuses libraries that hold comics. Make such a change in Grimmory itself, or turn the setting off first.
 
 - **grimmory_lookup_isbn** - Look up book metadata by ISBN (ISBN-10 or ISBN-13)
   - Searches external metadata providers
@@ -57,9 +57,10 @@ While Grimmory's setting "Auto-Move Files on Metadata Update" is on, grimmory_up
   - The score shows how complete each book's metadata is
   - Admin only; covers every book and can take a while
 
-- **grimmory_consolidate_metadata** - Merge metadata values into one across all libraries (DESTRUCTIVE)
-  - Requires metadataType (authors, categories, moods, tags, series, publishers or languages), targetValue and valuesToMerge
+- **grimmory_consolidate_metadata** - Merge metadata values into one across all libraries, or split one into several (DESTRUCTIVE)
+  - Requires metadataType (authors, categories, moods, tags, series, publishers or languages), valuesToMerge, and targetValue or targetValues
   - For example several spellings of a tag or an author; the merged values disappear
+  - targetValues splits a value into several, for example the author "Robert Louis Stevenson & Lloyd Osbourne" into "Robert Louis Stevenson" and "Lloyd Osbourne"; only for authors, categories, moods and tags
   - Values match without regard to case or accents, so it can also fix the case of a value
   - A merged author moves to the end of each book's author list; a book that lists both names lists the target twice afterwards
   - Changes locked fields too

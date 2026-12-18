@@ -47,6 +47,9 @@ export const MERGE_METADATA_TYPES = [
   'languages',
 ] as const;
 
+/** The kinds of values a book can have several of, so that one value can be split into several. */
+export const SPLIT_METADATA_TYPES = ['authors', 'categories', 'moods', 'tags'] as const satisfies readonly (typeof MERGE_METADATA_TYPES)[number][];
+
 /** model/entity/NotebookEntryView.java */
 export const NOTEBOOK_ENTRY_TYPES = ['HIGHLIGHT', 'NOTE', 'BOOKMARK'] as const;
 

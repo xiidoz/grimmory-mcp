@@ -37,5 +37,9 @@ services:
     volumes:
       - ${GRIMMORY_IT_BOOKS:?run integration/run.mjs, which sets GRIMMORY_IT_BOOKS}:/books
     tmpfs: [/app/data, /bookdrop]
+    # The seed switches off what in Grimmory reaches the internet, but its author search (Audnexus) and author photo
+    # search (DuckDuckGo) have no setting. With a DNS server that answers nothing, outside names do not resolve,
+    # while the name mariadb and the published port keep working.
+    dns: [127.0.0.1]
     ports:
       - 127.0.0.1::6060

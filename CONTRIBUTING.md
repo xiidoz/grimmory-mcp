@@ -67,6 +67,7 @@ The convention is checked twice. `npm ci` installs a git hook that rejects a mal
 
 ## Pull requests
 
+- **Plans live in issues, not in files.** A planned change, its specification and its open questions go in an [issue](https://github.com/xiidoz/grimmory-mcp/issues), where the decisions are recorded too; the pull request that builds it links the issue. Files in the repository describe what exists.
 - **One feature or fix per pull request,** on a branch named after it: `feat/series-tools`, `fix/shelf-id-check`, `docs/permissions`. Pull requests are squashed: the whole branch becomes one commit on `main`.
 - **The title becomes that commit's message and the line in the changelog.** It follows [the commit message convention](#commit-messages), and so do the commits of the branch.
 - **The description begins with the change:** what was wrong or missing, as a user met it, then what is different now. Say how it was tested, and whether against the fake Grimmory only or against a throwaway instance as well.

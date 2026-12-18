@@ -1,0 +1,53 @@
+// ============================================================================
+// Library tools against a real Grimmory, as integration/run.mjs starts and seeds it
+// ============================================================================
+
+import { afterEach, describe, expect, it } from "vitest";
+import { connectAs, readManifest, readSeed, type Connection } from "./helpers.js";
+
+interface LibraryJson {
+  content: { id: number; name: string }[];
+}
+
+let connection: Connection | undefined;
+
+afterEach(async () => {
+  await connection?.close();
+  connection = undefined;
+});
+
+describe("grimmory_list_libraries", () => {
+  it("lists both libraries to the administrator", async () => {
+    connection = await connectAs("admin");
+
+    const result = await connection.call("grimmory_list_libraries");
+
+    expect(result.isError, result.text).toBe(false);
+    const { libraries } = readSeed();
+    expect(result.json<LibraryJson>().content.map(({ id, name }) => ({ id, name })).sort((a, b) => a.id - b.id)).toEqual([
+      { id: libraries.Reading.id, name: "Reading" },
+      { id: libraries.Workbench.id, name: "Workbench" },
+    ]);
+  });
+
+  it("lists only the libraries an account is given", async () => {
+    connection = await connectAs("reader");
+
+    const result = await connection.call("grimmory_list_libraries");
+
+    expect(result.isError, result.text).toBe(false);
+    expect(result.json<LibraryJson>().content.map((library) => library.name)).toEqual(["Reading"]);
+  });
+
+  it("holds every book of the test set", async () => {
+    connection = await connectAs("admin");
+    const manifest = readManifest();
+
+    for (const name of ["Reading", "Workbench"] as const) {
+      const result = await connection.call("grimmory_list_books", { libraryId: readSeed().libraries[name].id });
+      expect(result.isError, result.text).toBe(false);
+      const expected = manifest.books.filter((book) => book.file.startsWith(`${name}/`)).length;
+      expect(result.json<{ page: { totalElements: number } }>().page.totalElements, name).toBe(expected);
+    }
+  });
+});

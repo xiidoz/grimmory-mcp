@@ -37,6 +37,22 @@ function comic(id: number, extension: string): Book {
   };
 }
 
+/** A book whose file lies in this folder under this name. */
+function movedBook(id: number, folder: string, fileName: string): Book {
+  const book = createBook({ id });
+  return { ...book, primaryFile: { ...book.primaryFile, bookId: id, fileSubPath: folder, fileName } };
+}
+
+/** A route that answers with the first response, then with the second for every later request. */
+function readsInTurn(first: Book, then: Book | Response) {
+  let calls = 0;
+  return () => {
+    calls += 1;
+    if (calls === 1) return json(first);
+    return then instanceof Response ? then.clone() : json(then);
+  };
+}
+
 function lockedBook(id: number, locks: Record<string, boolean>): Book {
   const book = createBook({ id });
   return { ...book, metadata: { ...book.metadata, ...locks } };
@@ -127,15 +143,46 @@ describe("grimmory_update_book_metadata", () => {
     expect(h.fake.find("PUT", "/api/v1/books/1/metadata")).toBeUndefined();
   });
 
-  it("refuses while Grimmory moves files on metadata updates", async () => {
+  it("goes ahead while Grimmory moves files, and lists the moves", async () => {
+    h.fake.on("GET", "/api/v1/settings", settings(true));
+    const moved = movedBook(1, "Austen, Jane/Pride and Prejudice", "Pride and Prejudice (1813).epub");
+    h.fake.on("GET", "/api/v1/books/1", readsInTurn(createBook(), moved));
+    h.fake.on("PUT", "/api/v1/books/1/metadata", { title: "Pride and Prejudice" });
+
+    const result = await h.call("grimmory_update_book_metadata", { bookId: 1, metadata: { publishedDate: "1813-01-28" } });
+
+    expect(result.isError).toBe(false);
+    expect(h.fake.apiRequests.map((r) => `${r.method} ${r.path}`)).toEqual([
+      "GET /api/v1/books/1",
+      "GET /api/v1/settings",
+      "PUT /api/v1/books/1/metadata",
+      "GET /api/v1/books/1",
+    ]);
+    expect(result.text).toContain('Grimmory moved this file to the library\'s naming pattern ("Auto-Move Files on Metadata Update" is on):');
+    expect(result.text).toContain(
+      "- book 1: `Jane Austen/Pride and Prejudice - Jane Austen.epub` → `Austen, Jane/Pride and Prejudice/Pride and Prejudice (1813).epub`",
+    );
+  });
+
+  it("says so when auto-move is on but no file moved", async () => {
     h.fake.on("GET", "/api/v1/settings", settings(true));
     h.fake.on("GET", "/api/v1/books/1", createBook());
+    h.fake.on("PUT", "/api/v1/books/1/metadata", { title: "Pride and Prejudice" });
 
-    const result = await h.call("grimmory_update_book_metadata", { bookId: 1, metadata: { title: "X" } });
+    const result = await h.call("grimmory_update_book_metadata", { bookId: 1, metadata: { language: "en" } });
 
-    expect(result.isError).toBe(true);
-    expect(result.text).toContain("Auto-Move Files on Metadata Update");
-    expect(h.fake.find("PUT", "/api/v1/books/1/metadata")).toBeUndefined();
+    expect(result.text).toContain("Grimmory moved no file");
+  });
+
+  it("says when the book cannot be read again after a change that may have moved its files", async () => {
+    h.fake.on("GET", "/api/v1/settings", settings(true));
+    h.fake.on("GET", "/api/v1/books/1", readsInTurn(createBook(), apiError(500, "An unexpected error occurred.")));
+    h.fake.on("PUT", "/api/v1/books/1/metadata", { title: "Pride and Prejudice" });
+
+    const result = await h.call("grimmory_update_book_metadata", { bookId: 1, metadata: { language: "en" } });
+
+    expect(result.isError).toBe(false);
+    expect(result.text).toContain("Grimmory may have moved the files of book 1");
   });
 
   it("refuses when the setting cannot be read", async () => {
@@ -165,6 +212,21 @@ describe("grimmory_update_book_metadata", () => {
 });
 
 describe("grimmory_bulk_edit_metadata", () => {
+  it("lists the moves while auto-move is on, and books that now share one file", async () => {
+    h.fake.on("GET", "/api/v1/settings", settings(true));
+    const target = ["Jane Austen/Emma", "Emma - Jane Austen.epub"] as const;
+    h.fake.on("GET", "/api/v1/books/1", readsInTurn(createBook({ id: 1 }), movedBook(1, ...target)));
+    h.fake.on("GET", "/api/v1/books/2", readsInTurn(movedBook(2, "Jane Austen", "Emma.epub"), movedBook(2, ...target)));
+    h.fake.on("PUT", "/api/v1/books/bulk-edit-metadata", () => empty(204));
+
+    const result = await h.call("grimmory_bulk_edit_metadata", { bookIds: [1, 2], publisher: "John Murray" });
+
+    expect(result.isError).toBe(false);
+    expect(result.text).toContain("Grimmory moved these 2 files");
+    expect(result.text).toContain("- book 2: `Jane Austen/Emma.epub` → `Jane Austen/Emma/Emma - Jane Austen.epub`");
+    expect(result.text).toContain("Books 1 and 2 now point at the same file, `Jane Austen/Emma/Emma - Jane Austen.epub`");
+  });
+
   it("reads every book, then sends the flat body with clear and merge flags", async () => {
     h.fake.on("GET", /^\/api\/v1\/books\/\d+$/, (request) => {
       const id = Number(request.path.split("/").pop());
@@ -332,13 +394,23 @@ describe("library-wide metadata tools", () => {
     });
   });
 
-  it("grimmory_delete_metadata_values refuses while auto-move is on", async () => {
+  it("grimmory_delete_metadata_values goes ahead while auto-move is on, and says that files moved", async () => {
     h.fake.on("GET", "/api/v1/settings", settings(true));
+    h.fake.on("POST", "/api/v1/books/metadata/manage/delete", () => empty(204));
 
     const result = await h.call("grimmory_delete_metadata_values", { metadataType: "moods", valuesToDelete: ["gloomy"] });
 
-    expect(result.isError).toBe(true);
-    expect(h.fake.find("POST", "/api/v1/books/metadata/manage/delete")).toBeUndefined();
+    expect(result.isError).toBe(false);
+    expect(h.fake.find("POST", "/api/v1/books/metadata/manage/delete")).toBeDefined();
+    expect(result.text).toContain('"Auto-Move Files on Metadata Update" is on: Grimmory also moved and renamed the files');
+  });
+
+  it("grimmory_consolidate_metadata adds no note about files while auto-move is off", async () => {
+    h.fake.on("POST", "/api/v1/books/metadata/manage/consolidate", () => empty(204));
+
+    const result = await h.call("grimmory_consolidate_metadata", { metadataType: "tags", targetValue: "Classic", valuesToMerge: ["classics"] });
+
+    expect(result.text).toBe('Merged "classics" into "Classic" (tags).');
   });
 });
 

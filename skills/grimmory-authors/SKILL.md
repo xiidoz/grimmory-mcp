@@ -20,7 +20,7 @@ Manage authors in Grimmory: search, update, match with author data from Audible,
 - **grimmory_get_book_authors** - Get the names of a book's authors
 ### Author Updates
 
-- **grimmory_update_author** - Update author name, description and ASIN. Renaming changes the author of every linked book.
+- **grimmory_update_author** - Update author name, description and ASIN. Renaming changes the author of every linked book. Book files keep the old name until a book's metadata is written again; while Grimmory's "Auto-Move Files on Metadata Update" is on, they then move to the new name's folder.
 
 - **grimmory_delete_authors** - Delete one or more authors (DESTRUCTIVE). This also removes them from every book they are linked to. To fold a duplicate into the right author, use grimmory_consolidate_metadata (metadataType "authors", see **grimmory-metadata**) instead.
 

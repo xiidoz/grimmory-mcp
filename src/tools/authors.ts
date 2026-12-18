@@ -178,7 +178,9 @@ export function registerAuthorTools(server: ToolServer, client: GrimmoryClient, 
       description:
         "Change an author's name, description or ASIN. Fields left out stay as they are; an empty description " +
         'or ASIN clears it. Renaming changes the author of every linked book. A name another author already has ' +
-        `is refused: Grimmory cannot merge authors by renaming. ${EDIT_PERMISSION} ${RETRY_NOTE}`,
+        'is refused: Grimmory cannot merge authors by renaming. Grimmory changes only its own records: book files ' +
+        "keep the old name until a book's metadata is written again, and with \"Auto-Move Files on Metadata " +
+        `Update" on, its files then move to the new name's folder. ${EDIT_PERMISSION} ${RETRY_NOTE}`,
       inputSchema: UpdateAuthorInputSchema,
       annotations: writeHints({ destructive: true, idempotent: true }),
     },

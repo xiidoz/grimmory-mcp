@@ -40,6 +40,8 @@ interface SessionFile {
 /** A lock older than this counts as abandoned by a process that ended while it held it. */
 export const LOCK_STALE_MS = 60_000;
 const LOCK_RETRY_MS = 50;
+/** How long a lock file that cannot be made counts as one being deleted, before the error is reported. */
+const LOCK_REFUSED_MS = 2_000;
 
 export class SessionFileError extends Error {
   constructor(message: string) {
@@ -167,6 +169,7 @@ export class SessionStore {
       throw new SessionFileError(`The folder of the session file ${this.file} cannot be made: ${error.message}`);
     });
     const deadline = Date.now() + LOCK_STALE_MS + 10_000;
+    let refusedSince: number | undefined;
     for (;;) {
       try {
         const handle = await open(this.lockFile, 'wx', 0o600);
@@ -174,7 +177,11 @@ export class SessionStore {
         await handle.close();
         return;
       } catch (error) {
-        if ((error as { code?: unknown }).code !== 'EEXIST') {
+        const code = (error as { code?: unknown }).code;
+        // Windows refuses to make a file that another process is deleting: the lock is about to be free.
+        const refused = code === 'EPERM' || code === 'EACCES' || code === 'EBUSY';
+        refusedSince = refused ? (refusedSince ?? Date.now()) : undefined;
+        if (code !== 'EEXIST' && !(refused && Date.now() - refusedSince! < LOCK_REFUSED_MS)) {
           throw new SessionFileError(`The lock file ${this.lockFile} cannot be made: ${(error as Error).message}`);
         }
       }

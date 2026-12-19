@@ -380,6 +380,54 @@ async function createReadingState(
   return { shelves: { [PUBLIC_SHELF.name]: shelf.id } };
 }
 
+/**
+ * 8. Single sign-on with Dex, as dex.json sets it up. Grimmory names the accounts it makes after the e-mail address,
+ * since Dex sends no preferred_username for its own accounts; they see the Reading library.
+ */
+interface DexConfig {
+  issuer: string;
+  staticClients: { id: string; secret: string }[];
+  staticPasswords: { email: string }[];
+}
+
+/** The password whose bcrypt hash dex.json holds. */
+const SSO_PASSWORD = "password";
+
+async function turnOnSso(token: string, libraries: Record<LibraryName, { id: number }>) {
+  const dex = JSON.parse(readFileSync(join(HERE, "dex.json"), "utf8")) as DexConfig;
+  const client = dex.staticClients[0]!;
+  const account = dex.staticPasswords[0]!;
+  // Dex starts with Grimmory; the tests reach it at the same address as Grimmory does.
+  const deadline = Date.now() + 60_000;
+  for (;;) {
+    const ready = await fetch(`${dex.issuer}/.well-known/openid-configuration`, { signal: AbortSignal.timeout(5_000) })
+      .then((response) => response.ok)
+      .catch(() => false);
+    if (ready) break;
+    if (Date.now() > deadline) throw new Error(`Dex did not answer at ${dex.issuer} within 60 s.`);
+    await sleep(1_000);
+  }
+  await request("PUT", "settings", token, [
+    {
+      name: "OIDC_PROVIDER_DETAILS",
+      value: {
+        providerName: "Dex",
+        clientId: client.id,
+        issuerUri: dex.issuer,
+        scopes: "openid profile email offline_access",
+        claimMapping: { username: "email", name: "name", email: "email", groups: "groups" },
+      },
+    },
+    { name: "OIDC_PROVIDER_CLIENT_SECRET", value: client.secret },
+    {
+      name: "OIDC_AUTO_PROVISION_DETAILS",
+      value: { enableAutoProvisioning: true, defaultPermissions: [], defaultLibraryIds: [libraries.Reading.id] },
+    },
+    { name: "OIDC_ENABLED", value: true },
+  ]);
+  return { issuer: dex.issuer, email: account.email, username: account.email, password: SSO_PASSWORD };
+}
+
 // ---------------------------------------------------------------------------
 
 async function main() {
@@ -422,6 +470,9 @@ async function main() {
   const { shelves } = await createReadingState(token, accounts);
   step("created the shelves, reading state, notes, highlights, reviews and similar books the tests expect");
 
+  const sso = await turnOnSso(token, libraries);
+  step(`turned on single sign-on with Dex at ${sso.issuer}`);
+
   // The tests find books by their file in the test set, as library.json names them.
   const books: Record<string, number> = {};
   for (const library of LIBRARIES) {
@@ -438,7 +489,7 @@ async function main() {
 
   writeFileSync(
     seedFile,
-    `${JSON.stringify({ url, version: health.version, accounts, libraries, books, authors, shelves }, null, 2)}\n`,
+    `${JSON.stringify({ url, version: health.version, accounts, libraries, books, authors, shelves, sso }, null, 2)}\n`,
   );
   step(`wrote ${seedFile}`);
 }

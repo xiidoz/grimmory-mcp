@@ -16,7 +16,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { createServer } from 'node:http';
+import { createServer, get } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -48,6 +48,7 @@ const EXIT_LIMIT_MS = 5_000;
 const FLUSH_REQUESTS = 16;
 
 const USERNAME = 'smoke';
+const SSO_STATE = 'smoke-state';
 /**
  * The sessions of this run, so that no server under test reads those of whoever runs it: the servers keep them in
  * session.json here, or in the image's /config, where this folder is mounted. The image's node user writes to it.
@@ -202,6 +203,21 @@ async function startFake(mode) {
         } else if (mode === 'refuse') {
           sendJson(response, 401, apiError(401, 'Invalid username or password'));
         }
+      } else if (request.method === 'GET' && path === '/api/v1/public-settings') {
+        // Single sign-on, with the fake as its own provider, at the address the server reached it by.
+        const issuerUri = `http://${request.headers.host}/dex`;
+        sendJson(response, 200, { oidcEnabled: true, oidcProviderDetails: { providerName: 'Smoke', clientId: 'smoke', issuerUri } });
+      } else if (request.method === 'GET' && path === '/dex/.well-known/openid-configuration') {
+        sendJson(response, 200, { authorization_endpoint: `http://${request.headers.host}/dex/auth` });
+      } else if (request.method === 'GET' && path === '/api/v1/auth/oidc/state') {
+        sendJson(response, 200, { state: SSO_STATE });
+      } else if (request.method === 'POST' && path === '/api/v1/auth/oidc/callback') {
+        const { redirectUri } = JSON.parse(body);
+        if (request.headers.origin && redirectUri.startsWith(`${request.headers.origin}/`)) {
+          sendJson(response, 200, { accessToken, refreshToken: jwt(86_400), expires: 7200, isDefaultPassword: false });
+        } else {
+          sendJson(response, 400, apiError(400, 'Invalid redirect URI'));
+        }
       } else if (request.method === 'GET' && path === '/api/v1/libraries') {
         if (mode !== 'hold-libraries') {
           sendJson(response, 200, [{ id: 1, name: LIBRARY_NAME, paths: [{ id: 1, path: '/books' }] }]);
@@ -260,8 +276,9 @@ class ServerProcess {
   /**
    * @param extraEnv further GRIMMORY_* settings for this server, such as GRIMMORY_MCP_READ_ONLY.
    * @param commandArgs a command, such as login, in place of serving MCP.
+   * @param dockerArgs further options for docker run, such as a published port.
    */
-  constructor(fake, extraEnv = {}, commandArgs = []) {
+  constructor(fake, extraEnv = {}, commandArgs = [], dockerArgs = []) {
     const host = IMAGE && DOCKER_HOST ? DOCKER_HOST : '127.0.0.1';
     // The only GRIMMORY_* settings: those of this shell are gone (see the top), and GRIMMORY_MCP_READ_ONLY and the
     // like would change the tool list.
@@ -292,6 +309,7 @@ class ServerProcess {
             ...Object.keys(extraEnv).flatMap((name) => ['-e', name]),
             '-v',
             `${SESSION_DIR}:/config`,
+            ...dockerArgs,
             '--name',
             this.container,
             IMAGE,
@@ -836,6 +854,67 @@ async function checkStoredSession() {
   }
 }
 
+/** A port no one listens on now. */
+async function freePort() {
+  const probe = createServer();
+  await new Promise((resolve) => probe.listen(0, '127.0.0.1', resolve));
+  const { port } = probe.address();
+  await new Promise((resolve) => probe.close(resolve));
+  return port;
+}
+
+/** A GET with Node's own client: this script's fetch talks to nothing. */
+function visit(url) {
+  return new Promise((resolve, reject) => {
+    get(url, (response) => {
+      response.resume();
+      response.on('end', () => resolve(response.statusCode));
+    }).on('error', reject);
+  });
+}
+
+/** login --sso: the provider's answer reaches the command's listener, in the image through a published port. */
+async function checkSingleSignOn() {
+  const fake = await startFake('accept');
+  const port = await freePort();
+  // On the host network, the container's listener is on the host already.
+  const publish = IMAGE && DOCKER_HOST ? ['-p', `127.0.0.1:${port}:${port}`] : [];
+  const login = new ServerProcess(fake, { GRIMMORY_USERNAME: '', GRIMMORY_PASSWORD: '' }, ['login', '--sso', '--no-browser', '--port', String(port)], publish);
+  const failedBefore = failed;
+  try {
+    await check('login --sso', async () => {
+      const address = await within(
+        new Promise((resolve) => {
+          const look = () => {
+            const match = /^(http:\/\/\S+\/dex\/auth\?\S+)$/m.exec(login.stderr);
+            if (match) resolve(new URL(match[1]));
+            else setTimeout(look, 50);
+          };
+          look();
+        }),
+        REPLY_LIMIT_MS,
+        `login printed no sign-in address: ${excerpt(login.stderr)}`,
+      );
+      const back = new URL(address.searchParams.get('redirect_uri'));
+      if (back.href !== `http://127.0.0.1:${port}/oauth2-callback`) throw new Error(`the redirect address is ${back.href}`);
+      back.searchParams.set('code', 'smoke-code');
+      back.searchParams.set('state', SSO_STATE);
+      const status = await visit(back.href);
+      if (status !== 200) throw new Error(`the listener answered ${status}`);
+      login.closeStdin();
+      const exit = await login.waitExit(REPLY_LIMIT_MS);
+      if (exit.code !== 0) throw new Error(`login --sso exited with ${describeExit(exit)}: ${excerpt(login.stderr)}`);
+      if (!existsSync(SESSION_FILE)) throw new Error('login --sso stored no session');
+      return `the provider's answer reached the listener on port ${port}, and the session is stored`;
+    });
+  } finally {
+    login.kill();
+    await login.closed;
+    await fake.close();
+    if (failed > failedBefore) login.showStderr();
+  }
+}
+
 // ---------------------------------------------------------------------------
 
 const target = IMAGE
@@ -857,6 +936,7 @@ try {
   await checkRefusedSignIn();
   await checkWrongSettings();
   await checkStoredSession();
+  await checkSingleSignOn();
 } catch (error) {
   report('FAIL', 'smoke test', error instanceof Error ? (error.stack ?? error.message) : String(error));
   failed += 1;

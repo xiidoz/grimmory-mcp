@@ -5,7 +5,7 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   LOCK_STALE_MS,
   SessionFileError,
@@ -15,6 +15,22 @@ import {
   type StoredSession,
 } from "../src/services/session-store.js";
 
+// Makes the lock file fail to be made, as Windows refuses a file that another process is deleting.
+const refusals = vi.hoisted(() => ({ left: 0 }));
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs/promises")>();
+  return {
+    ...actual,
+    open: (...args: Parameters<typeof actual.open>) => {
+      if (args[1] === "wx" && refusals.left > 0) {
+        refusals.left -= 1;
+        return Promise.reject(Object.assign(new Error("EPERM: operation not permitted, open"), { code: "EPERM" }));
+      }
+      return actual.open(...args);
+    },
+  };
+});
+
 let dir: string;
 
 beforeEach(() => {
@@ -22,6 +38,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  refusals.left = 0;
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -122,6 +139,22 @@ describe("the lock", () => {
     await new SessionStore(file).update(() => ({ sessions: [session()], result: undefined }));
 
     expect(existsSync(`${file}.lock`)).toBe(false);
+  });
+
+  it("waits while the lock file cannot be made for a moment, as while another process deletes it", async () => {
+    refusals.left = 3;
+
+    await new SessionStore(join(dir, "session.json")).update(() => ({ sessions: [session()], result: undefined }));
+
+    expect(refusals.left).toBe(0);
+  });
+
+  it("reports a lock file that cannot be made at all", async () => {
+    refusals.left = Number.POSITIVE_INFINITY;
+
+    await expect(new SessionStore(join(dir, "session.json")).update(() => ({ result: undefined }))).rejects.toThrow(
+      /The lock file .* cannot be made: EPERM/,
+    );
   });
 
   it("lets the lock go when the change fails", async () => {

@@ -43,6 +43,7 @@ The server reads its settings from environment variables, which you set in your 
 | `GRIMMORY_HEADERS` | no | Headers for a proxy in front of Grimmory, one per line as `Name: value`. See [A proxy in front of Grimmory](#a-proxy-in-front-of-grimmory). |
 | `GRIMMORY_HEADERS_FILE` | no | A file that holds these headers, in place of `GRIMMORY_HEADERS`. |
 | `GRIMMORY_MCP_SESSION_FILE` | no | Where the `login` command keeps sessions. See [Signing in once](#signing-in-once). |
+| `GRIMMORY_MCP_SSO_LISTEN_ADDRESS` | no | The address `login --sso` listens on for the provider's answer. Default `127.0.0.1`. The Docker image sets `0.0.0.0`, since a published port does not reach a container's own `127.0.0.1`. |
 | `GRIMMORY_EMAIL` | no | Old name of `GRIMMORY_USERNAME`; still read, but set it to the username. |
 | `GRIMMORY_TIMEOUT_MS` | no | How long to wait for Grimmory, in milliseconds. Default `30000`. |
 | `GRIMMORY_LONG_TIMEOUT_MS` | no | Limit for slow calls such as provider searches and library-wide jobs. Default `50000`. |
@@ -71,12 +72,31 @@ In PowerShell, set the address first with `$env:GRIMMORY_URL = 'https://books.ex
 
 - **Where.** `session.json` in `%APPDATA%\grimmory-mcp\` on Windows, `~/Library/Application Support/grimmory-mcp/` on macOS, and `$XDG_CONFIG_HOME/grimmory-mcp/` (by default `~/.config/grimmory-mcp/`) on Linux, readable only by you. `GRIMMORY_MCP_SESSION_FILE` sets another path, for the commands and the server alike. The file holds a session per Grimmory address and account.
 - **How long.** Grimmory's session lasts 30 days, and the server renews it whenever it uses it, so it ends only after 30 days without use, or when the account signs out everywhere. Then the tools say to run `login` again. Several server processes can share the session.
-- **Single sign-on.** For an account that signs in through single sign-on (OIDC), run `login --refresh-token`. Sign in to Grimmory's web app in a private browser window, open the browser's developer tools, copy the value of `refreshToken_Internal` from the site's local storage, close the window without signing out, and paste the value when `login` asks for it. Grimmory accepts each refresh token once, so the web app in that window is signed out at its next renewal. A token is accepted only from 2 minutes after it was issued: `login` waits until then.
+- **Single sign-on.** For an account that signs in through single sign-on (OIDC), see [Single sign-on](#single-sign-on).
 - **Proxies.** `login --header "Name: value"`, repeatable, sends a header for a proxy in front of Grimmory and stores it with the session, so that the server sends it too.
 - **`status`** shows how the server signs in and whether that works, as `grimmory_get_sign_in_status` does.
 - **`logout`** deletes the stored session. Its refresh token stays valid at Grimmory until it runs out, but nothing holds it any more. `logout --everywhere` first signs the account out at Grimmory, which ends every session of the account: the web app's and other programs' too. Grimmory has no way to end only one.
 
 With several accounts on one Grimmory, set `GRIMMORY_USERNAME` for `logout` and for the server, to choose the account. `help` lists the commands. Each exits with 0 on success and 1 on failure.
+
+### Single sign-on
+
+`login --sso` signs in through the identity provider that Grimmory's web app uses (OIDC). It opens the provider's sign-in page in the browser, and prints its address too, for a browser that does not open or runs on another computer. The provider then sends the browser back to `http://127.0.0.1:53640/oauth2-callback`, where `login` waits. If the browser cannot reach that address, because it runs on another computer, it shows an error page: copy the address it ended on, and paste it into `login`. Finish within 5 minutes, after which Grimmory forgets the sign-in.
+
+Two settings, made once by whoever runs them:
+
+- **The provider** has to allow `http://127.0.0.1:53640/oauth2-callback` as a redirect address for Grimmory's client, next to Grimmory's own. Until it does, it shows an error about the redirect address instead of its sign-in page.
+- **Grimmory's `ALLOWED_ORIGINS`** has to be `*`, its default, or list `http://127.0.0.1:53640`.
+
+`--port` sets another port, for example if 53640 is in use; the provider has to allow the address with that port, and `ALLOWED_ORIGINS` to list its origin. `--no-browser` only prints the address.
+
+Grimmory v3.6.0 accepts a sign-in that comes back to a program on the user's computer, but does not document it, so a later version may refuse it. Without the redirect address at the provider, or if Grimmory refuses, `login --refresh-token` signs in with the web app's session instead:
+
+1. Sign in to Grimmory's web app in a private browser window.
+2. Open the browser's developer tools, and copy the value of `refreshToken_Internal` from the site's local storage.
+3. Close the window without signing out, and paste the value when `login` asks for it.
+
+Grimmory accepts each refresh token once, so the web app in that window is signed out at its next renewal. A token is accepted only from 2 minutes after it was issued: `login` waits until then.
 
 ### Claude Code
 
@@ -145,6 +165,8 @@ docker run -it --rm -v grimmory-mcp:/config -e GRIMMORY_URL=https://books.exampl
 ```
 
 Then give the client the same volume, and leave out the username and the password: `"args": ["run", "-i", "--rm", "-v", "grimmory-mcp:/config", "-e", "GRIMMORY_URL", "ghcr.io/xiidoz/grimmory-mcp:edge"]`. `logout` and `status` run like `login`.
+
+For `login --sso`, publish the port that the provider sends the browser back to, on `127.0.0.1` only, and open the address that `login` prints, since no browser runs in the container: `docker run -it --rm -p 127.0.0.1:53640:53640 -v grimmory-mcp:/config -e GRIMMORY_URL=https://books.example.org ghcr.io/xiidoz/grimmory-mcp:edge login --sso`.
 
 A file named in `GRIMMORY_PASSWORD_FILE` or `GRIMMORY_HEADERS_FILE` has to be inside the container: mount it, for example with `-v /path/to/password:/run/secrets/grimmory-password:ro`, and set `GRIMMORY_PASSWORD_FILE` to `/run/secrets/grimmory-password`. The server runs as user 1000, which must be able to read the file.
 
@@ -336,10 +358,12 @@ At start, the server logs on stderr how many tools it turned off, and which name
 - **"Sign-in failed (401)".** Check `GRIMMORY_USERNAME`: it must be the username, not the e-mail address. After 5 failed sign-ins, Grimmory blocks the username and your address for 15 minutes.
 - **"no session … is stored".** The server has no password and finds no session for `GRIMMORY_URL`. Run `login` with the same `GRIMMORY_URL` and, if you changed it, the same `GRIMMORY_MCP_SESSION_FILE`; in Docker, with the same volume. See [Signing in once](#signing-in-once).
 - **"The session stored for … has ended".** It went 30 days without use, or the account signed out everywhere. Run `login` again.
+- **`login --sso`: the provider shows an error about the redirect address.** Its admin has to allow `http://127.0.0.1:53640/oauth2-callback` for Grimmory's client; see [Single sign-on](#single-sign-on). Until then, `login --refresh-token` works.
+- **`login --sso`: "Grimmory refused the sign-in from http://127.0.0.1:53640".** Grimmory's `ALLOWED_ORIGINS` leaves out that address: add it, or use `login --refresh-token`.
 - **"Sign-in by the proxy failed".** The server has no password and no stored session, so it asked the proxy in front of Grimmory to sign it in. Run `login`, or see [A proxy in front of Grimmory](#a-proxy-in-front-of-grimmory).
 - **"answered with its web page".** `GRIMMORY_URL` points somewhere other than Grimmory, or your Grimmory version lacks this route. The server is tested with v3.6.0.
 - **403 or "Access denied".** The account lacks the permission the tool names, or the library is not assigned to it.
-- **Single sign-on.** If your Grimmory allows only OIDC sign-in, a password works only for admin accounts. Other accounts sign in with `login --refresh-token`; see [Signing in once](#signing-in-once).
+- **Single sign-on.** If your Grimmory allows only OIDC sign-in, a password works only for admin accounts. Other accounts sign in with `login --sso` or `login --refresh-token`; see [Single sign-on](#single-sign-on).
 - **A tool is missing.** `GRIMMORY_MCP_READ_ONLY` or `GRIMMORY_MCP_DISABLE_TOOLS` may have turned it off; see [Turning tools off](#turning-tools-off).
 - **No answers to requests piped in by hand.** The server stops as soon as its input closes, as MCP clients expect, and drops the requests it has not answered yet. With `echo ... | node dist/index.js`, the input closes at once. Keep it open until the answers arrive, or try the server with an MCP client such as the MCP Inspector.
 

@@ -26,6 +26,8 @@ export interface Seed {
   authors: Record<string, number>;
   /** Shelf IDs by name, for the shelves the seed made. */
   shelves: Record<string, number>;
+  /** Dex, Grimmory's single sign-on provider, and its account, with the username Grimmory gives it. */
+  sso: { issuer: string; email: string; username: string; password: string };
 }
 
 /** What Grimmory stores for a book once it has imported it, as library.json records it. */

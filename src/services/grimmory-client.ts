@@ -368,7 +368,7 @@ function isTokenExpired(token: string | null, bufferSeconds: number = 30): boole
 // ---------------------------------------------------------------------------
 
 /** Turn Grimmory's error body into one readable line. */
-function describeErrorBody(text: string): string {
+export function describeErrorBody(text: string): string {
   if (!text) return '';
   try {
     const body = JSON.parse(text) as Partial<ErrorBody>;

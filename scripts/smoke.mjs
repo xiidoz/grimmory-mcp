@@ -63,6 +63,12 @@ const INITIALIZE = {
   capabilities: {},
   clientInfo: { name: 'grimmory-mcp-smoke', version: PACKAGE.version },
 };
+/** The _meta envelope a client of protocol version 2026-07-28 sends with every request, in place of initialize. */
+const ENVELOPE = {
+  'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+  'io.modelcontextprotocol/clientCapabilities': {},
+  'io.modelcontextprotocol/clientInfo': INITIALIZE.clientInfo,
+};
 
 /** What dist/lib.js must export. */
 const LIBRARY_EXPORTS = [
@@ -477,12 +483,12 @@ async function expectedTools() {
   return { all: registered, readOnly: registered.filter((name) => !disabled.includes(name)) };
 }
 
-/** Every tool name tools/list returns, all pages. */
-async function listToolNames(server) {
+/** Every tool name tools/list returns, all pages. `params` go with each request, such as the 2026-07-28 envelope. */
+async function listToolNames(server, params = {}) {
   const names = [];
   let cursor;
   do {
-    const page = await server.request('tools/list', cursor === undefined ? {} : { cursor });
+    const page = await server.request('tools/list', cursor === undefined ? params : { ...params, cursor });
     names.push(...page.tools.map((tool) => tool.name));
     cursor = page.nextCursor;
   } while (cursor !== undefined);
@@ -502,6 +508,13 @@ function expectNames(names, expected) {
     ];
     throw new Error(parts.filter(Boolean).join('; '));
   }
+}
+
+/** Throw unless a grimmory_list_libraries result names the fake library. */
+function expectLibraryListed(result) {
+  const text = (result?.content ?? []).map((part) => part.text ?? '').join('\n');
+  if (result?.isError) throw new Error(`the tool answered with an error: ${excerpt(text)}`);
+  if (!text.includes(LIBRARY_NAME)) throw new Error(`the answer lacks the fake library: ${excerpt(text)}`);
 }
 
 /**
@@ -572,10 +585,7 @@ async function checkSession(tools) {
       });
 
       await check('tools/call grimmory_list_libraries', async () => {
-        const result = await server.request('tools/call', { name: 'grimmory_list_libraries', arguments: {} });
-        const text = (result?.content ?? []).map((part) => part.text ?? '').join('\n');
-        if (result?.isError) throw new Error(`the tool answered with an error: ${excerpt(text)}`);
-        if (!text.includes(LIBRARY_NAME)) throw new Error(`the answer lacks the fake library: ${excerpt(text)}`);
+        expectLibraryListed(await server.request('tools/call', { name: 'grimmory_list_libraries', arguments: {} }));
         return 'lists the fake library';
       });
 
@@ -613,6 +623,58 @@ async function checkSession(tools) {
       const problem = server.stdoutProblem();
       if (problem) throw new Error(problem);
       return `${server.lines} lines, each a JSON-RPC 2.0 message`;
+    });
+  });
+}
+
+/**
+ * A client of protocol version 2026-07-28: server/discover, then tools/list and tools/call, each with the envelope.
+ * The SDK's client opens only the 2025 way, so the messages are written out here.
+ */
+async function checkModernSession(tools) {
+  await withServer('accept', async (server) => {
+    let answered = false;
+    await check('server/discover (2026-07-28)', async () => {
+      const result = await server.request('server/discover', { _meta: ENVELOPE });
+      answered = true;
+      const versions = result?.supportedVersions;
+      if (!versions?.includes('2026-07-28')) throw new Error(`supportedVersions is ${JSON.stringify(versions)}`);
+      const info = result._meta?.['io.modelcontextprotocol/serverInfo'] ?? {};
+      if (info.name !== PACKAGE.name || info.version !== PACKAGE.version) {
+        const expected = `${PACKAGE.name} ${PACKAGE.version}`;
+        throw new Error(`serverInfo is ${info.name} ${info.version}, package.json has ${expected}`);
+      }
+      return `${info.name} ${info.version}, versions ${versions.join(', ')}`;
+    });
+    if (!answered) return;
+    await check('tools/list and tools/call (2026-07-28)', async () => {
+      if (tools instanceof Error) throw new Error(`no expected tool list: ${tools.message}`);
+      const names = await listToolNames(server, { _meta: ENVELOPE });
+      expectNames(names, tools.all);
+      const params = { name: 'grimmory_list_libraries', arguments: {}, _meta: ENVELOPE };
+      expectLibraryListed(await server.request('tools/call', params));
+      return `all ${names.length} tools; grimmory_list_libraries lists the fake library`;
+    });
+  });
+}
+
+/**
+ * A client that asks server/discover and then opens with initialize after all gets a 2025 session. The SDK then
+ * builds a second server, which must not log the tool count again.
+ */
+async function checkDiscoverThenInitialize() {
+  await withServer('accept', async (server) => {
+    await check('server/discover, then initialize', async () => {
+      await server.request('server/discover', { _meta: ENVELOPE });
+      const result = await server.request('initialize', INITIALIZE);
+      if (result?.protocolVersion !== INITIALIZE.protocolVersion) {
+        throw new Error(`initialize agreed on ${result?.protocolVersion}, not ${INITIALIZE.protocolVersion}`);
+      }
+      server.send({ jsonrpc: '2.0', method: 'notifications/initialized' });
+      expectLibraryListed(await server.request('tools/call', { name: 'grimmory_list_libraries', arguments: {} }));
+      const logged = server.stderr.match(/tools registered/g)?.length ?? 0;
+      if (logged !== 1) throw new Error(`the tool count was logged ${logged} times`);
+      return `a ${result.protocolVersion} session; the tool count logged once`;
     });
   });
 }
@@ -928,6 +990,8 @@ try {
     : new Error('dist/lib.js failed the library check');
   await checkCommandLineEntry();
   await checkSession(tools);
+  await checkModernSession(tools);
+  await checkDiscoverThenInitialize();
   await checkReadOnly(tools);
   await checkAnswersAtExit();
   await checkSigterm();

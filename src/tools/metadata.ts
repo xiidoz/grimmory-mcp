@@ -2,7 +2,7 @@
 // Grimmory MCP Server — Metadata Tools
 // ============================================================================
 
-import type { ApiResponse, GrimmoryClient } from '../services/grimmory-client.js';
+import type { GrimmoryClient } from '../services/grimmory-client.js';
 import { apiPath } from '../services/grimmory-client.js';
 import { bookTitle, type ResponseFormatter } from '../services/response-formatter.js';
 import { MAX_IDS_READ } from '../constants.js';
@@ -53,6 +53,7 @@ import {
   Progress,
   READ_ONLY,
   READ_ONLY_EXTERNAL,
+  readBooks,
   RETRY_NOTE,
   type ToolServer,
   unlistedMovesNote,
@@ -113,24 +114,6 @@ export function lockedFields(metadata: BookMetadata | undefined, fields: readonl
  * Register all metadata-related tools on the MCP server.
  */
 export function registerMetadataTools(server: ToolServer, client: GrimmoryClient, formatter: ResponseFormatter): void {
-  /** Read the books; IDs that are missing or not visible to this account are listed apart. */
-  const readBooks = async (bookIds: readonly number[], signal: AbortSignal, progress?: Progress) => {
-    const reads = await mapWithLimit(bookIds, 5, async (id) => {
-      const read = await client.get<Book>(apiPath`books/${id}`, undefined, { signal });
-      progress?.step(`Read ${read.success ? `"${bookTitle({ ...read.data, id })}"` : `book ${id}`}`);
-      return read;
-    });
-    const books: Book[] = [];
-    const missing: number[] = [];
-    let failed: Extract<ApiResponse<Book>, { success: false }> | undefined;
-    reads.forEach((read, index) => {
-      const id = bookIds[index]!;
-      if (read.success) books.push({ ...read.data, id: read.data?.id ?? id });
-      else if (read.kind === 'http' && (read.status === 404 || read.status === 403)) missing.push(id);
-      else failed ??= read;
-    });
-    return { books, missing, failed };
-  };
   /**
    * The books this account can see that have one of the values, read in full, at most MAX_LISTED_BOOKS of them, and
    * how many there are in all. Undefined when Grimmory's book list cannot be read.
@@ -147,7 +130,7 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
         if (book.id !== undefined && ids.size < MAX_LISTED_BOOKS) ids.add(book.id);
       }
     }
-    const { books } = await readBooks([...ids], signal, progress);
+    const { books } = await readBooks(client, [...ids], signal, progress);
     return { books, total: Math.max(total, ids.size) };
   };
   /** The books as a preview lists them. */
@@ -278,7 +261,7 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
       if (!result.success) return failure(formatter, result, { notFound: `No book with ID ${args.bookId}` });
       const saved = formatter.formatMetadata(result.data, args.response_format, `Metadata of book ${args.bookId}`, 'Saved.');
       if (files.autoMove === false) return saved;
-      const after = await readBooks([args.bookId], ctx.mcpReq.signal);
+      const after = await readBooks(client, [args.bookId], ctx.mcpReq.signal);
       const unread = after.books.length === 0 ? [args.bookId] : [];
       return withNote(saved, movesNote(files.autoMove, fileMoves([before], after.books), after.books, unread));
     },
@@ -363,7 +346,7 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
       // Read each book first: refuse IDs that are missing or not visible, and locked fields.
       const touched = [...new Set([...setFields, ...args.clear])];
       const progress = new Progress(ctx, args.bookIds.length + (isLarge(args.bookIds) && !confirm.confirmed ? 0 : 1));
-      const { books, missing, failed } = await readBooks(args.bookIds, ctx.mcpReq.signal, progress);
+      const { books, missing, failed } = await readBooks(client, args.bookIds, ctx.mcpReq.signal, progress);
       if (failed) return failure(formatter, failed);
       if (missing.length > 0) return missingBooks(missing);
       const conflicts = books.flatMap((book) => {
@@ -414,7 +397,7 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
           'logs why, so read the books again to confirm.',
       );
       if (files.autoMove === false) return accepted;
-      const after = await readBooks(args.bookIds, ctx.mcpReq.signal, progress);
+      const after = await readBooks(client, args.bookIds, ctx.mcpReq.signal, progress);
       const unread = args.bookIds.filter((id) => !after.books.some((book) => book.id === id));
       return withNote(accepted, movesNote(files.autoMove, fileMoves(books, after.books), after.books, unread));
     },
@@ -438,7 +421,7 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
       if (confirm.refusal) return confirm.refusal;
       const progress = new Progress(ctx, args.bookIds.length + (isLarge(args.bookIds) && !confirm.confirmed ? 0 : 1));
       // Grimmory skips unknown IDs without an error, so read each book first.
-      const { books, missing, failed } = await readBooks(args.bookIds, ctx.mcpReq.signal, progress);
+      const { books, missing, failed } = await readBooks(client, args.bookIds, ctx.mcpReq.signal, progress);
       if (failed) return failure(formatter, failed);
       if (missing.length > 0) return missingBooks(missing);
       if (isLarge(books) && !confirm.confirmed) {
@@ -478,7 +461,7 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
       if (confirm.refusal) return confirm.refusal;
       const progress = new Progress(ctx, args.bookIds.length + (isLarge(args.bookIds) && !confirm.confirmed ? 0 : 1));
       // Grimmory skips unknown IDs without an error, so read each book first.
-      const { books, missing, failed } = await readBooks(args.bookIds, ctx.mcpReq.signal, progress);
+      const { books, missing, failed } = await readBooks(client, args.bookIds, ctx.mcpReq.signal, progress);
       if (failed) return failure(formatter, failed);
       if (missing.length > 0) return missingBooks(missing);
       if (isLarge(books) && !confirm.confirmed) {
@@ -626,7 +609,7 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
       if (!listed || listed.books.length === 0) return withNote(merged, unlistedMovesNote(files.autoMove));
 
       const ids = listed.books.map((book) => book.id!);
-      const after = await readBooks(ids, ctx.mcpReq.signal, progress);
+      const after = await readBooks(client, ids, ctx.mcpReq.signal, progress);
       const unread = ids.filter((id) => !after.books.some((book) => book.id === id));
       const note = movesNote(files.autoMove, fileMoves(listed.books, after.books), after.books, unread);
       const rest = listed.total - listed.books.length;

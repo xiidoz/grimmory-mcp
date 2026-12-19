@@ -28,6 +28,7 @@ import {
   READ_STATUSES,
   SPLIT_METADATA_TYPES,
 } from '../enums.js';
+import { PATTERN_FIELDS } from '../naming-pattern.js';
 
 // ---------------------------------------------------------------------------
 // Building blocks
@@ -698,6 +699,27 @@ export const ProspectiveMetadataInputSchema = z
     isbn: z.string().max(20).optional().describe('ISBN to search for instead of the book\'s own'),
     title: textValue('title', 500).optional().describe('Title to search for instead of the book\'s own'),
     author: textValue('author', 500).optional().describe('Author to search for instead of the book\'s own'),
+  })
+  .strict();
+
+// ---------------------------------------------------------------------------
+// Files
+// ---------------------------------------------------------------------------
+
+export const PreviewFileMovesInputSchema = z
+  .object({
+    response_format: ResponseFormatSchema,
+    bookIds: idArraySchema('bookIds', MAX_IDS_WRITE).describe(`IDs of the books, at most ${MAX_IDS_WRITE}`),
+    metadata: EditableMetadataSchema.pick(Object.fromEntries(PATTERN_FIELDS.map((field) => [field, true])) as Record<(typeof PATTERN_FIELDS)[number], true>)
+      .default({})
+      .describe(
+        'The values a change would give every book, as update_book_metadata takes them; fields left out keep the book\'s values. Leave it out to see where the files go at their next metadata change.',
+      ),
+    clear: z
+      .array(z.enum(PATTERN_FIELDS, enumMessage('Each entry of clear', PATTERN_FIELDS)))
+      .max(PATTERN_FIELDS.length)
+      .default([])
+      .describe('Fields the change would empty, such as ["seriesName"]'),
   })
   .strict();
 

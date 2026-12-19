@@ -230,6 +230,12 @@ exports[`annotations > keeps the annotations stable 1`] = `
     true,
     true,
   ],
+  "grimmory_preview_file_moves": [
+    true,
+    false,
+    true,
+    false,
+  ],
   "grimmory_prospective_metadata": [
     true,
     false,

@@ -472,6 +472,8 @@ export interface Distribution {
  * admins, so its response is never passed on to the model.
  */
 export interface AppSettingsSubset {
+  /** The default naming pattern, for libraries without one of their own. */
+  uploadPattern?: string | null;
   metadataPersistenceSettings?: {
     moveFilesToLibraryPattern?: boolean;
     saveToOriginalFile?: {

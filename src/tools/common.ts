@@ -19,8 +19,10 @@ import {
   type GrimmoryClient,
   type SseResult,
 } from '../services/grimmory-client.js';
-import type { FormattedResponse, ResponseFormat, ResponseFormatter } from '../services/response-formatter.js';
+import { bookTitle, type FormattedResponse, type ResponseFormat, type ResponseFormatter } from '../services/response-formatter.js';
 import type { AppSettingsSubset, Book, BookFile, BrowsePage } from '../types.js';
+import { andList, mapWithLimit } from '../utils.js';
+import { libraryPath, pathsInCommon } from '../naming-pattern.js';
 
 // ---------------------------------------------------------------------------
 // Turning tools off
@@ -214,6 +216,34 @@ export class Progress {
       // A client that has gone away misses the progress; the call itself goes on.
       .catch(() => undefined);
   }
+}
+
+// ---------------------------------------------------------------------------
+// Reading books
+// ---------------------------------------------------------------------------
+
+/** Read books by ID, five at a time. IDs that are missing or that the account cannot see are listed apart. */
+export async function readBooks(
+  client: GrimmoryClient,
+  bookIds: readonly number[],
+  signal: AbortSignal,
+  progress?: Progress,
+): Promise<{ books: Book[]; missing: number[]; failed: Extract<ApiResponse<Book>, { success: false }> | undefined }> {
+  const reads = await mapWithLimit(bookIds, 5, async (id) => {
+    const read = await client.get<Book>(apiPath`books/${id}`, undefined, { signal });
+    progress?.step(`Read ${read.success ? `"${bookTitle({ ...read.data, id })}"` : `book ${id}`}`);
+    return read;
+  });
+  const books: Book[] = [];
+  const missing: number[] = [];
+  let failed: Extract<ApiResponse<Book>, { success: false }> | undefined;
+  reads.forEach((read, index) => {
+    const id = bookIds[index]!;
+    if (read.success) books.push({ ...read.data, id: read.data?.id ?? id });
+    else if (read.kind === 'http' && (read.status === 404 || read.status === 403)) missing.push(id);
+    else failed ??= read;
+  });
+  return { books, missing, failed };
 }
 
 // ---------------------------------------------------------------------------
@@ -475,13 +505,6 @@ export async function checkFileSettings(
   };
 }
 
-/** The place of a file within its library: its folder and its name, joined with `/`. */
-export function libraryPath(file: BookFile): string | undefined {
-  if (!file.fileName) return undefined;
-  const folder = (file.fileSubPath ?? '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
-  return folder ? `${folder}/${file.fileName}` : file.fileName;
-}
-
 /** Every file of a book that Grimmory moves with it: the book file, other formats and supplementary files. */
 function bookFiles(book: Book): BookFile[] {
   return [book.primaryFile, ...(book.alternativeFormats ?? []), ...(book.supplementaryFiles ?? [])].filter(
@@ -523,26 +546,16 @@ export function fileMoves(before: readonly Book[], after: readonly Book[]): File
 
 /** Paths that more than one of these books point at, as Grimmory leaves them when a move replaced a file. */
 export function sharedPaths(books: readonly Book[]): { path: string; bookIds: number[] }[] {
-  const owners = new Map<string, { path: string; bookIds: Set<number> }>();
-  for (const book of books) {
-    if (book.id === undefined || book.libraryId === undefined) continue;
-    for (const file of bookFiles(book)) {
-      const path = libraryPath(file);
-      if (!path) continue;
-      // Paths are compared within a library and without regard to case, as on most volumes Grimmory runs on.
-      const key = `${book.libraryId}:${path.normalize('NFC').toLowerCase()}`;
-      const owner = owners.get(key) ?? { path, bookIds: new Set<number>() };
-      owners.set(key, { path: owner.path, bookIds: owner.bookIds.add(book.id) });
-    }
-  }
-  return [...owners.values()]
-    .filter((owner) => owner.bookIds.size > 1)
-    .map((owner) => ({ path: owner.path, bookIds: [...owner.bookIds].sort((a, b) => a - b) }));
-}
-
-/** "1", "1 and 2", "1, 2 and 3". */
-function andList(items: readonly (number | string)[]): string {
-  return items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
+  return pathsInCommon(
+    books.flatMap((book) =>
+      book.id === undefined || book.libraryId === undefined
+        ? []
+        : bookFiles(book).flatMap((file) => {
+            const path = libraryPath(file);
+            return path ? [{ bookId: book.id!, libraryId: book.libraryId!, path }] : [];
+          }),
+    ),
+  );
 }
 
 /**

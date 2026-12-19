@@ -1,5 +1,6 @@
-# The throwaway Grimmory the integration tests run against. integration/run.mjs starts it with a copy of the
-# test set and removes it afterwards; it is not meant for anything else.
+# The throwaway Grimmory the integration tests run against, with Dex as its single sign-on provider.
+# integration/run.mjs starts it with a copy of the test set and removes it afterwards; it is not meant for anything
+# else.
 name: grimmory-mcp-it
 
 services:
@@ -29,7 +30,8 @@ services:
       DATABASE_USERNAME: root
       DATABASE_PASSWORD: grimmory-mcp-it
       TZ: UTC
-      FORCE_DISABLE_OIDC: "true"
+      # Dex's address is a loopback one, which Grimmory refuses to fetch from unless this is on.
+      OIDC_ALLOW_UNSAFE_HOSTS: "true"
       API_DOCS_ENABLED: "true"
       # For the sign-in by a proxy: Grimmory signs in the account that the Remote-User header names.
       REMOTE_AUTH_ENABLED: "true"
@@ -45,3 +47,14 @@ services:
     dns: [127.0.0.1]
     ports:
       - 127.0.0.1::6060
+      # Dex's, on the same port as inside: its address is the same for Grimmory and for the tests.
+      - 127.0.0.1:5556:5556
+
+  dex:
+    image: ghcr.io/dexidp/dex:v2.46.1@sha256:65b72ca0f4b0bf6d4ada84ec21da8851782563404ac7b8f926923d27ceced9ab
+    # In Grimmory's network, so that both Grimmory and the tests reach Dex at http://127.0.0.1:5556. The seed
+    # turns single sign-on on with the client and the account in dex.json, which Dex reads as YAML.
+    network_mode: service:grimmory
+    command: [dex, serve, /etc/dex/config.yaml]
+    volumes:
+      - ./dex.json:/etc/dex/config.yaml:ro

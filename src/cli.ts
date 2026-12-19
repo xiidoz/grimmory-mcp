@@ -30,10 +30,13 @@ import {
   type SessionSource,
   type StoredSession,
 } from './services/session-store.js';
+import { DEFAULT_SSO_PORT, SsoError, signInWithSso } from './services/sso.js';
 import { describeSignInStatus } from './tools/sign-in.js';
 import { setLogging } from './utils.js';
 
 export const COMMANDS = ['login', 'logout', 'status', 'help'] as const;
+/** Where login --sso listens for the provider's answer; the image sets every address (see the README). */
+export const SSO_LISTEN_ENV = 'GRIMMORY_MCP_SSO_LISTEN_ADDRESS';
 
 const USAGE = `Usage: grimmory-mcp [command]
 
@@ -41,6 +44,10 @@ Without a command, the server serves MCP over stdio: MCP clients start it that w
 
 Commands:
   login      Sign in to Grimmory and store the session, so that the server needs no password.
+               --sso                   through Grimmory's single sign-on provider, in the browser
+                 --port <port>         the port the provider sends the browser back to
+                                       (default ${DEFAULT_SSO_PORT})
+                 --no-browser          print the provider's address instead of opening it
                --refresh-token         with a refresh token copied from Grimmory's web app
                --header "Name: value"  a header for a proxy in front of Grimmory, stored with
                                        the session; repeatable
@@ -134,18 +141,44 @@ function failed(result: ApiResponse<unknown>): never {
 async function login(args: string[], io: CommandIo, prompter: Prompter): Promise<number> {
   const { values } = parseArgs({
     args,
-    options: { 'refresh-token': { type: 'boolean' }, header: { type: 'string', multiple: true } },
+    options: {
+      sso: { type: 'boolean' },
+      port: { type: 'string' },
+      'no-browser': { type: 'boolean' },
+      'refresh-token': { type: 'boolean' },
+      header: { type: 'string', multiple: true },
+    },
     strict: true,
     allowPositionals: false,
   });
+  if (values.sso && values['refresh-token']) throw new CommandError('Use --sso or --refresh-token, not both.');
+  if (!values.sso && (values.port !== undefined || values['no-browser'])) {
+    throw new CommandError('--port and --no-browser go with --sso.');
+  }
+  const port = values.port === undefined ? DEFAULT_SSO_PORT : Number(values.port);
+  if (!Number.isInteger(port) || port < 0 || port > 65535) throw new CommandError(`--port must be a port number, not "${values.port}".`);
   const url = await askUrl(io, prompter);
   const given = values.header ? parseHeaders(values.header.join('\n'), '--header') : {};
   const headers = mergeHeaders(readHeaderSettings(io.env), given);
   const store = new SessionStore(defaultSessionFile(io.env));
 
-  let client: GrimmoryClient;
+  let tokens: { accessToken: string; refreshToken: string } | null;
   let source: SessionSource;
-  if (values['refresh-token']) {
+  if (values.sso) {
+    tokens = await signInWithSso({
+      baseUrl: url,
+      headers,
+      port,
+      listenAddress: io.env[SSO_LISTEN_ENV]?.trim() || '127.0.0.1',
+      openBrowser: !values['no-browser'],
+      tell: (text) => io.errors.write(`${text}\n`),
+      askForAddress: (question) =>
+        prompter.ask(question).catch((error: unknown) => (error instanceof CommandError ? undefined : Promise.reject(error))),
+    });
+    // The question for a pasted address may still stand on its line.
+    if (io.input.isTTY) io.errors.write('\n');
+    source = 'oidc';
+  } else if (values['refresh-token']) {
     const token = (await prompter.ask("Refresh token from Grimmory's web app (refreshToken_Internal): ", true)).trim();
     const payload = decodeJWTPayload(token);
     if (!payload) throw new CommandError('That is not a token from Grimmory.');
@@ -156,9 +189,10 @@ async function login(args: string[], io: CommandIo, prompter: Prompter): Promise
       io.errors.write(`Grimmory accepts this token from ${when(payload.nbf as number)}: waiting ${seconds} seconds...\n`);
       await delay(notBefore - Date.now() + 1000);
     }
-    client = new GrimmoryClient({ baseUrl: url, headers });
+    const client = new GrimmoryClient({ baseUrl: url, headers });
     const result = await client.signInWithRefreshToken(token);
     if (!result.success) failed(result);
+    tokens = client.tokens;
     source = 'refresh-token';
   } else {
     const fallback = io.env.GRIMMORY_USERNAME?.trim() || io.env.GRIMMORY_EMAIL?.trim();
@@ -166,16 +200,24 @@ async function login(args: string[], io: CommandIo, prompter: Prompter): Promise
     if (!username) throw new CommandError('No username given.');
     const password = await prompter.ask('Password: ', true);
     if (!password) throw new CommandError('No password given.');
-    client = new GrimmoryClient({ baseUrl: url, username, password, headers });
+    const client = new GrimmoryClient({ baseUrl: url, username, password, headers });
     const result = await client.authenticate();
     if (!result.success) failed(result);
+    tokens = client.tokens;
     source = 'password';
   }
 
-  const tokens = client.tokens;
   const username = tokens ? decodeJWTPayload(tokens.accessToken)?.sub : undefined;
   if (!tokens || !username) throw new CommandError('Grimmory signed in, but sent tokens this server cannot read.');
-  const session: StoredSession = { url, username, source, ...tokens, headers: given, updated: new Date().toISOString() };
+  const session: StoredSession = {
+    url,
+    username,
+    source,
+    accessToken: tokens.accessToken,
+    refreshToken: tokens.refreshToken,
+    headers: given,
+    updated: new Date().toISOString(),
+  };
   await store.update((sessions) => ({
     sessions: [...sessions.filter((stored) => !sameAccount(stored, session)), session],
     result: undefined,
@@ -276,6 +318,7 @@ export async function runCommand(command: string, args: string[], io: CommandIo)
       error instanceof CommandError ||
       error instanceof ConfigurationError ||
       error instanceof SessionFileError ||
+      error instanceof SsoError ||
       (error as { code?: unknown }).code?.toString().startsWith('ERR_PARSE_ARGS');
     io.errors.write(`${known ? (error as Error).message : `Unexpected error: ${String(error)}`}\n`);
     if ((error as { code?: unknown }).code?.toString().startsWith('ERR_PARSE_ARGS')) io.errors.write(`\n${USAGE}`);

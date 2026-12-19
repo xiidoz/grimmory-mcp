@@ -2,6 +2,8 @@
 #   docker run -i --rm -e GRIMMORY_URL -e GRIMMORY_USERNAME -e GRIMMORY_PASSWORD grimmory-mcp
 # Its login command, in a terminal, keeps the session in a volume at /config instead of a password:
 #   docker run -it --rm -v grimmory-mcp:/config -e GRIMMORY_URL grimmory-mcp login
+# and with single sign-on, the port the provider sends the browser back to published:
+#   docker run -it --rm -p 127.0.0.1:53640:53640 -v grimmory-mcp:/config -e GRIMMORY_URL grimmory-mcp login --sso
 # Every stage uses node:24-alpine, pinned to the digest of its multi-arch index, not of one platform's image.
 # No install scripts run: no production dependency has one, and fsevents, the only dependency with one, is an
 # optional macOS-only development dependency.
@@ -39,6 +41,8 @@ ENV NODE_ENV=production
 # Where the login command keeps sessions. A new named volume mounted there takes over the folder's owner, the
 # node user, so that the server can write to it.
 ENV GRIMMORY_MCP_SESSION_FILE=/config/session.json
+# See GRIMMORY_MCP_SSO_LISTEN_ADDRESS in the README.
+ENV GRIMMORY_MCP_SSO_LISTEN_ADDRESS=0.0.0.0
 RUN mkdir -m 700 /config && chown 1000:1000 /config
 WORKDIR /app
 

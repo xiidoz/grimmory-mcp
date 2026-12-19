@@ -3,6 +3,7 @@
 // ============================================================================
 
 import {
+  ACCOUNT_REREAD_MS,
   API_BASE_PATH,
   DEFAULT_LONG_TIMEOUT_MS,
   DEFAULT_TIMEOUT_MS,
@@ -12,6 +13,7 @@ import {
 } from '../constants.js';
 import { readFileSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
+import { PERMISSION_LABELS, readAccount, sameAccess, type Account } from '../permissions.js';
 import type { AuthResponse, ErrorBody } from '../types.js';
 import {
   SESSION_FILE_ENV,
@@ -447,6 +449,8 @@ export interface SignInStatus {
   retryAfter?: string;
   /** The names of the proxy headers sent with every request; never their values. */
   proxyHeaders: string[];
+  /** What the account may do, as Grimmory reported it at the last sign-in or renewal: labels and library names. */
+  account?: { permissions: string[]; libraries: string[] };
 }
 
 // ---------------------------------------------------------------------------
@@ -477,6 +481,11 @@ export class GrimmoryClient {
   private endedRefreshToken: string | null = null;
   /** Without a password: how the last sign-in went, by a stored session or by the proxy. */
   private activeMethod: 'session' | 'proxy' | null = null;
+  /** What the account may do, as Grimmory last reported it. */
+  private currentAccount: Account | undefined;
+  /** When the account was last read, in ms. */
+  private accountReadAt = 0;
+  private readonly accountListeners = new Set<(account: Account) => void>();
 
   /**
    * Without a configuration, or with one that lacks the address, the client reads the environment variables and
@@ -516,6 +525,56 @@ export class GrimmoryClient {
   get method(): SignInMethod | undefined {
     if (this.config.password !== undefined) return this.config.passwordSource === 'file' ? 'password-file' : 'password';
     return this.activeMethod ?? undefined;
+  }
+
+  /** What the account may do, as Grimmory reported it at the last sign-in or renewal; undefined until then. */
+  get account(): Account | undefined {
+    return this.currentAccount;
+  }
+
+  /** Call `listener` each time what the account may do changes. Returns a function that stops the calls. */
+  onAccountChange(listener: (account: Account) => void): () => void {
+    this.accountListeners.add(listener);
+    return () => this.accountListeners.delete(listener);
+  }
+
+  /**
+   * Read what the account may do, with the current access token. It sends the request itself, without renewing the
+   * session, since it runs while a renewal holds the lock. When Grimmory does not say, what was read before stays.
+   */
+  private async readAccount(): Promise<void> {
+    if (!this.accessToken) return;
+    this.accountReadAt = Date.now();
+    let account: Account | undefined;
+    let problem: string;
+    try {
+      const response = await fetch(this.buildUrl('users/me'), {
+        headers: this.authHeaders({ Accept: 'application/json' }),
+        signal: this.withTimeout(undefined),
+      });
+      const text = await response.text();
+      try {
+        account = response.ok ? readAccount(JSON.parse(text)) : undefined;
+      } catch {
+        account = undefined;
+      }
+      problem = response.ok ? 'its answer names no permissions' : `GET users/me answered ${response.status}`;
+    } catch (error) {
+      problem = error instanceof Error ? error.message : String(error);
+    }
+    if (!account) {
+      const kept = this.currentAccount ? 'those read before stay' : 'every tool stays on';
+      logError(`Grimmory did not report the account's permissions (${problem}); ${kept}.`);
+      return;
+    }
+    if (sameAccess(account, this.currentAccount)) return;
+    this.currentAccount = account;
+    const labels = account.permissions.map((name) => PERMISSION_LABELS[name]);
+    logInfo(
+      `The account's permissions: ${labels.length > 0 ? labels.join(', ') : 'none'}; ` +
+        `its libraries: ${account.libraries.map((library) => library.name).join(', ') || 'none'}`,
+    );
+    for (const listener of this.accountListeners) listener(account);
   }
 
   /** Grimmory's tokens of the current session, for the login command to store. */
@@ -558,6 +617,7 @@ export class GrimmoryClient {
         ? await this.signInWithPassword(signal)
         : ((await this.signInWithStoredSession()) ?? (await this.signInByProxy(signal)));
     this.lastAttempt = { what: 'sign-in', at: Date.now(), ok: result.success, ...(result.success ? {} : { error: result.error }) };
+    if (result.success) await this.readAccount();
     return result;
   }
 
@@ -863,6 +923,14 @@ export class GrimmoryClient {
         : {}),
       ...(refused && Date.now() < refused.until ? { retryAfter: new Date(refused.until).toISOString() } : {}),
       proxyHeaders,
+      ...(this.currentAccount
+        ? {
+            account: {
+              permissions: this.currentAccount.permissions.map((name) => PERMISSION_LABELS[name]),
+              libraries: this.currentAccount.libraries.map((library) => library.name),
+            },
+          }
+        : {}),
     };
   }
 
@@ -885,6 +953,7 @@ export class GrimmoryClient {
       }
       if (outcome === 'renewed') {
         this.lastAttempt = { what: 'refresh', at: Date.now(), ok: true };
+        await this.readAccount();
         return;
       }
       logInfo('The stored session is gone, signing in again');
@@ -901,6 +970,7 @@ export class GrimmoryClient {
         this.refreshToken = answer.data.refreshToken;
         this.lastAttempt = { what: 'refresh', at: Date.now(), ok: true };
         logInfo('Tokens refreshed successfully');
+        await this.readAccount();
         return;
       }
       logInfo(`${answer.error}; signing in again`);
@@ -1092,6 +1162,8 @@ export class GrimmoryClient {
       );
 
       if (!response.ok) {
+        // An admin may have taken a permission away since the last read.
+        if (response.status === 403 && Date.now() - this.accountReadAt >= ACCOUNT_REREAD_MS) await this.readAccount();
         return this.httpFailure<T>(response, method, path);
       }
 

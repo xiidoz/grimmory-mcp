@@ -21,13 +21,6 @@ async function author(name: string): Promise<AuthorJson> {
   return result.json<AuthorJson>();
 }
 
-/** Refused by Grimmory with 403 to the reader, who lacks the Edit Single Metadata permission. */
-async function expectRefusedToReader(tool: string, args: Record<string, unknown>) {
-  const result = await as.call("reader", tool, args);
-  expect(result.isError, tool).toBe(true);
-  expect(result.text).toMatch(/with 403/);
-}
-
 describe("grimmory_update_author and grimmory_unmatch_authors", () => {
   it("set an author's description and ASIN, and clear them again", async () => {
     const { id } = await author("Edgar Allan Poe");
@@ -50,11 +43,11 @@ describe("grimmory_update_author and grimmory_unmatch_authors", () => {
     expect(cleared.asin).toBeUndefined();
   });
 
-  it("are refused without the Edit Single Metadata permission", async () => {
+  it("are left out without the Edit Single Metadata permission, which Grimmory requires", async () => {
     const { id } = await author("Edgar Allan Poe");
 
-    await expectRefusedToReader("grimmory_update_author", { authorId: id, description: "Poet." });
-    await expectRefusedToReader("grimmory_unmatch_authors", { authorIds: [id] });
+    await as.expectWithheld("reader", "grimmory_update_author", { authorId: id, description: "Poet." });
+    await as.expectWithheld("reader", "grimmory_unmatch_authors", { authorIds: [id] });
   });
 });
 
@@ -84,13 +77,13 @@ describe("the author tools that reach the internet", () => {
     expect(photo.text).toMatch(/still has no photo/);
   });
 
-  it("are refused without the Edit Single Metadata permission", async () => {
+  it("are left out without the Edit Single Metadata permission, which Grimmory requires", async () => {
     const { id } = await author("Edgar Allan Poe");
 
-    await expectRefusedToReader("grimmory_match_author", { authorId: id, asin: "B000APXBZ0" });
-    await expectRefusedToReader("grimmory_quick_match_author", { authorId: id });
-    await expectRefusedToReader("grimmory_auto_match_authors", { authorIds: [id] });
-    await expectRefusedToReader("grimmory_set_author_photo_url", { authorId: id, url: "https://example.com/poe.jpg" });
+    await as.expectWithheld("reader", "grimmory_match_author", { authorId: id, asin: "B000APXBZ0" });
+    await as.expectWithheld("reader", "grimmory_quick_match_author", { authorId: id });
+    await as.expectWithheld("reader", "grimmory_auto_match_authors", { authorIds: [id] });
+    await as.expectWithheld("reader", "grimmory_set_author_photo_url", { authorId: id, url: "https://example.com/poe.jpg" });
   });
 });
 
@@ -112,12 +105,14 @@ describe("grimmory_delete_authors", () => {
     expect(authors.json<{ content: string[] }>().content).toEqual(["Edgar Allan Poe"]);
   });
 
-  it("is refused without the Delete Books permission", async () => {
+  it("is left out without the Delete Books permission, which Grimmory requires", async () => {
     const { id } = await author("Edgar Allan Poe");
 
-    const result = await as.call("editor", "grimmory_delete_authors", { authorIds: [id] });
-
-    expect(result.isError).toBe(true);
-    expect(result.text).toMatch(/the "Delete Books" permission is missing/);
+    await as.expectWithheld(
+      "editor",
+      "grimmory_delete_authors",
+      { authorIds: [id] },
+      /the "Delete Books" permission is missing/,
+    );
   });
 });

@@ -205,7 +205,7 @@ describe("sign-in", () => {
     if (!result.success) expect(result.error).toContain("Check GRIMMORY_URL");
   });
 
-  it("signs in on the first request and refreshes an expiring token", async () => {
+  it("signs in on the first request and refreshes an expiring token, reading the account's permissions each time", async () => {
     fake.on("POST", "/api/v1/auth/login", () => json({ accessToken: fakeJwt(10), refreshToken: fakeJwt(86400) }));
     fake.on("POST", "/api/v1/auth/refresh", () => json({ accessToken: fakeJwt(), refreshToken: fakeJwt(86400) }));
     fake.on("GET", "/api/v1/libraries", []);
@@ -216,8 +216,10 @@ describe("sign-in", () => {
 
     expect(fake.requests.map((r) => r.path)).toEqual([
       "/api/v1/auth/login",
+      "/api/v1/users/me",
       "/api/v1/libraries",
       "/api/v1/auth/refresh",
+      "/api/v1/users/me",
       "/api/v1/libraries",
     ]);
   });
@@ -234,12 +236,14 @@ describe("sign-in", () => {
     expect(fake.loginCount).toBe(2);
     expect(fake.requests.map((r) => r.path)).toEqual([
       "/api/v1/auth/login",
+      "/api/v1/users/me",
       "/api/v1/libraries",
       "/api/v1/auth/refresh",
       "/api/v1/auth/login",
+      "/api/v1/users/me",
       "/api/v1/libraries",
     ]);
-    expect(fake.requests[4]!.headers.get("authorization")).toMatch(/^Bearer /);
+    expect(fake.requests[6]!.headers.get("authorization")).toMatch(/^Bearer /);
   });
 
   it("sends the proxy headers with the sign-in, the refresh and every request", async () => {
@@ -253,15 +257,17 @@ describe("sign-in", () => {
 
     expect(fake.requests.map((r) => r.path)).toEqual([
       "/api/v1/auth/login",
+      "/api/v1/users/me",
       "/api/v1/libraries",
       "/api/v1/auth/refresh",
+      "/api/v1/users/me",
       "/api/v1/libraries",
     ]);
     for (const request of fake.requests) {
       expect(request.headers.get("cf-access-client-id"), request.path).toBe("id");
       expect(request.headers.get("cf-access-client-secret"), request.path).toBe("secret");
     }
-    expect(fake.requests[1]!.headers.get("authorization")).toMatch(/^Bearer /);
+    expect(fake.requests[2]!.headers.get("authorization")).toMatch(/^Bearer /);
   });
 
   it("reports a failed sign-in without throwing", async () => {
@@ -291,6 +297,7 @@ describe("sign-in by the proxy", () => {
     expect(fake.requests.map((r) => `${r.method} ${r.path}`)).toEqual([
       "GET /api/v1/public-settings",
       "GET /api/v1/auth/remote",
+      "GET /api/v1/users/me",
       "GET /api/v1/libraries",
     ]);
     expect(fake.requests.every((r) => r.headers.get("proxy-authorization") === "Basic abc=")).toBe(true);

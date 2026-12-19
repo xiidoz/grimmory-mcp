@@ -81,6 +81,8 @@ export class FakeGrimmory {
       this.loginCount += 1;
       return json({ ...recordedAnswer<object>("login"), accessToken: fakeJwt(), refreshToken: fakeJwt(86400) });
     });
+    // After each sign-in and renewal the server reads what the account may do: here an admin, who may do everything.
+    this.on("GET", "/api/v1/users/me", () => json(recordedAnswer<object>("user-admin")));
   }
 
   /**
@@ -98,9 +100,11 @@ export class FakeGrimmory {
     return this;
   }
 
-  /** Requests other than sign-in. */
+  /** Requests other than those of signing in, which reads what the account may do as well. */
   get apiRequests(): RecordedRequest[] {
-    return this.requests.filter((request) => !request.path.startsWith("/api/v1/auth/"));
+    return this.requests.filter(
+      (request) => !request.path.startsWith("/api/v1/auth/") && request.path !== "/api/v1/users/me",
+    );
   }
 
   /** The only API request; fails if there were more or fewer. */

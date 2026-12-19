@@ -116,14 +116,12 @@ describe("grimmory_lookup_isbn and grimmory_batch_isbn_lookup", () => {
     ]);
   });
 
-  it("are refused without the Manage Library permission", async () => {
-    const result = await as.call("reader", "grimmory_lookup_isbn", { isbn: isbn13 });
-
-    expect(result.isError).toBe(true);
-    expect(result.text).toMatch(/isbn-lookup with 403/);
+  it("are left out without the Manage Library permission, which Grimmory requires", async () => {
+    await as.expectWithheld("reader", "grimmory_lookup_isbn", { isbn: isbn13 }, /isbn-lookup with 403/);
 
     // The batch reports each ISBN, and stops at the first refusal.
-    const batch = await as.call("reader", "grimmory_batch_isbn_lookup", { isbns: [isbn13, "9780141439518"] });
+    expect(await as.listTools("reader")).not.toContain("grimmory_batch_isbn_lookup");
+    const batch = await as.callAnyway("reader", "grimmory_batch_isbn_lookup", { isbns: [isbn13, "9780141439518"] });
     expect(batch.isError, batch.text).toBe(false);
     const { content, note } = batch.json<{
       content: { isbn: string; found: boolean; error?: string }[];
@@ -145,7 +143,7 @@ describe("grimmory_prospective_metadata", () => {
     expect(result.text).toBe("Error: No metadata provider is enabled in Grimmory.");
   });
 
-  it("is refused without the Edit Single Metadata permission", async () => {
+  it("is left out without the Edit Single Metadata permission, which Grimmory requires", async () => {
     // With a provider on, the tool leaves the call to Grimmory, which refuses before it searches anything.
     const restore = await changeSetting<Record<string, { enabled: boolean }>>(
       "METADATA_PROVIDER_SETTINGS",
@@ -153,12 +151,12 @@ describe("grimmory_prospective_metadata", () => {
       (settings) => ({ ...settings, openLibrary: { ...settings.openLibrary!, enabled: true } }),
     );
     try {
-      const result = await as.call("reader", "grimmory_prospective_metadata", {
-        bookId: bookId("Reading/Pride and Prejudice.epub"),
-      });
-
-      expect(result.isError).toBe(true);
-      expect(result.text).toMatch(/prospective with 403/);
+      await as.expectWithheld(
+        "reader",
+        "grimmory_prospective_metadata",
+        { bookId: bookId("Reading/Pride and Prejudice.epub") },
+        /prospective with 403/,
+      );
     } finally {
       await restore();
     }

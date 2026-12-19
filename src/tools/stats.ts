@@ -22,9 +22,10 @@ export function registerStatsTools(server: ToolServer, client: GrimmoryClient, f
     {
       description:
         "Reading statistics of this account: books per read status, per personal rating (1-10), and the progress " +
-        'at which unfinished books were left. Needs the "View User Reading Statistics" permission or admin.',
+        'at which unfinished books were left.',
       inputSchema: GetStatsInputSchema,
       annotations: READ_ONLY,
+      permission: 'canAccessUserStats',
     },
     async (args, ctx) => {
       const results = await Promise.all(

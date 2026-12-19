@@ -51,8 +51,6 @@ import {
   writeHints,
 } from './common.js';
 
-const EDIT_PERMISSION = 'Needs the "Edit Single Metadata" permission or admin.';
-const BULK_PERMISSION = 'Needs the "Access Bulk Metadata Editor" permission or admin.';
 const FILE_NOTE =
   "Depending on Grimmory's settings, the change is also written into the book file and its sidecar file. " +
   `${AUTO_MOVE_NOTE} The answer lists every file that moved. Refused for .cbr and .cb7 comics while "Write ` +
@@ -151,10 +149,10 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
     'grimmory_lookup_isbn',
     {
       description:
-        'Look up book metadata by ISBN at the metadata providers configured in Grimmory. ' +
-        'Needs the "Manage Library" permission or admin.',
+        'Look up book metadata by ISBN at the metadata providers configured in Grimmory.',
       inputSchema: LookupIsbnInputSchema,
       annotations: READ_ONLY_EXTERNAL,
+      permission: 'canManageLibrary',
     },
     async (args, ctx) => {
       const result = await client.post<BookMetadata>(
@@ -176,10 +174,10 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
     'grimmory_batch_isbn_lookup',
     {
       description:
-        'Look up several ISBNs, one after another (Grimmory takes one per request), at most 10 per call. ' +
-        'Needs the "Manage Library" permission or admin.',
+        'Look up several ISBNs, one after another (Grimmory takes one per request), at most 10 per call.',
       inputSchema: BatchIsbnLookupInputSchema,
       annotations: READ_ONLY_EXTERNAL,
+      permission: 'canManageLibrary',
     },
     async (args, ctx) => {
       const results: Array<{ isbn: string; found: boolean; metadata?: BookMetadata; error?: string }> = [];
@@ -216,9 +214,10 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
     {
       description:
         'Change metadata fields of one book. Only the fields given change; list fields to empty in clear. ' +
-        `${LOCK_NOTE} ${FILE_NOTE} ${EDIT_PERMISSION} ${RETRY_NOTE}`,
+        `${LOCK_NOTE} ${FILE_NOTE} ${RETRY_NOTE}`,
       inputSchema: UpdateBookMetadataInputSchema,
       annotations: writeHints({ destructive: true, idempotent: true }),
+      permission: 'canEditMetadata',
     },
     async (args, ctx) => {
       const fields = [...new Set([...Object.keys(args.metadata), ...args.clear])];
@@ -323,9 +322,10 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
       description:
         'Set or clear the same metadata fields on several books (at most 50): authors, publisher, language, ' +
         'series name and total, published date, genres, moods, tags, age and content rating. ' +
-        `${LOCK_NOTE} ${FILE_NOTE} ${BULK_PERMISSION} ${RETRY_NOTE}`,
+        `${LOCK_NOTE} ${FILE_NOTE} ${RETRY_NOTE}`,
       inputSchema: BulkEditMetadataInputSchema,
       annotations: writeHints({ destructive: true, idempotent: true }),
+      permission: 'canBulkEditMetadata',
     },
     async (args, ctx) => {
       const setFields = BULK_EDIT_FIELDS.filter((field) => args[field] !== undefined);
@@ -386,9 +386,10 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
       description:
         'Lock or unlock every metadata field of the given books (at most 50). Grimmory keeps locked fields when it ' +
         "fetches metadata from providers or imports a sidecar, and this server's edit tools refuse them. " +
-        `Books this account cannot see are refused. Needs the "Bulk Lock/Unlock Metadata" permission or admin. ${RETRY_NOTE}`,
+        `Books this account cannot see are refused. ${RETRY_NOTE}`,
       inputSchema: ToggleAllLocksInputSchema,
       annotations: writeHints({ destructive: false, idempotent: true }),
+      permission: 'canBulkLockUnlockMetadata',
     },
     async (args, ctx) => {
       // Grimmory skips unknown IDs without an error, so read each book first.
@@ -415,9 +416,10 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
     {
       description:
         'Lock or unlock chosen metadata fields of the given books (at most 50). grimmory_get_lock_fields lists ' +
-        `the field names. Books this account cannot see are refused. ${EDIT_PERMISSION} ${RETRY_NOTE}`,
+        `the field names. Books this account cannot see are refused. ${RETRY_NOTE}`,
       inputSchema: ToggleFieldLocksInputSchema,
       annotations: writeHints({ destructive: false, idempotent: true }),
+      permission: 'canEditMetadata',
     },
     async (args, ctx) => {
       // Grimmory skips unknown IDs without an error, so read each book first.
@@ -446,9 +448,10 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
     {
       description:
         'Recalculate the metadata match score of every book in Grimmory (how complete each book\'s metadata is). ' +
-        'Admin only; it walks the whole library and can take a while.',
+        'It walks the whole library and can take a while.',
       inputSchema: RecalcMatchScoresInputSchema,
       annotations: writeHints({ destructive: false, idempotent: true }),
+      permission: 'admin',
     },
     async (_args, ctx) => {
       const result = await client.post<void>('books/metadata/recalculate-match-scores', undefined, {
@@ -495,9 +498,10 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
         "book's author list, so a split author's first name may no longer be the book's first author; a book that " +
         'lists both a target and a merged author lists the target twice afterwards. Grimmory applies this to ' +
         `locked fields too. ${MANAGE_FILE_NOTE} With auto-move on, the answer lists the files of the books this ` +
-        `account can see that moved. ${BULK_PERMISSION} ${RETRY_NOTE}`,
+        `account can see that moved. ${RETRY_NOTE}`,
       inputSchema: ConsolidateMetadataInputSchema,
       annotations: writeHints({ destructive: true, idempotent: true }),
+      permission: 'canBulkEditMetadata',
     },
     async (args, ctx) => {
       if ((args.targetValue === undefined) === (args.targetValues === undefined)) {
@@ -560,9 +564,10 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
         'Delete metadata values from every book in every library, for example a tag or a genre nobody should have. ' +
         'This cannot be undone, and Grimmory applies it to locked fields too. Deleting a series also empties the ' +
         'series number and total of those books. To clear fields of chosen books, use grimmory_bulk_edit_metadata ' +
-        `instead. ${MANAGE_FILE_NOTE} ${BULK_PERMISSION} ${RETRY_NOTE}`,
+        `instead. ${MANAGE_FILE_NOTE} ${RETRY_NOTE}`,
       inputSchema: DeleteMetadataValuesInputSchema,
       annotations: writeHints({ destructive: true, idempotent: true }),
+      permission: 'canBulkEditMetadata',
     },
     async (args, ctx) => {
       const files = await checkFileSettings(client, ctx.mcpReq.signal, 'any');
@@ -589,9 +594,10 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
         'Ask metadata providers (Google, Open Library, Amazon, Goodreads and others) what they know about a book, ' +
         "without changing it. With no isbn, title or author given, it searches by the book's own title, first " +
         "author and ISBN, as Grimmory's web app does; given any of them, it searches by those alone. " +
-        `A provider that is disabled or fails returns nothing. ${EDIT_PERMISSION}`,
+        'A provider that is disabled or fails returns nothing.',
       inputSchema: ProspectiveMetadataInputSchema,
       annotations: READ_ONLY_EXTERNAL,
+      permission: 'canEditMetadata',
     },
     async (args, ctx) => {
       let providers: string[] | undefined = args.providers;

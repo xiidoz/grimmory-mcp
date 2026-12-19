@@ -1,0 +1,172 @@
+{
+  "account": "editor",
+  "method": "GET",
+  "path": "users/me",
+  "status": 200,
+  "answer": {
+    "id": 1,
+    "username": "editor",
+    "name": "Editor",
+    "email": "editor@example.com",
+    "locale": "en",
+    "theme": "grimmory",
+    "themeAccent": null,
+    "themeSyncEnabled": true,
+    "uiFont": "default",
+    "provisioningMethod": "LOCAL",
+    "assignedLibraries": [
+      {
+        "id": 1,
+        "name": "Reading",
+        "icon": "book-open",
+        "iconType": "LUCIDE",
+        "watch": false,
+        "paths": [
+          {
+            "id": 1,
+            "path": "/books/Reading"
+          }
+        ],
+        "formatPriority": [],
+        "allowedFormats": [],
+        "organizationMode": "BOOK_PER_FILE",
+        "metadataSource": "EMBEDDED"
+      },
+      {
+        "id": 2,
+        "name": "Workbench",
+        "icon": "book-open",
+        "iconType": "LUCIDE",
+        "watch": false,
+        "paths": [
+          {
+            "id": 2,
+            "path": "/books/Workbench"
+          }
+        ],
+        "formatPriority": [],
+        "allowedFormats": [],
+        "organizationMode": "BOOK_PER_FILE",
+        "metadataSource": "EMBEDDED"
+      }
+    ],
+    "permissions": {
+      "admin": false,
+      "canAccessBookdrop": false,
+      "canAccessLibraryStats": false,
+      "canAccessOpds": false,
+      "canAccessTaskManager": false,
+      "canAccessUserStats": false,
+      "canBulkAutoFetchMetadata": false,
+      "canBulkCustomFetchMetadata": false,
+      "canBulkEditMetadata": false,
+      "canBulkLockUnlockMetadata": false,
+      "canBulkRegenerateCover": false,
+      "canBulkResetBookReadStatus": false,
+      "canBulkResetBookloreReadProgress": false,
+      "canBulkResetKoReaderReadProgress": false,
+      "canDeleteBook": false,
+      "canDownload": false,
+      "canEditMetadata": true,
+      "canEmailBook": false,
+      "canManageFonts": false,
+      "canManageGlobalPreferences": false,
+      "canManageIcons": false,
+      "canManageLibrary": false,
+      "canManageMetadataConfig": false,
+      "canMoveOrganizeFiles": false,
+      "canSyncKoReader": false,
+      "canSyncKobo": false,
+      "canUpload": false,
+      "demoUser": false
+    },
+    "userSettings": {
+      "autoSaveMetadata": false,
+      "cbxReaderSetting": {
+        "pageSpread": "ODD",
+        "pageViewMode": "SINGLE_PAGE",
+        "fitMode": "FIT_HEIGHT",
+        "scrollMode": "PAGINATED",
+        "backgroundColor": "GRAY",
+        "stripMaxWidthPercent": 100
+      },
+      "dashboardConfig": null,
+      "ebookReaderSetting": {
+        "fontFamily": "serif",
+        "fontSize": 16,
+        "gap": 0.05,
+        "hyphenate": false,
+        "isDark": false,
+        "justify": false,
+        "lineHeight": 1.5,
+        "maxBlockSize": 1440,
+        "maxColumnCount": 2,
+        "maxInlineSize": 720,
+        "theme": "gray",
+        "flow": "paginated",
+        "tapToTurnPage": true
+      },
+      "enableSeriesView": false,
+      "entityViewPreferences": {
+        "global": {
+          "sortKey": "title",
+          "sortDir": "ASC",
+          "sortCriteria": null,
+          "view": "GRID",
+          "cardDetail": null,
+          "coverSize": 1,
+          "seriesCollapsed": false,
+          "overlayBookType": true
+        },
+        "overrides": null
+      },
+      "epubReaderSetting": {
+        "theme": "white",
+        "font": null,
+        "fontSize": 100,
+        "letterSpacing": null,
+        "lineHeight": null,
+        "flow": "paginated",
+        "spread": "double"
+      },
+      "filterMode": "and",
+      "filterSortingMode": "count",
+      "koReaderEnabled": false,
+      "metadataCenterViewMode": "route",
+      "newPdfReaderSetting": {
+        "pageSpread": "ODD",
+        "pageViewMode": "SINGLE_PAGE",
+        "backgroundColor": "WHITE",
+        "fitMode": "FIT_HEIGHT",
+        "scrollMode": "PAGINATED"
+      },
+      "pdfReaderSetting": {
+        "pageSpread": "off",
+        "pageZoom": "page-fit",
+        "scrollLayout": null
+      },
+      "perBookSetting": {
+        "pdf": "Individual",
+        "epub": "Individual",
+        "cbx": "Individual",
+        "newPdf": "Individual"
+      },
+      "sidebarLibrarySorting": {
+        "field": "id",
+        "order": "asc"
+      },
+      "sidebarMagicShelfSorting": {
+        "field": "id",
+        "order": "asc"
+      },
+      "sidebarShelfSorting": {
+        "field": "id",
+        "order": "asc"
+      },
+      "tableColumnPreference": null,
+      "visibleFilters": null,
+      "visibleSortFields": null
+    },
+    "defaultPassword": true
+  }
+}

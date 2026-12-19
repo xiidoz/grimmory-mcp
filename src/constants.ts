@@ -32,6 +32,9 @@ export const MAX_TIMEOUT_MS = 2_147_483_647;
  */
 export const SIGN_IN_RETRY_MS = 15 * 60_000;
 
+/** After Grimmory refuses a request with 403, the account's permissions are read again, at most this often. */
+export const ACCOUNT_REREAD_MS = 60_000;
+
 /** Array caps for tool inputs */
 export const MAX_IDS_READ = 100;
 export const MAX_IDS_WRITE = 50;

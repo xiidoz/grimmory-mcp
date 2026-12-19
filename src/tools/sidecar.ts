@@ -31,7 +31,6 @@ import {
   writeHints,
 } from './common.js';
 
-const EDIT_PERMISSION = 'Needs the "Edit Single Metadata" permission or admin.';
 const SIDECAR_SETTING = '"Enable Sidecar JSON", under "Sidecar JSON Files" in the Metadata Persistence settings';
 
 /**
@@ -112,9 +111,10 @@ export function registerSidecarTools(server: ToolServer, client: GrimmoryClient,
       description:
         "Write a book's metadata from Grimmory into its sidecar file next to the book file, replacing the file " +
         'that is there; Grimmory also writes the cover next to it when its settings say so. Refused while sidecar ' +
-        `files are turned off in Grimmory. ${EDIT_PERMISSION} ${RETRY_NOTE}`,
+        `files are turned off in Grimmory. ${RETRY_NOTE}`,
       inputSchema: ExportSidecarInputSchema,
       annotations: writeHints({ destructive: true, idempotent: true }),
+      permission: 'canEditMetadata',
     },
     async (args, ctx) => {
       const off = await sidecarsOff(ctx.mcpReq.signal);
@@ -152,9 +152,10 @@ export function registerSidecarTools(server: ToolServer, client: GrimmoryClient,
         "Read a book's sidecar file from disk into Grimmory, replacing the book's metadata with it (locked fields " +
         `stay). Depending on its settings, Grimmory then writes the metadata into the book file. ${AUTO_MOVE_NOTE} ` +
         'The answer lists every file that moved. Refused for a .cbr or .cb7 comic while "Write Metadata to CBX" is ' +
-        `on: Grimmory would convert the file and could replace another file. ${EDIT_PERMISSION} ${RETRY_NOTE}`,
+        `on: Grimmory would convert the file and could replace another file. ${RETRY_NOTE}`,
       inputSchema: ImportSidecarInputSchema,
       annotations: writeHints({ destructive: true, idempotent: true }),
+      permission: 'canEditMetadata',
     },
     async (args, ctx) => {
       const book = await client.get<Book>(apiPath`books/${args.bookId}`, undefined, { signal: ctx.mcpReq.signal });
@@ -181,9 +182,10 @@ export function registerSidecarTools(server: ToolServer, client: GrimmoryClient,
     {
       description:
         'Write the sidecar file of every book in a library, replacing the files that are there. Refused while ' +
-        `sidecar files are turned off in Grimmory. ${EDIT_PERMISSION} ${RETRY_NOTE}`,
+        `sidecar files are turned off in Grimmory. ${RETRY_NOTE}`,
       inputSchema: BulkExportSidecarInputSchema,
       annotations: writeHints({ destructive: true, idempotent: true }),
+      permission: 'canEditMetadata',
     },
     async (args, ctx) => {
       const library = await checkLibrary(args.libraryId, ctx.mcpReq.signal);
@@ -215,10 +217,11 @@ export function registerSidecarTools(server: ToolServer, client: GrimmoryClient,
         'Read the sidecar file of every book in a library into Grimmory, replacing their metadata. Runs as one long ' +
         'job in Grimmory, which goes on even if this call is cancelled. Depending on its settings, Grimmory then ' +
         `writes the metadata into the book files. ${AUTO_MOVE_NOTE} Refused for a library with comics while "Write ` +
-        `Metadata to CBX" is on: Grimmory would convert files and could replace other files. ${EDIT_PERMISSION} ` +
+        `Metadata to CBX" is on: Grimmory would convert files and could replace other files. ` +
         RETRY_NOTE,
       inputSchema: BulkImportSidecarInputSchema,
       annotations: writeHints({ destructive: true, idempotent: true }),
+      permission: 'canEditMetadata',
     },
     async (args, ctx) => {
       const library = await checkLibrary(args.libraryId, ctx.mcpReq.signal);

@@ -1,14 +1,16 @@
 /**
  * Helpers for the integration tests: they read what the seed wrote and talk to the built server over stdio, as
- * any MCP client does. integration/run.mjs sets GRIMMORY_IT_SEED to the seed's file before the tests start.
+ * any MCP client does, or to a server in this process for what the built one does not do. integration/run.mjs sets
+ * GRIMMORY_IT_SEED to the seed's file before the tests start.
  */
 
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { Client } from "@modelcontextprotocol/client";
+import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
-import { inject } from "vitest";
+import { expect, inject } from "vitest";
+import { createGrimmoryServer, GrimmoryClient } from "../../src/lib.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
@@ -19,6 +21,8 @@ export interface Seed {
   url: string;
   version: string;
   accounts: Record<AccountName, { username: string; password: string }>;
+  /** What the seed let each account other than the admin do: Grimmory's permissions, such as permissionEditMetadata. */
+  roles: Record<Exclude<AccountName, "admin">, { permissions: string[]; libraries: ("Reading" | "Workbench")[] }>;
   libraries: Record<"Reading" | "Workbench", { id: number; path: string }>;
   /** Book IDs by file in the test set, such as "Reading/Pride and Prejudice.epub". */
   books: Record<string, number>;
@@ -178,7 +182,33 @@ export async function connectAs(account: AccountName, env: Record<string, string
   });
   const client = new Client({ name: "grimmory-mcp-integration", version: "0.0.0" });
   await client.connect(transport);
+  return connection(client);
+}
 
+/**
+ * Starts a server in this process, signed in as one of the seed's accounts, with every tool on, also those whose
+ * permission the account lacks: for checking that Grimmory refuses what the server leaves out.
+ */
+export async function connectWithEveryTool(account: AccountName): Promise<Connection> {
+  const { username, password } = readSeed().accounts[account];
+  const grimmory = new GrimmoryClient({
+    baseUrl: inject("grimmoryUrl"),
+    username,
+    password,
+    timeoutMs: 30_000,
+    longTimeoutMs: 120_000,
+  });
+  const signIn = await grimmory.authenticate();
+  if (!signIn.success) throw new Error(`Signing in as ${account} failed: ${signIn.error}`);
+  const { server, tools } = createGrimmoryServer(grimmory);
+  tools.applyAccount(undefined);
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: "grimmory-mcp-integration", version: "0.0.0" });
+  await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+  return connection(client);
+}
+
+function connection(client: Client): Connection {
   return {
     async call(name, args = {}) {
       const result = await client.callTool({ name, arguments: args });
@@ -206,24 +236,55 @@ export async function connectAs(account: AccountName, env: Record<string, string
 export interface Accounts {
   /** Calls a tool as one of the seed's accounts, starting the server for that account on first use. */
   call(account: AccountName, name: string, args?: Record<string, unknown>): Promise<ToolResult>;
+  /** The tools the server offers the account. */
+  listTools(account: AccountName): Promise<string[]>;
+  /** Calls a tool as the account through a server that offers every tool, also those whose permission it lacks. */
+  callAnyway(account: AccountName, name: string, args?: Record<string, unknown>): Promise<ToolResult>;
+  /**
+   * Checks that the server does not offer the tool to the account, and that Grimmory refuses the call when a server
+   * makes it anyway, with an answer that matches `refusal`: the account lacks the permission that the tool needs.
+   */
+  expectWithheld(account: AccountName, name: string, args?: Record<string, unknown>, refusal?: RegExp): Promise<void>;
   close(): Promise<void>;
 }
 
 /** One server per account, shared by the tests of a file; close it in afterAll. */
 export function accounts(): Accounts {
   const open = new Map<AccountName, Promise<Connection>>();
+  const unrestricted = new Map<AccountName, Promise<Connection>>();
+  const connected = (account: AccountName) => {
+    let connection = open.get(account);
+    if (!connection) {
+      connection = connectAs(account);
+      open.set(account, connection);
+    }
+    return connection;
+  };
   return {
     async call(account, name, args) {
-      let connection = open.get(account);
+      return (await connected(account)).call(name, args);
+    },
+    async listTools(account) {
+      return (await connected(account)).listTools();
+    },
+    async callAnyway(account, name, args) {
+      let connection = unrestricted.get(account);
       if (!connection) {
-        connection = connectAs(account);
-        open.set(account, connection);
+        connection = connectWithEveryTool(account);
+        unrestricted.set(account, connection);
       }
       return (await connection).call(name, args);
     },
+    async expectWithheld(account, name, args, refusal = /with 403/) {
+      expect(await this.listTools(account), `the tools offered to ${account}`).not.toContain(name);
+      const result = await this.callAnyway(account, name, args);
+      expect(result.isError, `${name} as ${account}`).toBe(true);
+      expect(result.text, `${name} as ${account}`).toMatch(refusal);
+    },
     async close() {
-      for (const connection of open.values()) await (await connection).close();
+      for (const connection of [...open.values(), ...unrestricted.values()]) await (await connection).close();
       open.clear();
+      unrestricted.clear();
     },
   };
 }

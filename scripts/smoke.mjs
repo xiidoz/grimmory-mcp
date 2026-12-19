@@ -183,10 +183,12 @@ function apiError(status, message) {
 
 /**
  * A fake Grimmory on 127.0.0.1 and a random port. It answers the sign-in the server sends at start (POST
- * /api/v1/auth/login with the username and password) and GET /api/v1/libraries; everything else gets a JSON 404.
+ * /api/v1/auth/login with the username and password), GET /api/v1/users/me, which the server reads after it, and
+ * GET /api/v1/libraries; everything else gets a JSON 404.
  *
- * @param {'accept' | 'refuse' | 'hold' | 'hold-libraries'} mode accept the sign-in, answer it with 401, or never
- *   answer it; hold-libraries accepts it and never answers GET /api/v1/libraries
+ * @param {'accept' | 'refuse' | 'hold' | 'hold-libraries' | 'no-permissions'} mode accept the sign-in, answer it with
+ *   401, or never answer it; hold-libraries accepts it and never answers GET /api/v1/libraries; no-permissions
+ *   accepts it for an account without permissions, where the others sign in an admin
  */
 async function startFake(mode) {
   const accessToken = jwt(7200);
@@ -203,7 +205,7 @@ async function startFake(mode) {
       for (const listener of listeners) listener(recorded);
 
       if (request.method === 'POST' && path === '/api/v1/auth/login') {
-        if (mode === 'accept' || mode === 'hold-libraries') {
+        if (mode === 'accept' || mode === 'hold-libraries' || mode === 'no-permissions') {
           // `expires` is what Grimmory sends; the server goes by the token's exp claim.
           sendJson(response, 200, { accessToken, refreshToken: jwt(86_400), expires: 7200, isDefaultPassword: false });
         } else if (mode === 'refuse') {
@@ -224,6 +226,13 @@ async function startFake(mode) {
         } else {
           sendJson(response, 400, apiError(400, 'Invalid redirect URI'));
         }
+      } else if (request.method === 'GET' && path === '/api/v1/users/me') {
+        sendJson(response, 200, {
+          id: 1,
+          username: USERNAME,
+          permissions: { admin: mode !== 'no-permissions' },
+          assignedLibraries: [{ id: 1, name: LIBRARY_NAME }],
+        });
       } else if (request.method === 'GET' && path === '/api/v1/libraries') {
         if (mode !== 'hold-libraries') {
           sendJson(response, 200, [{ id: 1, name: LIBRARY_NAME, paths: [{ id: 1, path: '/books' }] }]);
@@ -472,15 +481,23 @@ async function withServer(mode, body, extraEnv) {
 // Checks
 // ---------------------------------------------------------------------------
 
-/** Every tool dist/lib.js registers, all on by default, and those left on with GRIMMORY_MCP_READ_ONLY. */
+/**
+ * Every tool dist/lib.js registers, all on by default, those left on with GRIMMORY_MCP_READ_ONLY, and those that an
+ * account without permissions is offered.
+ */
 async function expectedTools() {
   const lib = await import(LIBRARY_ENTRY);
   // Registration only keeps the client; it sends nothing.
   const client = new lib.GrimmoryClient({ baseUrl: 'http://127.0.0.1', username: USERNAME, password: PASSWORD });
-  const { registered } = lib.createGrimmoryServer(client).tools;
+  const { registered, permissions } = lib.createGrimmoryServer(client).tools;
   const { disabled } = lib.createGrimmoryServer(client, { readOnly: true }).tools;
   if (disabled.length === 0) throw new Error('read-only mode turns off no tool');
-  return { all: registered, readOnly: registered.filter((name) => !disabled.includes(name)) };
+  if (permissions.size === 0) throw new Error('no tool needs a permission');
+  return {
+    all: registered,
+    readOnly: registered.filter((name) => !disabled.includes(name)),
+    withoutPermissions: registered.filter((name) => !permissions.has(name)),
+  };
 }
 
 /** Every tool name tools/list returns, all pages. `params` go with each request, such as the 2026-07-28 envelope. */
@@ -702,6 +719,23 @@ async function checkReadOnly(tools) {
     },
     env,
   );
+}
+
+/** The server signs in before it serves, so an account without permissions never sees the tools that need some. */
+async function checkPermissions(tools) {
+  await withServer('no-permissions', async (server) => {
+    await check('tools by permissions', async () => {
+      if (tools instanceof Error) throw new Error(`no expected tool list: ${tools.message}`);
+      await server.request('initialize', INITIALIZE);
+      server.send({ jsonrpc: '2.0', method: 'notifications/initialized' });
+      const names = await listToolNames(server);
+      expectNames(names, tools.withoutPermissions);
+      if (!server.stderr.includes('left out, since the account lacks their permissions')) {
+        throw new Error('stderr does not say that tools were left out');
+      }
+      return `the ${names.length} tools that need no permission, from the first tools/list on`;
+    });
+  });
 }
 
 /**
@@ -993,6 +1027,7 @@ try {
   await checkModernSession(tools);
   await checkDiscoverThenInitialize();
   await checkReadOnly(tools);
+  await checkPermissions(tools);
   await checkAnswersAtExit();
   await checkSigterm();
   await checkLeavingDuringSignIn();

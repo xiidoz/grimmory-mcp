@@ -32,7 +32,8 @@ export interface GrimmoryServerOptions extends ToolSelection {
 
 /**
  * Build the MCP server with every tool registered and on. Tools that `readOnly` or `disabled` leave out are
- * registered disabled, so they are neither listed nor callable.
+ * registered disabled, so they are neither listed nor callable, and so are the tools whose permission the account
+ * lacks, as the client last read it from Grimmory. When that changes, the tools follow until the server closes.
  */
 export function createGrimmoryServer(
   client: GrimmoryClient,
@@ -53,6 +54,14 @@ export function createGrimmoryServer(
   registerStatsTools(tools, client, formatter);
   registerSidecarTools(tools, client, formatter);
   registerSignInTools(tools, client, formatter);
+
+  tools.applyAccount(client.account);
+  const stop = client.onAccountChange((account) => tools.applyAccount(account));
+  const onclose = server.server.onclose;
+  server.server.onclose = () => {
+    stop();
+    onclose?.();
+  };
 
   return { server, tools };
 }

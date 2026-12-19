@@ -38,11 +38,8 @@ describe("grimmory_get_stats", () => {
     expect(rating.rows).toEqual(expect.arrayContaining(librarian.rating!.map(([, value]) => ({ value, books: 1 }))));
   });
 
-  it("is refused without the View User Reading Statistics permission", async () => {
-    const result = await as.call("reader", "grimmory_get_stats");
-
-    expect(result.isError).toBe(true);
-    expect(result.text).toMatch(/"View User Reading Statistics" permission is missing/);
+  it("is left out without the View User Reading Statistics permission, which Grimmory requires", async () => {
+    await as.expectWithheld("reader", "grimmory_get_stats", {}, /"View User Reading Statistics" permission is missing/);
   });
 });
 

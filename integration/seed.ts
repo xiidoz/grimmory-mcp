@@ -489,7 +489,7 @@ async function main() {
 
   writeFileSync(
     seedFile,
-    `${JSON.stringify({ url, version: health.version, accounts, libraries, books, authors, shelves, sso }, null, 2)}\n`,
+    `${JSON.stringify({ url, version: health.version, accounts, roles: ROLES, libraries, books, authors, shelves, sso }, null, 2)}\n`,
   );
   step(`wrote ${seedFile}`);
 }

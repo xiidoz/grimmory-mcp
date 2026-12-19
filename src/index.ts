@@ -116,11 +116,12 @@ async function main() {
   const { tools } = created;
   const unknown = [...disabled].filter((name) => !tools.registered.includes(name));
   if (unknown.length > 0) logInfo(`${DISABLE_TOOLS_ENV} ignores ${unknown.join(', ')}: there is no such tool.`);
-  const active = tools.registered.length - tools.disabled.length;
+  const active = tools.registered.length - tools.disabled.length - tools.unpermitted.length;
   const by = [readOnly && READ_ONLY_ENV, disabled.size > 0 && DISABLE_TOOLS_ENV].filter(Boolean).join(' and ');
   logInfo(
     `${active} tools registered` +
       (tools.disabled.length ? `; ${tools.disabled.length} turned off by ${by}` : '') +
+      (tools.unpermitted.length ? `; ${tools.unpermitted.length} left out, since the account lacks their permissions` : '') +
       `. Tested with Grimmory v${TESTED_GRIMMORY_VERSION}.`,
   );
 

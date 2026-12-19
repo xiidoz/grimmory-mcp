@@ -195,7 +195,7 @@ What the proxies' documentation says about programs:
 
 ## Permissions
 
-What an account may do is set in Grimmory under user management. The server can only do what the account is allowed to do; Grimmory refuses the rest, and the tool says which permission is missing. Admins have every permission.
+What an account may do is set in Grimmory under user management. After signing in, the server reads the account's permissions and offers only the tools they allow; the others are missing from the tool list and cannot be called, like tools that are turned off. When an admin changes the permissions, the tool list follows the next time the server renews its session, every two hours while it is used, or right after Grimmory refuses a request. MCP clients that ignore changes of the tool list show them once they connect again. If Grimmory does not report the permissions, every tool stays on, and Grimmory refuses what the account may not do. `get_sign_in_status` shows the permissions and libraries of the account. Admins have every permission.
 
 | Grimmory permission | Tools it unlocks |
 |---|---|
@@ -362,9 +362,9 @@ At start, the server logs on stderr how many tools it turned off, and which name
 - **`login --sso`: "Grimmory refused the sign-in from http://127.0.0.1:53640".** Grimmory's `ALLOWED_ORIGINS` leaves out that address: add it, or use `login --refresh-token`.
 - **"Sign-in by the proxy failed".** The server has no password and no stored session, so it asked the proxy in front of Grimmory to sign it in. Run `login`, or see [A proxy in front of Grimmory](#a-proxy-in-front-of-grimmory).
 - **"answered with its web page".** `GRIMMORY_URL` points somewhere other than Grimmory, or your Grimmory version lacks this route. The server is tested with v3.6.0.
-- **403 or "Access denied".** The account lacks the permission the tool names, or the library is not assigned to it.
+- **403 or "Access denied".** The library is not assigned to the account, or an admin took away a permission since the server last read them; see [Permissions](#permissions).
 - **Single sign-on.** If your Grimmory allows only OIDC sign-in, a password works only for admin accounts. Other accounts sign in with `login --sso` or `login --refresh-token`; see [Single sign-on](#single-sign-on).
-- **A tool is missing.** `GRIMMORY_MCP_READ_ONLY` or `GRIMMORY_MCP_DISABLE_TOOLS` may have turned it off; see [Turning tools off](#turning-tools-off).
+- **A tool is missing.** The account may lack its permission (see [Permissions](#permissions)), or `GRIMMORY_MCP_READ_ONLY` or `GRIMMORY_MCP_DISABLE_TOOLS` turned it off (see [Turning tools off](#turning-tools-off)).
 - **No answers to requests piped in by hand.** The server stops as soon as its input closes, as MCP clients expect, and drops the requests it has not answered yet. With `echo ... | node dist/index.js`, the input closes at once. Keep it open until the answers arrive, or try the server with an MCP client such as the MCP Inspector.
 
 ## Development
@@ -383,7 +383,7 @@ npm run check:docs        # compare the README and the skills with the registere
 npm run check             # lint, typecheck, test:coverage, build, smoke and check:docs
 ```
 
-The tests replace `fetch` with a fake Grimmory, so they need no server. The fake answers as a real Grimmory answered in the integration tests (the recordings in `tests/fixtures/grimmory/`), and the tests check the method, path, query and body of every request. The smoke test starts `dist/index.js` against a small fake Grimmory on 127.0.0.1 and checks the protocol, both the 2026-07-28 opening and the 2025 one, the tool list, sign-in failure and shutdown. `SMOKE_IMAGE=grimmory-mcp npm run smoke` runs it against a Docker image instead; with Docker Desktop, also set `SMOKE_DOCKER_HOST=host.docker.internal`.
+The tests replace `fetch` with a fake Grimmory, so they need no server. The fake answers as a real Grimmory answered in the integration tests (the recordings in `tests/fixtures/grimmory/`), and the tests check the method, path, query and body of every request. The smoke test starts `dist/index.js` against a small fake Grimmory on 127.0.0.1 and checks the protocol, both the 2026-07-28 opening and the 2025 one, the tool list, also for an account without permissions, sign-in failure and shutdown. `SMOKE_IMAGE=grimmory-mcp npm run smoke` runs it against a Docker image instead; with Docker Desktop, also set `SMOKE_DOCKER_HOST=host.docker.internal`.
 
 The integration tests need Docker. `npm run test:integration` builds the server, starts Grimmory v3.6.0 and MariaDB with `integration/compose.yaml`, seeds them with two libraries, five accounts with different permissions, shelves, reading state, notes and reviews, and calls the tools through the built server as a client would: first the tools that only read, then those that write. A proxy between the server and Grimmory records the requests and the answers, and the recordings that the fake answers from must still match them: a difference fails the run, and `npm run test:integration -- -u` writes the new answers into the recordings. Grimmory stays off the internet: the seed switches off everything in it that reaches out, and its container gets a DNS server that answers nothing, for the author searches that no setting covers. The libraries hold a fixed test set of public-domain books, committed under `integration/library/`: EPUBs from [Standard Ebooks](https://standardebooks.org), and comics, a PDF and audiobooks made by `integration/build-library.mjs`. `integration/library/library.json` lists them, with the metadata Grimmory stores for each, which the tests compare against. The tests use a copy of the set, and everything is removed afterwards; `npm run test:integration -- --keep` leaves the instance running, as the tests left it, and `node integration/run.mjs --down` removes it. `GRIMMORY_IT_IMAGE` runs them against another Grimmory image, named with its tag.
 

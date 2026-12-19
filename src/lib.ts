@@ -24,10 +24,12 @@ export {
   type SseResult,
 } from './services/grimmory-client.js';
 export { ResponseFormatter, type FormattedResponse, type ResponseFormat } from './services/response-formatter.js';
+export { PERMISSION_LABELS, type Account, type Permission } from './permissions.js';
 export {
   parseReadOnly,
   parseToolNames,
   type GatedToolServer,
+  type ToolConfig,
   type ToolSelection,
   type ToolServer,
 } from './tools/common.js';

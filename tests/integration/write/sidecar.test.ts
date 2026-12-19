@@ -72,7 +72,7 @@ describe("with sidecar files on", () => {
     expect(imported.text).toMatch(/Imported sidecar files in "Workbench"/);
   });
 
-  it("the sidecar tools are refused without the Edit Single Metadata permission", async () => {
+  it("the sidecar tools are left out without the Edit Single Metadata permission, which Grimmory requires", async () => {
     const bookOfReader = bookId("Reading/Pride and Prejudice.epub");
     const libraryOfReader = readSeed().libraries.Reading.id;
 
@@ -82,9 +82,7 @@ describe("with sidecar files on", () => {
       ["grimmory_bulk_export_sidecar", { libraryId: libraryOfReader }],
       ["grimmory_bulk_import_sidecar", { libraryId: libraryOfReader }],
     ] as const) {
-      const result = await as.call("reader", tool, args);
-      expect(result.isError, tool).toBe(true);
-      expect(result.text, tool).toMatch(/with 403/);
+      await as.expectWithheld("reader", tool, args);
     }
   });
 });

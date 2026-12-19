@@ -12,6 +12,7 @@ Tested with **Grimmory v3.6.0**.
 - **Write tools are marked as such**, so clients that honour MCP tool annotations can ask before each change. Turn them all off with one setting, or single tools by name
 - **Signs in with a session you store once in a terminal**, so that no password sits in the client's configuration, or with username and password, or through the proxy in front of Grimmory. Renews the session on its own. Starts even when the sign-in fails, and says why in every tool's answer
 - **JSON or Markdown** output, kept within a size limit
+- **Progress** for clients that ask for it, from tools that go through books, authors or ISBNs one at a time and from those that wait on Grimmory's searches and matches
 - **Stdio transport**, for Claude Code, Claude Desktop and other MCP clients. Speaks MCP protocol version 2026-07-28 as well as the earlier 2024 and 2025 versions
 
 ## Requirements

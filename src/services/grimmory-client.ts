@@ -86,6 +86,11 @@ export interface RequestOptions {
   timeoutMs?: number;
 }
 
+export interface SseRequestOptions<T> extends RequestOptions {
+  /** Called with each event as it arrives, before the stream ends. */
+  onEvent?: (event: T) => void;
+}
+
 // ---------------------------------------------------------------------------
 // Configuration
 // ---------------------------------------------------------------------------
@@ -1283,7 +1288,7 @@ export class GrimmoryClient {
    * Perform an authenticated GET request against an event stream and collect
    * every event. Uses the long timeout unless `options.timeoutMs` is set.
    */
-  async sseGet<T>(path: string, params?: QueryParams, options?: RequestOptions): Promise<ApiResponse<SseResult<T>>> {
+  async sseGet<T>(path: string, params?: QueryParams, options?: SseRequestOptions<T>): Promise<ApiResponse<SseResult<T>>> {
     return this.sseRequest<T>('GET', path, undefined, params, options);
   }
 
@@ -1291,7 +1296,7 @@ export class GrimmoryClient {
    * Perform an authenticated POST request against an event stream and collect
    * every event. Uses the long timeout unless `options.timeoutMs` is set.
    */
-  async ssePost<T>(path: string, body: unknown, options?: RequestOptions): Promise<ApiResponse<SseResult<T>>> {
+  async ssePost<T>(path: string, body: unknown, options?: SseRequestOptions<T>): Promise<ApiResponse<SseResult<T>>> {
     return this.sseRequest<T>('POST', path, body, options?.params, options);
   }
 
@@ -1300,7 +1305,7 @@ export class GrimmoryClient {
     path: string,
     body: unknown,
     params: QueryParams | undefined,
-    options: RequestOptions = {},
+    options: SseRequestOptions<T> = {},
   ): Promise<ApiResponse<SseResult<T>>> {
     const { signal } = options;
     const timeoutMs = options.timeoutMs ?? this.config.longTimeoutMs;
@@ -1342,7 +1347,7 @@ export class GrimmoryClient {
         };
       }
 
-      const result = await readEventStream<T>(response, combined);
+      const result = await readEventStream<T>(response, combined, options.onEvent);
       if (!result.complete && !result.endedBy) {
         result.endedBy = signal?.aborted ? 'aborted' : 'timeout';
       }
@@ -1380,7 +1385,11 @@ function untilAborted<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> 
  * joined with newlines and parsed as JSON. A last event without a trailing
  * blank line is kept, as Grimmory's own web app does.
  */
-export async function readEventStream<T>(response: Response, signal?: AbortSignal): Promise<SseResult<T>> {
+export async function readEventStream<T>(
+  response: Response,
+  signal?: AbortSignal,
+  onEvent?: (event: T) => void,
+): Promise<SseResult<T>> {
   const result: SseResult<T> = { events: [], complete: true, malformed: 0 };
   // fetch's body yields bytes; Node's types leave the chunk type open.
   const reader = (response.body as ReadableStream<Uint8Array> | null)?.getReader();
@@ -1395,11 +1404,15 @@ export async function readEventStream<T>(response: Response, signal?: AbortSigna
     const payload = dataLines.join('\n');
     dataLines = [];
     if (payload.trim() === '') return;
+    let event: T;
     try {
-      result.events.push(JSON.parse(payload) as T);
+      event = JSON.parse(payload) as T;
     } catch {
       result.malformed += 1;
+      return;
     }
+    result.events.push(event);
+    onEvent?.(event);
   };
 
   const handleLine = (rawLine: string) => {

@@ -168,12 +168,25 @@ export interface ToolResult {
   json<T = unknown>(): T;
 }
 
+/** A progress notification as the client passes it on. */
+export interface ProgressUpdate {
+  progress: number;
+  total?: number;
+  message?: string;
+}
+
+export interface CallOptions {
+  signal?: AbortSignal;
+  /** Asks for progress, and receives it. */
+  onprogress?: (update: ProgressUpdate) => void;
+}
+
 export interface Harness {
   fake: FakeGrimmory;
   client: GrimmoryClient;
   mcp: Client;
   server: McpServer;
-  call(name: string, args?: Record<string, unknown>, options?: { signal?: AbortSignal }): Promise<ToolResult>;
+  call(name: string, args?: Record<string, unknown>, options?: CallOptions): Promise<ToolResult>;
   /**
    * Calls a tool that answers with a preview first, then again with the preview's token, and gives the second answer.
    * The requests of the first call are forgotten, so that tests see those of the change.
@@ -227,7 +240,10 @@ export async function createHarness(
     mcp,
     server,
     async call(name, args = {}, callOptions = {}) {
-      const result = await mcp.callTool({ name, arguments: args }, callOptions.signal ? { signal: callOptions.signal } : undefined);
+      const result = await mcp.callTool(
+        { name, arguments: args },
+        callOptions.signal || callOptions.onprogress ? { signal: callOptions.signal, onprogress: callOptions.onprogress } : undefined,
+      );
       const content = (result.content ?? []) as Array<{ type: string; text?: string }>;
       const text = content.filter((block) => block.type === "text").map((block) => block.text ?? "").join("\n");
       return {

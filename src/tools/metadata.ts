@@ -50,6 +50,7 @@ import {
   isLarge,
   movesNote,
   PREVIEW_MOVES_NOTE,
+  Progress,
   READ_ONLY,
   READ_ONLY_EXTERNAL,
   RETRY_NOTE,
@@ -113,8 +114,12 @@ export function lockedFields(metadata: BookMetadata | undefined, fields: readonl
  */
 export function registerMetadataTools(server: ToolServer, client: GrimmoryClient, formatter: ResponseFormatter): void {
   /** Read the books; IDs that are missing or not visible to this account are listed apart. */
-  const readBooks = async (bookIds: readonly number[], signal: AbortSignal) => {
-    const reads = await mapWithLimit(bookIds, 5, (id) => client.get<Book>(apiPath`books/${id}`, undefined, { signal }));
+  const readBooks = async (bookIds: readonly number[], signal: AbortSignal, progress?: Progress) => {
+    const reads = await mapWithLimit(bookIds, 5, async (id) => {
+      const read = await client.get<Book>(apiPath`books/${id}`, undefined, { signal });
+      progress?.step(`Read ${read.success ? `"${bookTitle({ ...read.data, id })}"` : `book ${id}`}`);
+      return read;
+    });
     const books: Book[] = [];
     const missing: number[] = [];
     let failed: Extract<ApiResponse<Book>, { success: false }> | undefined;
@@ -130,7 +135,7 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
    * The books this account can see that have one of the values, read in full, at most MAX_LISTED_BOOKS of them, and
    * how many there are in all. Undefined when Grimmory's book list cannot be read.
    */
-  const booksWithValues = async (type: MergeMetadataType, values: readonly string[], signal: AbortSignal) => {
+  const booksWithValues = async (type: MergeMetadataType, values: readonly string[], signal: AbortSignal, progress?: Progress) => {
     const ids = new Set<number>();
     let total = 0;
     for (const value of values) {
@@ -142,7 +147,7 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
         if (book.id !== undefined && ids.size < MAX_LISTED_BOOKS) ids.add(book.id);
       }
     }
-    const { books } = await readBooks([...ids], signal);
+    const { books } = await readBooks([...ids], signal, progress);
     return { books, total: Math.max(total, ids.size) };
   };
   /** The books as a preview lists them. */
@@ -199,6 +204,7 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
     },
     async (args, ctx) => {
       const results: Array<{ isbn: string; found: boolean; metadata?: BookMetadata; error?: string }> = [];
+      const progress = new Progress(ctx, args.isbns.length);
       for (const isbn of args.isbns) {
         if (ctx.mcpReq.signal.aborted) break;
         const result = await client.post<BookMetadata>(
@@ -212,6 +218,7 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
           results.push({ isbn, found: false, error: result.error });
           if (result.kind === 'auth' || result.status === 403) break;
         } else results.push({ isbn, found: false });
+        progress.step(`Looked up ${isbn}`);
       }
       const skipped = args.isbns.slice(results.length);
       return formatter.list(results, args.response_format, {
@@ -355,7 +362,8 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
 
       // Read each book first: refuse IDs that are missing or not visible, and locked fields.
       const touched = [...new Set([...setFields, ...args.clear])];
-      const { books, missing, failed } = await readBooks(args.bookIds, ctx.mcpReq.signal);
+      const progress = new Progress(ctx, args.bookIds.length + (isLarge(args.bookIds) && !confirm.confirmed ? 0 : 1));
+      const { books, missing, failed } = await readBooks(args.bookIds, ctx.mcpReq.signal, progress);
       if (failed) return failure(formatter, failed);
       if (missing.length > 0) return missingBooks(missing);
       const conflicts = books.flatMap((book) => {
@@ -393,17 +401,20 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
       body.mergeMoods = args.mergeMoods;
       body.mergeTags = args.mergeTags;
 
+      // With auto-move on, the books are read again afterwards, to list the files that moved.
+      if (files.autoMove !== false) progress.total = 2 * books.length + 1;
       const result = await client.put<void>('books/bulk-edit-metadata', body, {
         signal: ctx.mcpReq.signal,
         timeoutMs: client.config.longTimeoutMs,
       });
       if (!result.success) return failure(formatter, result);
+      progress.step('Grimmory accepted the change');
       const accepted = formatter.text(
         `Grimmory accepted the change for ${args.bookIds.length} book(s). It skips books it cannot update and only ` +
           'logs why, so read the books again to confirm.',
       );
       if (files.autoMove === false) return accepted;
-      const after = await readBooks(args.bookIds, ctx.mcpReq.signal);
+      const after = await readBooks(args.bookIds, ctx.mcpReq.signal, progress);
       const unread = args.bookIds.filter((id) => !after.books.some((book) => book.id === id));
       return withNote(accepted, movesNote(files.autoMove, fileMoves(books, after.books), after.books, unread));
     },
@@ -425,8 +436,9 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
     async (args, ctx) => {
       const confirm = confirmation(formatter, 'grimmory_toggle_all_locks', args);
       if (confirm.refusal) return confirm.refusal;
+      const progress = new Progress(ctx, args.bookIds.length + (isLarge(args.bookIds) && !confirm.confirmed ? 0 : 1));
       // Grimmory skips unknown IDs without an error, so read each book first.
-      const { books, missing, failed } = await readBooks(args.bookIds, ctx.mcpReq.signal);
+      const { books, missing, failed } = await readBooks(args.bookIds, ctx.mcpReq.signal, progress);
       if (failed) return failure(formatter, failed);
       if (missing.length > 0) return missingBooks(missing);
       if (isLarge(books) && !confirm.confirmed) {
@@ -441,6 +453,7 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
         { signal: ctx.mcpReq.signal },
       );
       if (!result.success) return failure(formatter, result);
+      progress.step(`Grimmory ${args.locked ? 'locked' : 'unlocked'} the fields`);
       return formatter.text(
         `${args.locked ? 'Locked' : 'Unlocked'} all metadata fields of ${asArray(result.data).length} book(s): ` +
           `${args.bookIds.join(', ')}.`,
@@ -463,8 +476,9 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
     async (args, ctx) => {
       const confirm = confirmation(formatter, 'grimmory_toggle_field_locks', args);
       if (confirm.refusal) return confirm.refusal;
+      const progress = new Progress(ctx, args.bookIds.length + (isLarge(args.bookIds) && !confirm.confirmed ? 0 : 1));
       // Grimmory skips unknown IDs without an error, so read each book first.
-      const { books, missing, failed } = await readBooks(args.bookIds, ctx.mcpReq.signal);
+      const { books, missing, failed } = await readBooks(args.bookIds, ctx.mcpReq.signal, progress);
       if (failed) return failure(formatter, failed);
       if (missing.length > 0) return missingBooks(missing);
       if (isLarge(books) && !confirm.confirmed) {
@@ -481,6 +495,7 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
         { signal: ctx.mcpReq.signal },
       );
       if (!result.success) return failure(formatter, result);
+      progress.step(`Grimmory ${args.locked ? 'locked' : 'unlocked'} the fields`);
       return formatter.text(
         `${args.locked ? 'Locked' : 'Unlocked'} ${args.fields.join(', ')} on ${args.bookIds.length} book(s): ` +
           `${args.bookIds.join(', ')}.`,
@@ -590,8 +605,11 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
           note: VALUE_ITEMS_NOTE + (files.autoMove ? ` ${PREVIEW_MOVES_NOTE}` : ''),
         });
       }
-      // With auto-move on, read the books first that the change moves, to list their files afterwards.
-      const listed = files.autoMove === false ? undefined : await booksWithValues(args.metadataType, args.valuesToMerge, ctx.mcpReq.signal);
+      // With auto-move on, read the books first that the change moves, to list their files afterwards. How many there
+      // are is known only once they are listed, so the progress has no total.
+      const progress = new Progress(ctx);
+      const listed =
+        files.autoMove === false ? undefined : await booksWithValues(args.metadataType, args.valuesToMerge, ctx.mcpReq.signal, progress);
 
       const body: MergeMetadataRequest = { metadataType: args.metadataType, targetValues: targets, valuesToMerge: args.valuesToMerge };
       const result = await client.post<void>('books/metadata/manage/consolidate', body, {
@@ -599,6 +617,7 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
         timeoutMs: client.config.longTimeoutMs,
       });
       if (!result.success) return failure(formatter, result);
+      progress.step('Grimmory made the change');
       const merged = formatter.text(
         `${targets.length > 1 ? 'Split' : 'Merged'} ${andQuoted(args.valuesToMerge)} into ${andQuoted(targets)} ` +
           `(${args.metadataType}).`,
@@ -607,7 +626,7 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
       if (!listed || listed.books.length === 0) return withNote(merged, unlistedMovesNote(files.autoMove));
 
       const ids = listed.books.map((book) => book.id!);
-      const after = await readBooks(ids, ctx.mcpReq.signal);
+      const after = await readBooks(ids, ctx.mcpReq.signal, progress);
       const unread = ids.filter((id) => !after.books.some((book) => book.id === id));
       const note = movesNote(files.autoMove, fileMoves(listed.books, after.books), after.books, unread);
       const rest = listed.total - listed.books.length;
@@ -706,8 +725,10 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
         if (metadata?.authors?.[0]) body.author = metadata.authors[0];
         if (isbn) body.isbn = isbn;
       }
+      const progress = new Progress(ctx, providers.length);
       const result = await client.ssePost<BookMetadata>(apiPath`books/${args.bookId}/metadata/prospective`, body, {
         signal: ctx.mcpReq.signal,
+        onEvent: (metadata) => progress.step(`${metadata.provider ?? 'A provider'} answered`),
       });
       if (!result.success) return failure(formatter, result, { notFound: `No book with ID ${args.bookId}` });
       const { events, malformed } = result.data;

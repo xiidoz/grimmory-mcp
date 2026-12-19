@@ -177,6 +177,46 @@ export const RETRY_NOTE =
   'If the call is cancelled or times out, Grimmory may already have applied the change: read the item again before retrying.';
 
 // ---------------------------------------------------------------------------
+// Progress
+// ---------------------------------------------------------------------------
+
+/** The part of a tool call's context that progress needs. */
+export interface ProgressContext {
+  mcpReq: {
+    _meta?: { progressToken?: string | number };
+    notify(notification: { method: string; params?: Record<string, unknown> }): Promise<void>;
+  };
+}
+
+/**
+ * The progress of a tool call, sent only when the client asked for it with a progress token. Each step counts one;
+ * `total`, when known, is the number of steps in all, and may be raised as the call learns more.
+ */
+export class Progress {
+  private done = 0;
+
+  constructor(
+    private readonly ctx: ProgressContext,
+    public total?: number,
+  ) {}
+
+  /** Count one more step done, with what it was. */
+  step(message?: string): void {
+    this.done += 1;
+    const progressToken = this.ctx.mcpReq._meta?.progressToken;
+    if (progressToken === undefined) return;
+    const total = this.total !== undefined && this.total >= this.done ? this.total : undefined;
+    this.ctx.mcpReq
+      .notify({
+        method: 'notifications/progress',
+        params: { progressToken, progress: this.done, ...(total !== undefined ? { total } : {}), ...(message ? { message } : {}) },
+      })
+      // A client that has gone away misses the progress; the call itself goes on.
+      .catch(() => undefined);
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Confirming large writes
 // ---------------------------------------------------------------------------
 

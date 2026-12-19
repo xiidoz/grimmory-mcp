@@ -11,8 +11,8 @@ import {
   ListReviewsInputSchema,
   RefreshBookReviewsInputSchema,
 } from '../schemas/index.js';
-import type { AppSettingsSubset, Book, BookReview } from '../types.js';
-import { asArray, failure, READ_ONLY_EXTERNAL, RETRY_NOTE, type ToolServer, writeHints } from './common.js';
+import type { AppSettingsSubset, BookReview } from '../types.js';
+import { asArray, failure, READ_ONLY_EXTERNAL, readBookFirst, RETRY_NOTE, type ToolServer, writeHints } from './common.js';
 
 const REVIEW_SETTINGS = '"Download Public Reviews" and "Review Sources", under "Public Reviews" in the metadata settings';
 
@@ -58,9 +58,9 @@ export function registerReviewTools(server: ToolServer, client: GrimmoryClient, 
     async (args, ctx) => {
       // Grimmory deletes the stored reviews before it downloads, and answers
       // the same way when it downloads nothing; check both cases first.
-      const book = await client.get<Book>(apiPath`books/${args.bookId}`, undefined, { signal: ctx.mcpReq.signal });
-      if (!book.success) return failure(formatter, book, { notFound: `No book with ID ${args.bookId}` });
-      if (book.data?.metadata?.reviewsLocked === true) {
+      const read = await readBookFirst(client, formatter, args.bookId, ctx.mcpReq.signal);
+      if (!read.ok) return read.response;
+      if (read.book.metadata?.reviewsLocked === true) {
         return formatter.formatError(
           `The reviews of book ${args.bookId} are locked, so Grimmory keeps them and downloads none. Nothing was changed.`,
         );
@@ -126,6 +126,8 @@ export function registerReviewTools(server: ToolServer, client: GrimmoryClient, 
       permission: 'canEditMetadata',
     },
     async (args, ctx) => {
+      const read = await readBookFirst(client, formatter, args.bookId, ctx.mcpReq.signal);
+      if (!read.ok) return read.response;
       const result = await client.delete<void>(apiPath`reviews/book/${args.bookId}`, undefined, {
         signal: ctx.mcpReq.signal,
       });

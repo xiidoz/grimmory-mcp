@@ -11,7 +11,13 @@ import type {
 } from '@modelcontextprotocol/server';
 import { READ_ONLY_ENV } from '../constants.js';
 import { allows, PERMISSION_LABELS, type Account, type Permission } from '../permissions.js';
-import { ConfigurationError, type ApiResponse, type GrimmoryClient, type SseResult } from '../services/grimmory-client.js';
+import {
+  apiPath,
+  ConfigurationError,
+  type ApiResponse,
+  type GrimmoryClient,
+  type SseResult,
+} from '../services/grimmory-client.js';
 import type { FormattedResponse, ResponseFormatter } from '../services/response-formatter.js';
 import type { AppSettingsSubset, Book, BookFile } from '../types.js';
 
@@ -187,6 +193,28 @@ export function failure(
     if (result.status === 400 && hints.badRequest) message = `${hints.badRequest} (${result.error})`;
   }
   return formatter.formatError(message);
+}
+
+/**
+ * Read the book that a write names before writing, so that a wrong ID, or a book outside the account's libraries,
+ * is refused before anything changes. Gives the book, or the answer that refuses the write.
+ */
+export async function readBookFirst(
+  client: GrimmoryClient,
+  formatter: ResponseFormatter,
+  bookId: number,
+  signal: AbortSignal,
+): Promise<{ ok: true; book: Book } | { ok: false; response: FormattedResponse }> {
+  const read = await client.get<Book>(apiPath`books/${bookId}`, undefined, { signal });
+  if (read.success) return { ok: true, book: { ...read.data, id: read.data?.id ?? bookId } };
+  const status = read.kind === 'http' ? read.status : undefined;
+  const reason =
+    status === 404
+      ? `No book with ID ${bookId}`
+      : status === 403
+        ? `Book ${bookId} is not in a library assigned to this account`
+        : `Book ${bookId} could not be read first`;
+  return { ok: false, response: formatter.formatError(`${reason}; nothing was changed. ${read.error}`) };
 }
 
 /** A note for an event stream that ended early, or undefined when it ended normally. */

@@ -3,7 +3,6 @@
 // ============================================================================
 
 import type { GrimmoryClient } from '../services/grimmory-client.js';
-import { apiPath } from '../services/grimmory-client.js';
 import type { ResponseFormatter } from '../services/response-formatter.js';
 import { bookTitle } from '../services/response-formatter.js';
 import {
@@ -12,20 +11,11 @@ import {
   UpdateReadStatusInputSchema,
 } from '../schemas/index.js';
 import type {
-  Book,
   BookStatusUpdateResponse,
   PersonalRatingUpdateResponse,
   ReadProgressRequest,
 } from '../types.js';
-import { asArray, failure, RETRY_NOTE, type ToolServer, writeHints } from './common.js';
-
-/** Grimmory v3.6.0 answers an unknown book ID on these routes with 400, not 404. */
-function unknownBook(bookId: number) {
-  return {
-    notFound: `No book with ID ${bookId}`,
-    badRequest: `Grimmory refused the request; most likely no book has ID ${bookId}`,
-  };
-}
+import { asArray, failure, readBookFirst, RETRY_NOTE, type ToolServer, writeHints } from './common.js';
 
 /**
  * Register all reading-related tools on the MCP server.
@@ -43,12 +33,14 @@ export function registerReadingTools(server: ToolServer, client: GrimmoryClient,
       annotations: writeHints({ destructive: true, idempotent: false }),
     },
     async (args, ctx) => {
+      const read = await readBookFirst(client, formatter, args.bookId, ctx.mcpReq.signal);
+      if (!read.ok) return read.response;
       const result = await client.post<BookStatusUpdateResponse[]>(
         'books/status',
         { bookIds: [args.bookId], status: args.status },
         { signal: ctx.mcpReq.signal },
       );
-      if (!result.success) return failure(formatter, result, unknownBook(args.bookId));
+      if (!result.success) return failure(formatter, result);
       const update: Pick<BookStatusUpdateResponse, 'bookId' | 'readStatus'> & Partial<BookStatusUpdateResponse> =
         asArray(result.data).find((entry) => entry.bookId === args.bookId) ??
         asArray(result.data)[0] ?? { bookId: args.bookId, readStatus: args.status };
@@ -72,12 +64,14 @@ export function registerReadingTools(server: ToolServer, client: GrimmoryClient,
       annotations: writeHints({ destructive: true, idempotent: true }),
     },
     async (args, ctx) => {
+      const read = await readBookFirst(client, formatter, args.bookId, ctx.mcpReq.signal);
+      if (!read.ok) return read.response;
       const result = await client.put<PersonalRatingUpdateResponse[]>(
         'books/personal-rating',
         { ids: [args.bookId], rating: args.rating },
         { signal: ctx.mcpReq.signal },
       );
-      if (!result.success) return failure(formatter, result, unknownBook(args.bookId));
+      if (!result.success) return failure(formatter, result);
       const update = asArray(result.data).find((entry) => entry.bookId === args.bookId) ?? asArray(result.data)[0];
       return formatter.format(update ?? { bookId: args.bookId, personalRating: args.rating }, args.response_format, {
         markdown: (u) => `Personal rating of book ${u.bookId} is now ${u.personalRating}/10.`,
@@ -102,9 +96,9 @@ export function registerReadingTools(server: ToolServer, client: GrimmoryClient,
     },
     async (args, ctx) => {
       // The progress is stored per file; take the file from the same book.
-      const book = await client.get<Book>(apiPath`books/${args.bookId}`, undefined, { signal: ctx.mcpReq.signal });
-      if (!book.success) return failure(formatter, book, { notFound: `No book with ID ${args.bookId}` });
-      const fileId = book.data?.primaryFile?.id;
+      const read = await readBookFirst(client, formatter, args.bookId, ctx.mcpReq.signal);
+      if (!read.ok) return read.response;
+      const fileId = read.book.primaryFile?.id;
       if (fileId == null) {
         return formatter.formatError(`Book ${args.bookId} has no file, so it has no reading progress to set.`);
       }
@@ -114,7 +108,7 @@ export function registerReadingTools(server: ToolServer, client: GrimmoryClient,
       };
       const result = await client.post<void>('books/progress', body, { signal: ctx.mcpReq.signal });
       if (!result.success) return failure(formatter, result);
-      return formatter.text(`Progress of "${bookTitle(book.data)}" (book ${args.bookId}) set to ${args.progress}%.`);
+      return formatter.text(`Progress of "${bookTitle(read.book)}" (book ${args.bookId}) set to ${args.progress}%.`);
     },
   );
 }

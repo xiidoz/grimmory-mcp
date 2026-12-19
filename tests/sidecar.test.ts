@@ -49,13 +49,15 @@ describe("sidecar reads", () => {
 });
 
 describe("sidecar writes", () => {
-  it("grimmory_export_sidecar checks the setting, exports and confirms the file through the status", async () => {
+  it("grimmory_export_sidecar reads the book and the setting, exports and confirms the file through the status", async () => {
+    h.fake.on("GET", "/api/v1/books/1", createBook());
     h.fake.on("POST", "/api/v1/books/1/sidecar/export", { message: "Sidecar metadata exported successfully" });
     h.fake.on("GET", "/api/v1/books/1/sidecar/status", { status: "IN_SYNC" });
 
     const result = await h.call("grimmory_export_sidecar", { bookId: 1 });
 
     expect(h.fake.apiRequests.map((r) => `${r.method} ${r.path}`)).toEqual([
+      "GET /api/v1/books/1",
       "GET /api/v1/settings",
       "POST /api/v1/books/1/sidecar/export",
       "GET /api/v1/books/1/sidecar/status",
@@ -64,6 +66,7 @@ describe("sidecar writes", () => {
   });
 
   it("grimmory_export_sidecar reports an export Grimmory accepted but did not write", async () => {
+    h.fake.on("GET", "/api/v1/books/1", createBook());
     h.fake.on("POST", "/api/v1/books/1/sidecar/export", { message: "Sidecar metadata exported successfully" });
     h.fake.on("GET", "/api/v1/books/1/sidecar/status", { status: "MISSING" });
 
@@ -74,6 +77,7 @@ describe("sidecar writes", () => {
   });
 
   it("grimmory_export_sidecar refuses while sidecar files are turned off", async () => {
+    h.fake.on("GET", "/api/v1/books/1", createBook());
     h.fake.on("GET", "/api/v1/settings", {
       metadataPersistenceSettings: { moveFilesToLibraryPattern: false, sidecarSettings: { enabled: false } },
     });

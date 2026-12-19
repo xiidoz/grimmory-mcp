@@ -4,7 +4,7 @@
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { apiError, createHarness, empty, type Harness } from "./helpers/fake-grimmory.js";
-import { createNote } from "./helpers/factories.js";
+import { createBook, createNote } from "./helpers/factories.js";
 
 let h: Harness;
 
@@ -36,13 +36,15 @@ describe("grimmory_list_notes", () => {
 });
 
 describe("grimmory_create_note", () => {
-  it("posts bookId, content and title", async () => {
+  it("reads the book, then posts bookId, content and title", async () => {
+    h.fake.on("GET", "/api/v1/books/1", createBook());
     h.fake.on("POST", "/api/v1/book-notes", createNote());
 
     const result = await h.call("grimmory_create_note", { bookId: "1", content: "A truth.", title: "Opening line" });
 
     expect(result.isError).toBe(false);
-    expect(h.fake.single().body).toEqual({ bookId: 1, content: "A truth.", title: "Opening line" });
+    expect(h.fake.apiRequests.map((r) => `${r.method} ${r.path}`)).toEqual(["GET /api/v1/books/1", "POST /api/v1/book-notes"]);
+    expect(h.fake.find("POST", "/api/v1/book-notes")!.body).toEqual({ bookId: 1, content: "A truth.", title: "Opening line" });
   });
 });
 

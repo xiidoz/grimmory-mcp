@@ -3,7 +3,7 @@
 // ============================================================================
 
 import { afterAll, describe, expect, it } from "vitest";
-import { accounts, bookId, changeSetting, readManifest, storedMetadata, type ManifestBook } from "./helpers.js";
+import { accounts, bookId, changeSetting, readManifest, storedMetadata, type ManifestBook, type ProgressUpdate } from "./helpers.js";
 
 const as = accounts();
 afterAll(() => as.close());
@@ -113,6 +113,22 @@ describe("grimmory_lookup_isbn and grimmory_batch_isbn_lookup", () => {
     expect(batch.json<{ content: unknown[] }>().content).toEqual([
       { isbn: isbn13, found: false },
       { isbn: "9780141439518", found: false },
+    ]);
+  });
+
+  it("batch_isbn_lookup reports each ISBN as progress", async () => {
+    const updates: ProgressUpdate[] = [];
+    const batch = await as.call(
+      "librarian",
+      "grimmory_batch_isbn_lookup",
+      { isbns: [isbn13, "9780141439518"] },
+      { onprogress: (update) => updates.push(update) },
+    );
+
+    expect(batch.isError, batch.text).toBe(false);
+    expect(updates).toEqual([
+      { progress: 1, total: 2, message: `Looked up ${isbn13}` },
+      { progress: 2, total: 2, message: "Looked up 9780141439518" },
     ]);
   });
 

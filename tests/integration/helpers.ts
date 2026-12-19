@@ -157,8 +157,20 @@ export interface ToolResult {
   json<T>(): T;
 }
 
+/** A progress notification as the client passes it on. */
+export interface ProgressUpdate {
+  progress: number;
+  total?: number;
+  message?: string;
+}
+
+export interface CallOptions {
+  /** Asks for progress, and receives it. */
+  onprogress?: (update: ProgressUpdate) => void;
+}
+
 export interface Connection {
-  call(name: string, args?: Record<string, unknown>): Promise<ToolResult>;
+  call(name: string, args?: Record<string, unknown>, options?: CallOptions): Promise<ToolResult>;
   listTools(): Promise<string[]>;
   close(): Promise<void>;
 }
@@ -211,8 +223,8 @@ export async function connectWithEveryTool(account: AccountName): Promise<Connec
 
 function connection(client: Client): Connection {
   return {
-    async call(name, args = {}) {
-      const result = await client.callTool({ name, arguments: args });
+    async call(name, args = {}, options = {}) {
+      const result = await client.callTool({ name, arguments: args }, options.onprogress ? { onprogress: options.onprogress } : undefined);
       const text = (result.content as { type: string; text?: string }[])
         .filter((block) => block.type === "text")
         .map((block) => block.text ?? "")
@@ -236,7 +248,7 @@ function connection(client: Client): Connection {
 
 export interface Accounts {
   /** Calls a tool as one of the seed's accounts, starting the server for that account on first use. */
-  call(account: AccountName, name: string, args?: Record<string, unknown>): Promise<ToolResult>;
+  call(account: AccountName, name: string, args?: Record<string, unknown>, options?: CallOptions): Promise<ToolResult>;
   /** Calls a tool that answers with a preview first, then again with the preview's token: the second answer. */
   confirmed(account: AccountName, name: string, args?: Record<string, unknown>): Promise<ToolResult>;
   /** The tools the server offers the account. */
@@ -264,8 +276,8 @@ export function accounts(): Accounts {
     return connection;
   };
   return {
-    async call(account, name, args) {
-      return (await connected(account)).call(name, args);
+    async call(account, name, args, options) {
+      return (await connected(account)).call(name, args, options);
     },
     async confirmed(account, name, args = {}) {
       const preview = await this.call(account, name, args);

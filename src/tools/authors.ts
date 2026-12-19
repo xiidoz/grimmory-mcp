@@ -32,6 +32,7 @@ import {
   cutShortNote,
   failure,
   isLarge,
+  Progress,
   READ_ONLY,
   READ_ONLY_EXTERNAL,
   RETRY_NOTE,
@@ -68,8 +69,12 @@ export function registerAuthorTools(server: ToolServer, client: GrimmoryClient, 
    * Read every author of a batch first. Grimmory skips unknown IDs without an
    * error, so a batch tool would otherwise report work it did not do.
    */
-  const readAuthors = async (authorIds: readonly number[], signal: AbortSignal) => {
-    const reads = await mapWithLimit(authorIds, 5, (id) => readAuthor(id, signal));
+  const readAuthors = async (authorIds: readonly number[], signal: AbortSignal, progress?: Progress) => {
+    const reads = await mapWithLimit(authorIds, 5, async (id) => {
+      const read = await readAuthor(id, signal);
+      progress?.step(`Read ${read.success && read.data?.name ? read.data.name : `author ${id}`}`);
+      return read;
+    });
     const found: AuthorDetails[] = [];
     const missing: number[] = [];
     let failed: Extract<ApiResponse<AuthorDetails>, { success: false }> | undefined;
@@ -311,7 +316,8 @@ export function registerAuthorTools(server: ToolServer, client: GrimmoryClient, 
     async (args, ctx) => {
       const confirm = confirmation(formatter, 'grimmory_unmatch_authors', args);
       if (confirm.refusal) return confirm.refusal;
-      const { found, missing, failed } = await readAuthors(args.authorIds, ctx.mcpReq.signal);
+      const progress = new Progress(ctx, args.authorIds.length + (isLarge(args.authorIds) && !confirm.confirmed ? 0 : 1));
+      const { found, missing, failed } = await readAuthors(args.authorIds, ctx.mcpReq.signal, progress);
       if (failed) return failure(formatter, failed);
       if (missing.length) return missingAuthors(missing);
       const locked = found.flatMap((author) => {
@@ -336,6 +342,7 @@ export function registerAuthorTools(server: ToolServer, client: GrimmoryClient, 
       }
       const result = await client.post<void>('authors/unmatch', args.authorIds, { signal: ctx.mcpReq.signal });
       if (!result.success) return failure(formatter, result);
+      progress.step('Grimmory unmatched the authors');
       return formatter.text(`Unmatched ${found.length} author(s): ${authorNames(found)}.`);
     },
   );
@@ -360,10 +367,11 @@ export function registerAuthorTools(server: ToolServer, client: GrimmoryClient, 
         query = author.data?.name;
         if (!query) return formatter.formatError(`Author ${args.authorId} has no name to search for; give query.`);
       }
+      const progress = new Progress(ctx);
       const result = await client.sseGet<CoverImage>(
         apiPath`authors/${args.authorId}/search-photos`,
         { q: query },
-        { signal: ctx.mcpReq.signal },
+        { signal: ctx.mcpReq.signal, onEvent: (image) => progress.step(image.url ? `Found ${image.url}` : undefined) },
       );
       if (!result.success) return failure(formatter, result, notFound(args.authorId));
       const { events, malformed } = result.data;
@@ -435,7 +443,8 @@ export function registerAuthorTools(server: ToolServer, client: GrimmoryClient, 
     async (args, ctx) => {
       const confirm = confirmation(formatter, 'grimmory_delete_authors', args);
       if (confirm.refusal) return confirm.refusal;
-      const { found, missing, failed } = await readAuthors(args.authorIds, ctx.mcpReq.signal);
+      const progress = new Progress(ctx, args.authorIds.length + (isLarge(args.authorIds) && !confirm.confirmed ? 0 : 1));
+      const { found, missing, failed } = await readAuthors(args.authorIds, ctx.mcpReq.signal, progress);
       if (failed) return failure(formatter, failed);
       if (missing.length) return missingAuthors(missing);
       if (isLarge(found) && !confirm.confirmed) {
@@ -450,6 +459,7 @@ export function registerAuthorTools(server: ToolServer, client: GrimmoryClient, 
           forbidden: 'This account may not delete authors (the "Delete Books" permission is missing)',
         });
       }
+      progress.step('Grimmory deleted the authors');
       return formatter.text(`Deleted ${found.length} author(s): ${authorNames(found)}.`);
     },
   );
@@ -471,7 +481,8 @@ export function registerAuthorTools(server: ToolServer, client: GrimmoryClient, 
       const confirm = confirmation(formatter, 'grimmory_auto_match_authors', args);
       if (confirm.refusal) return confirm.refusal;
       if (isLarge(args.authorIds) && !confirm.confirmed) {
-        const { found, missing, failed } = await readAuthors(args.authorIds, ctx.mcpReq.signal);
+        const reads = new Progress(ctx, args.authorIds.length);
+        const { found, missing, failed } = await readAuthors(args.authorIds, ctx.mcpReq.signal, reads);
         if (failed) return failure(formatter, failed);
         return confirm.preview({
           change:
@@ -483,9 +494,12 @@ export function registerAuthorTools(server: ToolServer, client: GrimmoryClient, 
       }
       // Grimmory matches one author after another with a short pause, so allow time per author.
       const timeoutMs = Math.min(MAX_TIMEOUT_MS, client.config.longTimeoutMs + args.authorIds.length * 3000);
+      // Grimmory sends an event for each author it matched, and none for the others.
+      const progress = new Progress(ctx, args.authorIds.length);
       const result = await client.ssePost<AuthorSummary>('authors/auto-match', args.authorIds, {
         signal: ctx.mcpReq.signal,
         timeoutMs,
+        onEvent: (author) => progress.step(`Matched ${author.name ?? `author ${author.id}`}`),
       });
       if (!result.success) return failure(formatter, result);
       const { events, complete, endedBy, malformed } = result.data;

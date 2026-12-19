@@ -11,7 +11,18 @@ import {
   TESTED_GRIMMORY_VERSION,
 } from '../constants.js';
 import { readFileSync } from 'node:fs';
+import { isAbsolute } from 'node:path';
 import type { AuthResponse, ErrorBody } from '../types.js';
+import {
+  SESSION_FILE_ENV,
+  SessionFileError,
+  SessionStore,
+  defaultSessionFile,
+  findSession,
+  sameAccount,
+  type SessionSource,
+  type StoredSession,
+} from './session-store.js';
 import { logError, logInfo } from '../utils.js';
 
 // ---------------------------------------------------------------------------
@@ -98,6 +109,8 @@ export interface GrimmoryClientConfig {
   passwordSource?: 'environment' | 'file';
   /** Headers for a proxy in front of Grimmory, sent with every request. */
   headers?: Record<string, string>;
+  /** Where the login command keeps sessions. Without a password, the client signs in with the one stored there. */
+  sessionFile?: string;
   /** Timeout of one ordinary request in milliseconds. */
   timeoutMs: number;
   /** Timeout of event streams and other long requests in milliseconds. */
@@ -219,6 +232,22 @@ function readValueOrFile(env: NodeJS.ProcessEnv, key: string, fileKey: string): 
   return undefined;
 }
 
+/** The proxy headers in GRIMMORY_HEADERS or GRIMMORY_HEADERS_FILE. */
+export function readHeaderSettings(env: NodeJS.ProcessEnv = process.env): Record<string, string> {
+  const setting = readValueOrFile(env, ENV_HEADERS, ENV_HEADERS_FILE);
+  if (!setting) return {};
+  return parseHeaders(setting.value, setting.from === 'file' ? `The file in ${ENV_HEADERS_FILE}` : ENV_HEADERS);
+}
+
+/** Header sets merged in order: a name counts once, whatever its case, and the later value wins. */
+export function mergeHeaders(...sets: Record<string, string>[]): Record<string, string> {
+  const merged = new Map<string, [string, string]>();
+  for (const set of sets) {
+    for (const [name, value] of Object.entries(set)) merged.set(name.toLowerCase(), [name, value]);
+  }
+  return Object.fromEntries(merged.values());
+}
+
 /**
  * Read the client configuration from environment variables.
  *
@@ -234,10 +263,10 @@ export function readClientConfig(env: NodeJS.ProcessEnv = process.env): Grimmory
   // A file usually ends with a line break that is not part of the password.
   const password = passwordSetting?.from === 'file' ? passwordSetting.value.replace(/\r?\n$/, '') : passwordSetting?.value;
   if (passwordSetting?.from === 'file' && !password) throw new ConfigurationError(`The file in ${ENV_PASSWORD_FILE} is empty.`);
-  const headersSetting = readValueOrFile(env, ENV_HEADERS, ENV_HEADERS_FILE);
-  const headers = headersSetting
-    ? parseHeaders(headersSetting.value, headersSetting.from === 'file' ? `The file in ${ENV_HEADERS_FILE}` : ENV_HEADERS)
-    : {};
+  const headers = readHeaderSettings(env);
+
+  const sessionFile = defaultSessionFile(env);
+  if (!isAbsolute(sessionFile)) throw new ConfigurationError(`${SESSION_FILE_ENV} must be an absolute path.`);
 
   const missing: string[] = [];
   if (!url) missing.push(ENV_URL);
@@ -263,6 +292,7 @@ export function readClientConfig(env: NodeJS.ProcessEnv = process.env): Grimmory
     ...(username ?? email ? { username: (username ?? email)! } : {}),
     ...(passwordSetting ? { password: password!, passwordSource: passwordSetting.from } : {}),
     headers,
+    sessionFile,
     timeoutMs: readPositiveInt(env, ENV_TIMEOUT, DEFAULT_TIMEOUT_MS),
     longTimeoutMs: readPositiveInt(env, ENV_LONG_TIMEOUT, DEFAULT_LONG_TIMEOUT_MS),
   };
@@ -299,7 +329,7 @@ export function apiPath(strings: TemplateStringsArray, ...values: Array<string |
 // JWT Helpers
 // ---------------------------------------------------------------------------
 
-interface DecodedToken {
+export interface DecodedToken {
   exp: number;
   /** Grimmory puts the username here. */
   sub?: string;
@@ -310,7 +340,7 @@ interface DecodedToken {
  * Decode the payload of a JWT without verifying the signature.
  * Returns null if the token is malformed.
  */
-function decodeJWTPayload(token: string): DecodedToken | null {
+export function decodeJWTPayload(token: string): DecodedToken | null {
   try {
     const parts = token.split('.');
     if (parts.length !== 3) return null;
@@ -388,8 +418,11 @@ class AuthError extends Error {
   }
 }
 
-/** How the server signs in: with a password from the environment or a file, or by the proxy in front of Grimmory. */
-export type SignInMethod = 'password' | 'password-file' | 'proxy';
+/**
+ * How the server signs in: with a password from the environment or a file, with a session the login command
+ * stored, or by the proxy in front of Grimmory.
+ */
+export type SignInMethod = 'password' | 'password-file' | 'session' | 'proxy';
 
 /** What grimmory_get_sign_in_status reports. Holds no token and no password. */
 export interface SignInStatus {
@@ -398,6 +431,8 @@ export interface SignInStatus {
   /** Why the settings cannot be used; nothing is sent to Grimmory then. */
   problem?: string;
   method?: SignInMethod;
+  /** With a stored session: the file it is kept in, and how the login command signed in. */
+  session?: { file: string; source: SessionSource };
   /** The username in the settings. */
   username?: string;
   /** The account the current session belongs to, as Grimmory named it in the token. */
@@ -434,6 +469,14 @@ export class GrimmoryClient {
   private refusedSignIn: { until: number; error: string; status: number } | null = null;
   /** The last sign-in or refresh, for grimmory_get_sign_in_status. */
   private lastAttempt: { what: 'sign-in' | 'refresh'; at: number; ok: boolean; error?: string } | null = null;
+  /** Where the login command keeps sessions, if the settings name a file. */
+  private readonly sessionStore: SessionStore | null = null;
+  /** The stored session in use. */
+  private storedSession: StoredSession | null = null;
+  /** A stored refresh token Grimmory refused: it is not sent again, so that failed refreshes do not pile up. */
+  private endedRefreshToken: string | null = null;
+  /** Without a password: how the last sign-in went, by a stored session or by the proxy. */
+  private activeMethod: 'session' | 'proxy' | null = null;
 
   /**
    * Without a configuration, or with one that lacks the address, the client reads the environment variables and
@@ -449,6 +492,7 @@ export class GrimmoryClient {
     this.config = config?.baseUrl
       ? { ...defaults, ...config, baseUrl: normaliseBaseUrl(config.baseUrl) }
       : { ...readClientConfig(), ...config };
+    if (this.config.sessionFile) this.sessionStore = new SessionStore(this.config.sessionFile);
     logInfo(`Client configured for ${this.config.baseUrl}`);
   }
 
@@ -468,15 +512,23 @@ export class GrimmoryClient {
     );
   }
 
-  /** How the client signs in. */
-  get method(): SignInMethod {
-    if (this.config.password === undefined) return 'proxy';
-    return this.config.passwordSource === 'file' ? 'password-file' : 'password';
+  /** How the client signs in: set by a password, otherwise by how the last sign-in went. */
+  get method(): SignInMethod | undefined {
+    if (this.config.password !== undefined) return this.config.passwordSource === 'file' ? 'password-file' : 'password';
+    return this.activeMethod ?? undefined;
   }
 
-  /** Headers for the proxy in front of Grimmory, then these. */
+  /** Grimmory's tokens of the current session, for the login command to store. */
+  get tokens(): { accessToken: string; refreshToken: string } | null {
+    return this.accessToken && this.refreshToken ? { accessToken: this.accessToken, refreshToken: this.refreshToken } : null;
+  }
+
+  /**
+   * Headers for the proxy in front of Grimmory, those stored with the session first, then these. A name counts once,
+   * whatever its case: the later value wins.
+   */
   private headers(extra: Record<string, string>): Record<string, string> {
-    return { ...this.config.headers, ...extra };
+    return mergeHeaders(this.storedSession?.headers ?? {}, this.config.headers ?? {}, extra);
   }
 
   // -------------------------------------------------------------------------
@@ -501,7 +553,10 @@ export class GrimmoryClient {
         status: refused.status,
       };
     }
-    const result = this.config.password === undefined ? await this.signInByProxy(signal) : await this.signInWithPassword(signal);
+    const result =
+      this.config.password !== undefined
+        ? await this.signInWithPassword(signal)
+        : ((await this.signInWithStoredSession()) ?? (await this.signInByProxy(signal)));
     this.lastAttempt = { what: 'sign-in', at: Date.now(), ok: result.success, ...(result.success ? {} : { error: result.error }) };
     return result;
   }
@@ -554,7 +609,12 @@ export class GrimmoryClient {
    * Used when no password is set.
    */
   private async signInByProxy(signal?: AbortSignal): Promise<ApiResponse<void>> {
-    const noPassword = `No password is set (${ENV_PASSWORD} or ${ENV_PASSWORD_FILE})`;
+    const noPassword =
+      `No password is set (${ENV_PASSWORD} or ${ENV_PASSWORD_FILE})` +
+      (this.sessionStore ? `, no session for ${this.config.baseUrl} is stored in ${this.sessionStore.file}` : '');
+    const whatToDo =
+      `Sign in once in a terminal with this server's login command (see the README), or set ${ENV_USERNAME} and ` +
+      `${ENV_PASSWORD} in the MCP client's configuration.`;
     let settings: Response;
     try {
       settings = await fetch(`${this.config.baseUrl}${API_BASE_PATH}/public-settings`, {
@@ -575,14 +635,14 @@ export class GrimmoryClient {
       const message =
         `Sign-in failed: ${noPassword}, and Grimmory's public settings could not be read ` +
         `(${settings.status}${isHtml(settings.headers.get('content-type'), settingsText) ? ', a web page' : ''}), ` +
-        `so this server cannot tell whether a proxy signs users in. Check ${ENV_URL}, or set ${ENV_USERNAME} and ${ENV_PASSWORD}.`;
+        `so this server cannot tell whether a proxy signs users in. Check ${ENV_URL}. ${whatToDo}`;
       logError(message);
       return { success: false, error: message, isError: true, kind: 'auth', status: settings.status };
     }
     if (!remoteAuthEnabled) {
       const message =
         `Sign-in failed: ${noPassword}, and Grimmory does not let a proxy sign users in (its remote authentication ` +
-        `is off). Set ${ENV_USERNAME} and ${ENV_PASSWORD} in the MCP client's configuration.`;
+        `is off). ${whatToDo}`;
       logError(message);
       return { success: false, error: message, isError: true, kind: 'auth' };
     }
@@ -609,7 +669,143 @@ export class GrimmoryClient {
       logError(message);
       return { success: false, error: message, isError: true, kind: 'auth', status: response.status };
     }
-    return this.acceptTokens(response, text);
+    const accepted = this.acceptTokens(response, text);
+    if (accepted.success) this.activeMethod = 'proxy';
+    return accepted;
+  }
+
+  /**
+   * Sign in with the session the login command stored for this address, and the username if one is set. Undefined
+   * when none is stored, so that the next method can be tried.
+   */
+  private async signInWithStoredSession(): Promise<ApiResponse<void> | undefined> {
+    const store = this.sessionStore;
+    if (!store) return undefined;
+    let session: StoredSession | undefined;
+    try {
+      session = findSession(await store.read(), this.config.baseUrl, this.config.username, store.file);
+    } catch (error) {
+      const message = `Sign-in failed: ${(error as Error).message}`;
+      logError(message);
+      return { success: false, error: message, isError: true, kind: 'auth' };
+    }
+    if (!session) return undefined;
+    this.useSession(session);
+    logInfo(`Signing in with the session stored for "${session.username}"`);
+    if (isTokenExpired(session.accessToken)) {
+      try {
+        await this.refreshStoredSession();
+      } catch (error) {
+        const auth = error instanceof AuthError ? error : new AuthError(String(error));
+        return { success: false, error: auth.message, isError: true, kind: 'auth', ...(auth.status ? { status: auth.status } : {}) };
+      }
+    }
+    return { success: true, data: undefined, status: 200 };
+  }
+
+  private useSession(session: StoredSession): void {
+    this.storedSession = session;
+    this.activeMethod = 'session';
+    this.accessToken = session.accessToken;
+    this.refreshToken = session.refreshToken;
+  }
+
+  /**
+   * Renew the stored session, holding the session file's lock: another process may have renewed it already, and
+   * then its tokens are used. 'gone' when the session is no longer stored, after a logout for one.
+   */
+  private async refreshStoredSession(): Promise<'renewed' | 'gone'> {
+    const store = this.sessionStore!;
+    const mine = this.storedSession!;
+    const name = `The session stored for "${mine.username}" at ${mine.url}`;
+    try {
+      return await store.update(async (sessions) => {
+        const index = sessions.findIndex((session) => sameAccount(session, mine));
+        const stored = sessions[index];
+        if (!stored) return { result: 'gone' as const };
+        if (stored.refreshToken !== this.refreshToken && !isTokenExpired(stored.accessToken)) {
+          logInfo('Using the session another process renewed');
+          this.useSession(stored);
+          return { result: 'renewed' as const };
+        }
+        if (stored.refreshToken === this.endedRefreshToken) {
+          throw new AuthError(`${name} has ended. Sign in again with this server's login command.`);
+        }
+        this.useSession(stored);
+        const notBefore = decodeJWTPayload(stored.refreshToken)?.nbf;
+        if (typeof notBefore === 'number' && notBefore * 1000 > Date.now()) {
+          throw new AuthError(`${name} can be renewed only from ${new Date(notBefore * 1000).toISOString()}.`);
+        }
+        const answer = await this.sendRefresh(stored.refreshToken);
+        if (!answer.success) {
+          if (answer.status === 401) {
+            this.endedRefreshToken = stored.refreshToken;
+            throw new AuthError(
+              `${name} has ended: Grimmory refused it (401). A session ends after 30 days without use, and when ` +
+                "the account signs out everywhere. Sign in again with this server's login command.",
+              401,
+            );
+          }
+          throw new AuthError(`${name} could not be renewed: ${answer.error}`, answer.status);
+        }
+        const renewed: StoredSession = {
+          ...stored,
+          accessToken: answer.data.accessToken,
+          refreshToken: answer.data.refreshToken,
+          updated: new Date().toISOString(),
+        };
+        sessions[index] = renewed;
+        this.useSession(renewed);
+        logInfo('Renewed the stored session');
+        return { sessions, result: 'renewed' as const };
+      });
+    } catch (error) {
+      if (error instanceof AuthError) throw error;
+      throw new AuthError(error instanceof SessionFileError ? error.message : `${name} could not be renewed: ${String(error)}`);
+    }
+  }
+
+  /** Exchange a refresh token for new tokens, without signing in another way when Grimmory refuses it. */
+  private async sendRefresh(
+    refreshToken: string,
+    signal?: AbortSignal,
+  ): Promise<ApiResponse<{ accessToken: string; refreshToken: string }>> {
+    let response: Response;
+    try {
+      response = await fetch(`${this.config.baseUrl}${API_BASE_PATH}/auth/refresh`, {
+        method: 'POST',
+        headers: this.headers({ 'Content-Type': 'application/json', Accept: 'application/json' }),
+        body: JSON.stringify({ refreshToken }),
+        signal: this.withTimeout(signal),
+      });
+    } catch (err) {
+      return this.failure(err, 'POST', 'auth/refresh');
+    }
+    const text = await response.text().catch(() => '');
+    let data: Partial<AuthResponse> | undefined;
+    try {
+      data = JSON.parse(text) as Partial<AuthResponse>;
+    } catch {
+      data = undefined;
+    }
+    if (!response.ok || !data?.accessToken || !data.refreshToken) {
+      const reason = response.ok ? 'Grimmory sent no tokens' : describeErrorBody(text) || response.statusText;
+      return { success: false, error: `Refresh failed (${response.status}): ${reason}`, isError: true, kind: 'auth', status: response.status };
+    }
+    return { success: true, data: { accessToken: data.accessToken, refreshToken: data.refreshToken }, status: response.status };
+  }
+
+  /**
+   * Sign in with a refresh token, such as one copied from Grimmory's web app, for the login command. Grimmory
+   * accepts it once: the client keeps the new tokens it answers with.
+   */
+  async signInWithRefreshToken(refreshToken: string, signal?: AbortSignal): Promise<ApiResponse<void>> {
+    const answer = await this.sendRefresh(refreshToken, signal);
+    this.lastAttempt = { what: 'refresh', at: Date.now(), ok: answer.success, ...(answer.success ? {} : { error: answer.error }) };
+    if (!answer.success) return answer;
+    this.accessToken = answer.data.accessToken;
+    this.refreshToken = answer.data.refreshToken;
+    return { success: true, data: undefined, status: answer.status };
   }
 
   /** Keep the tokens of a successful sign-in. */
@@ -644,7 +840,7 @@ export class GrimmoryClient {
     if (this.config.problem === undefined && !paused && isTokenExpired(this.accessToken)) {
       await this.refreshOnce(signal).catch(() => undefined);
     }
-    const proxyHeaders = Object.keys(this.config.headers ?? {});
+    const proxyHeaders = Object.keys(this.headers({}));
     if (this.config.problem !== undefined) return { problem: this.config.problem, proxyHeaders };
     const access = this.accessToken ? decodeJWTPayload(this.accessToken) : null;
     const refresh = this.refreshToken ? decodeJWTPayload(this.refreshToken) : null;
@@ -654,7 +850,10 @@ export class GrimmoryClient {
     const refused = this.refusedSignIn;
     return {
       url: this.config.baseUrl,
-      method: this.method,
+      ...(this.method ? { method: this.method } : {}),
+      ...(this.method === 'session' && this.storedSession && this.sessionStore
+        ? { session: { file: this.sessionStore.file, source: this.storedSession.source } }
+        : {}),
       ...(this.config.username ? { username: this.config.username } : {}),
       ...(valid && access.sub ? { signedInAs: access.sub } : {}),
       ...(valid ? { accessTokenExpires: iso(access.exp) } : {}),
@@ -673,30 +872,38 @@ export class GrimmoryClient {
    * other requests may be waiting for the same refresh.
    */
   private async refreshTokens(): Promise<void> {
-    if (this.refreshToken) {
-      const url = `${this.config.baseUrl}${API_BASE_PATH}/auth/refresh`;
-      logInfo('Refreshing tokens...');
+    if (this.storedSession) {
+      let outcome: 'renewed' | 'gone';
       try {
-        const response = await fetch(url, {
-          method: 'POST',
-          headers: this.headers({ 'Content-Type': 'application/json', Accept: 'application/json' }),
-          body: JSON.stringify({ refreshToken: this.refreshToken }),
-          signal: this.withTimeout(undefined),
-        });
-        if (response.ok) {
-          const data = (await response.json()) as AuthResponse;
-          if (data?.accessToken) {
-            this.accessToken = data.accessToken;
-            this.refreshToken = data.refreshToken ?? null;
-            this.lastAttempt = { what: 'refresh', at: Date.now(), ok: true };
-            logInfo('Tokens refreshed successfully');
-            return;
-          }
-        }
-        logInfo(`Token refresh failed (${response.status}), signing in again`);
-      } catch (err) {
-        logError(`Token refresh error: ${err instanceof Error ? err.message : String(err)}`);
+        outcome = await this.refreshStoredSession();
+      } catch (error) {
+        this.accessToken = null;
+        const message = error instanceof Error ? error.message : String(error);
+        this.lastAttempt = { what: 'refresh', at: Date.now(), ok: false, error: message };
+        logError(message);
+        throw error;
       }
+      if (outcome === 'renewed') {
+        this.lastAttempt = { what: 'refresh', at: Date.now(), ok: true };
+        return;
+      }
+      logInfo('The stored session is gone, signing in again');
+      this.storedSession = null;
+      this.activeMethod = null;
+      this.accessToken = null;
+      this.refreshToken = null;
+    }
+    if (this.refreshToken) {
+      logInfo('Refreshing tokens...');
+      const answer = await this.sendRefresh(this.refreshToken);
+      if (answer.success) {
+        this.accessToken = answer.data.accessToken;
+        this.refreshToken = answer.data.refreshToken;
+        this.lastAttempt = { what: 'refresh', at: Date.now(), ok: true };
+        logInfo('Tokens refreshed successfully');
+        return;
+      }
+      logInfo(`${answer.error}; signing in again`);
       this.refreshToken = null;
     }
 
@@ -775,7 +982,8 @@ export class GrimmoryClient {
       return { success: false, error: err.message, isError: true, kind: err.kind, ...(err.status ? { status: err.status } : {}) };
     }
     const name = err instanceof Error ? err.name : '';
-    const write = method !== 'GET';
+    // Signing in, renewing and signing out change no item the user could read again.
+    const write = method !== 'GET' && !path.startsWith('auth/');
     const unknownState = write
       ? ' Grimmory may already have applied the change: read the item again before retrying.'
       : '';

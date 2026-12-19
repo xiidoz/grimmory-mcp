@@ -15,8 +15,10 @@
 
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
@@ -46,6 +48,13 @@ const EXIT_LIMIT_MS = 5_000;
 const FLUSH_REQUESTS = 16;
 
 const USERNAME = 'smoke';
+/**
+ * The sessions of this run, so that no server under test reads those of whoever runs it: the servers keep them in
+ * session.json here, or in the image's /config, where this folder is mounted. The image's node user writes to it.
+ */
+const SESSION_DIR = mkdtempSync(join(tmpdir(), 'grimmory-mcp-smoke-'));
+chmodSync(SESSION_DIR, 0o777);
+const SESSION_FILE = join(SESSION_DIR, 'session.json');
 const PASSWORD = 'smoke-password';
 const LIBRARY_NAME = 'Smoke Test Library';
 const INITIALIZE = {
@@ -144,11 +153,14 @@ function excerpt(text) {
 // Fake Grimmory
 // ---------------------------------------------------------------------------
 
-/** A JWT whose exp claim lies `seconds` ahead: the server reads the token's expiry from it, with 30 s to spare. */
+/**
+ * A JWT whose exp claim lies `seconds` ahead: the server reads the token's expiry from it, with 30 s to spare. Its
+ * subject is the username, as in Grimmory's.
+ */
 function jwt(seconds) {
   const part = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
   const exp = Math.floor(Date.now() / 1000) + seconds;
-  return `${part({ alg: 'HS256', typ: 'JWT' })}.${part({ sub: '1', exp })}.smoke`;
+  return `${part({ alg: 'HS256', typ: 'JWT' })}.${part({ sub: USERNAME, exp })}.smoke`;
 }
 
 function sendJson(response, status, body) {
@@ -245,8 +257,11 @@ const RUN_ID = `${process.pid}-${randomBytes(4).toString('hex')}`;
 let containerCount = 0;
 
 class ServerProcess {
-  /** @param extraEnv further GRIMMORY_* settings for this server, such as GRIMMORY_MCP_READ_ONLY. */
-  constructor(fake, extraEnv = {}) {
+  /**
+   * @param extraEnv further GRIMMORY_* settings for this server, such as GRIMMORY_MCP_READ_ONLY.
+   * @param commandArgs a command, such as login, in place of serving MCP.
+   */
+  constructor(fake, extraEnv = {}, commandArgs = []) {
     const host = IMAGE && DOCKER_HOST ? DOCKER_HOST : '127.0.0.1';
     // The only GRIMMORY_* settings: those of this shell are gone (see the top), and GRIMMORY_MCP_READ_ONLY and the
     // like would change the tool list.
@@ -255,6 +270,7 @@ class ServerProcess {
       GRIMMORY_URL: `http://${host}:${fake.port}`,
       GRIMMORY_USERNAME: USERNAME,
       GRIMMORY_PASSWORD: PASSWORD,
+      ...(IMAGE ? {} : { GRIMMORY_MCP_SESSION_FILE: SESSION_FILE }),
       ...extraEnv,
     };
     // Named, so that it can be removed: killing the docker run client leaves the container running.
@@ -274,12 +290,15 @@ class ServerProcess {
             '-e',
             'GRIMMORY_PASSWORD',
             ...Object.keys(extraEnv).flatMap((name) => ['-e', name]),
+            '-v',
+            `${SESSION_DIR}:/config`,
             '--name',
             this.container,
             IMAGE,
+            ...commandArgs,
           ],
         ]
-      : [process.execPath, [SERVER_ENTRY]];
+      : [process.execPath, [SERVER_ENTRY, ...commandArgs]];
 
     this.child = spawn(command, args, { cwd: ROOT, env, stdio: 'pipe' });
     children.add(this.child);
@@ -770,6 +789,53 @@ async function checkWrongSettings() {
   );
 }
 
+/** login stores a session; a server without a password signs in with it; logout deletes it. */
+async function checkStoredSession() {
+  const fake = await startFake('accept');
+  const started = [];
+  const start = (command) => {
+    const server = new ServerProcess(fake, { GRIMMORY_USERNAME: '', GRIMMORY_PASSWORD: '' }, command);
+    started.push(server);
+    return server;
+  };
+  const run = async (command, input) => {
+    const server = start(command);
+    server.child.stdin.end(input);
+    const exit = await server.waitExit(REPLY_LIMIT_MS);
+    if (exit.code !== 0) throw new Error(`${command[0]} exited with ${describeExit(exit)}: ${excerpt(server.stderr)}`);
+    return server;
+  };
+  const logins = () => fake.requests.filter((r) => r.method === 'POST' && r.path === '/api/v1/auth/login').length;
+  const failedBefore = failed;
+  try {
+    await check('login, then a server without a password, then logout', async () => {
+      const login = await run(['login'], `${USERNAME}\n${PASSWORD}\n`);
+      if (!login.stdout.includes(`as ${USERNAME}`)) throw new Error(`login printed ${excerpt(login.stdout)}`);
+      if (!existsSync(SESSION_FILE)) throw new Error('login stored no session');
+
+      const server = start([]);
+      await server.request('initialize', INITIALIZE);
+      server.send({ jsonrpc: '2.0', method: 'notifications/initialized' });
+      const result = await server.request('tools/call', { name: 'grimmory_list_libraries', arguments: {} });
+      if (result.isError) throw new Error(`the tool failed: ${excerpt(result.content?.[0]?.text ?? '')}`);
+      if (logins() !== 1) throw new Error('the server signed in itself instead of using the stored session');
+      server.closeStdin();
+      await server.waitExit(EXIT_LIMIT_MS);
+
+      await run(['logout'], '');
+      if (existsSync(SESSION_FILE)) throw new Error('logout left the session');
+      return 'login stores the session; the server signs in with it; logout deletes it';
+    });
+  } finally {
+    for (const server of started) {
+      server.kill();
+      await server.closed;
+    }
+    await fake.close();
+    if (failed > failedBefore) for (const server of started) server.showStderr();
+  }
+}
+
 // ---------------------------------------------------------------------------
 
 const target = IMAGE
@@ -790,12 +856,14 @@ try {
   await checkLeavingDuringToolCall();
   await checkRefusedSignIn();
   await checkWrongSettings();
+  await checkStoredSession();
 } catch (error) {
   report('FAIL', 'smoke test', error instanceof Error ? (error.stack ?? error.message) : String(error));
   failed += 1;
 } finally {
   clearTimeout(overall);
   killAll();
+  rmSync(SESSION_DIR, { recursive: true, force: true });
 }
 console.log(failed > 0 ? `smoke: ${failed} of ${passed + failed} checks failed` : `smoke: all ${passed} checks passed`);
 process.exit(failed > 0 ? 1 : 0);

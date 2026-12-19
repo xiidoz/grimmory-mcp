@@ -1,5 +1,7 @@
 # Production image of the Grimmory MCP server. It speaks MCP over stdio, so run it with -i, never with -t:
 #   docker run -i --rm -e GRIMMORY_URL -e GRIMMORY_USERNAME -e GRIMMORY_PASSWORD grimmory-mcp
+# Its login command, in a terminal, keeps the session in a volume at /config instead of a password:
+#   docker run -it --rm -v grimmory-mcp:/config -e GRIMMORY_URL grimmory-mcp login
 # Every stage uses node:24-alpine, pinned to the digest of its multi-arch index, not of one platform's image.
 # No install scripts run: no production dependency has one, and fsevents, the only dependency with one, is an
 # optional macOS-only development dependency.
@@ -34,6 +36,10 @@ RUN apk add --no-cache tini \
     /usr/local/bin/yarn /usr/local/bin/yarnpkg /opt/yarn-v*
 
 ENV NODE_ENV=production
+# Where the login command keeps sessions. A new named volume mounted there takes over the folder's owner, the
+# node user, so that the server can write to it.
+ENV GRIMMORY_MCP_SESSION_FILE=/config/session.json
+RUN mkdir -m 700 /config && chown 1000:1000 /config
 WORKDIR /app
 
 # Owned by root, so the server cannot change its own code. package.json marks dist/ as ES modules.

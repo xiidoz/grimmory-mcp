@@ -24,6 +24,7 @@ import {
   fileMoves,
   movesNote,
   READ_ONLY,
+  readBookFirst,
   RETRY_NOTE,
   type ToolServer,
   unlistedMovesNote,
@@ -117,6 +118,8 @@ export function registerSidecarTools(server: ToolServer, client: GrimmoryClient,
       permission: 'canEditMetadata',
     },
     async (args, ctx) => {
+      const read = await readBookFirst(client, formatter, args.bookId, ctx.mcpReq.signal);
+      if (!read.ok) return read.response;
       const off = await sidecarsOff(ctx.mcpReq.signal);
       if (off) return formatter.formatError(off);
       const result = await client.post<{ message?: string }>(apiPath`books/${args.bookId}/sidecar/export`, {}, {
@@ -158,9 +161,9 @@ export function registerSidecarTools(server: ToolServer, client: GrimmoryClient,
       permission: 'canEditMetadata',
     },
     async (args, ctx) => {
-      const book = await client.get<Book>(apiPath`books/${args.bookId}`, undefined, { signal: ctx.mcpReq.signal });
-      if (!book.success) return failure(formatter, book, { notFound: `No book with ID ${args.bookId}` });
-      const before = { ...book.data, id: args.bookId };
+      const read = await readBookFirst(client, formatter, args.bookId, ctx.mcpReq.signal);
+      if (!read.ok) return read.response;
+      const before = read.book;
       const files = await checkFileSettings(client, ctx.mcpReq.signal, [before]);
       if (!files.ok) return formatter.formatError(files.refusal);
       const result = await client.post<{ message?: string }>(apiPath`books/${args.bookId}/sidecar/import`, {}, {

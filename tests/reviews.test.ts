@@ -117,11 +117,12 @@ describe("review writes", () => {
     expect(h.fake.single().path).toBe("/api/v1/reviews/9");
   });
 
-  it("grimmory_delete_all_book_reviews deletes a book's reviews", async () => {
+  it("grimmory_delete_all_book_reviews reads the book, then deletes its reviews", async () => {
+    h.fake.on("GET", "/api/v1/books/1", createBook());
     h.fake.on("DELETE", "/api/v1/reviews/book/1", () => empty(204));
 
     await h.call("grimmory_delete_all_book_reviews", { bookId: 1 });
 
-    expect(h.fake.single().path).toBe("/api/v1/reviews/book/1");
+    expect(h.fake.apiRequests.map((r) => `${r.method} ${r.path}`)).toEqual(["GET /api/v1/books/1", "DELETE /api/v1/reviews/book/1"]);
   });
 });

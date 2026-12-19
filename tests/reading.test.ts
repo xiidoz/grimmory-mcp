@@ -3,7 +3,7 @@
 // ============================================================================
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { apiError, createHarness, empty, type Harness } from "./helpers/fake-grimmory.js";
+import { createHarness, empty, type Harness } from "./helpers/fake-grimmory.js";
 import { createBook } from "./helpers/factories.js";
 import type { BookStatusUpdateResponse } from "../src/types.js";
 
@@ -18,7 +18,8 @@ afterEach(async () => {
 });
 
 describe("grimmory_update_read_status", () => {
-  it("posts bookIds and status to the bulk status route", async () => {
+  it("reads the book, then posts bookIds and status to the bulk status route", async () => {
+    h.fake.on("GET", "/api/v1/books/1", createBook());
     h.fake.on("POST", "/api/v1/books/status", [
       { bookId: 1, readStatus: "READ", readStatusModifiedTime: "2026-01-05T10:00:00Z", dateFinished: "2026-01-05T10:00:00Z" },
     ]);
@@ -26,9 +27,8 @@ describe("grimmory_update_read_status", () => {
     const result = await h.call("grimmory_update_read_status", { bookId: 1, status: "READ" });
 
     expect(result.isError).toBe(false);
-    const request = h.fake.single();
-    expect(request.method).toBe("POST");
-    expect(request.body).toEqual({ bookIds: [1], status: "READ" });
+    expect(h.fake.apiRequests.map((r) => `${r.method} ${r.path}`)).toEqual(["GET /api/v1/books/1", "POST /api/v1/books/status"]);
+    expect(h.fake.find("POST", "/api/v1/books/status")!.body).toEqual({ bookIds: [1], status: "READ" });
     expect(result.json<BookStatusUpdateResponse>().readStatus).toBe("READ");
   });
 
@@ -38,31 +38,23 @@ describe("grimmory_update_read_status", () => {
     expect(bad.text).toContain("UNSET");
     expect(h.fake.apiRequests).toHaveLength(0);
 
+    h.fake.on("GET", "/api/v1/books/1", createBook());
     h.fake.on("POST", "/api/v1/books/status", [{ bookId: 1, readStatus: "UNSET", readStatusModifiedTime: null, dateFinished: null }]);
     const unset = await h.call("grimmory_update_read_status", { bookId: 1, status: "UNSET" });
     expect(unset.isError).toBe(false);
   });
-
-  it("explains Grimmory's 400 for an unknown book", async () => {
-    h.fake.on("POST", "/api/v1/books/status", apiError(400, "d != java.lang.String"));
-
-    const result = await h.call("grimmory_update_read_status", { bookId: 99, status: "READ" });
-
-    expect(result.isError).toBe(true);
-    expect(result.text).toContain("most likely no book has ID 99");
-  });
 });
 
 describe("grimmory_update_rating", () => {
-  it("puts ids and rating to the personal-rating route", async () => {
+  it("reads the book, then puts ids and rating to the personal-rating route", async () => {
+    h.fake.on("GET", "/api/v1/books/1", createBook());
     h.fake.on("PUT", "/api/v1/books/personal-rating", [{ bookId: 1, personalRating: 8 }]);
 
     const result = await h.call("grimmory_update_rating", { bookId: 1, rating: 8 });
 
     expect(result.isError).toBe(false);
-    const request = h.fake.single();
-    expect(request.method).toBe("PUT");
-    expect(request.body).toEqual({ ids: [1], rating: 8 });
+    expect(h.fake.apiRequests.map((r) => `${r.method} ${r.path}`)).toEqual(["GET /api/v1/books/1", "PUT /api/v1/books/personal-rating"]);
+    expect(h.fake.find("PUT", "/api/v1/books/personal-rating")!.body).toEqual({ ids: [1], rating: 8 });
   });
 
   it("allows 1 to 10 and refuses everything else", async () => {

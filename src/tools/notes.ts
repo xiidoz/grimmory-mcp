@@ -11,7 +11,7 @@ import { apiPath } from '../services/grimmory-client.js';
 import type { ResponseFormatter } from '../services/response-formatter.js';
 import { CreateBookNoteInputSchema, DeleteNoteInputSchema, ListNotesInputSchema } from '../schemas/index.js';
 import type { Book, BookNote } from '../types.js';
-import { asArray, failure, READ_ONLY, RETRY_NOTE, type ToolServer, writeHints } from './common.js';
+import { asArray, failure, READ_ONLY, readBookFirst, RETRY_NOTE, type ToolServer, writeHints } from './common.js';
 
 /**
  * Register all note-related tools on the MCP server.
@@ -60,6 +60,8 @@ export function registerNotesTools(server: ToolServer, client: GrimmoryClient, f
       annotations: writeHints({ destructive: false, idempotent: false }),
     },
     async (args, ctx) => {
+      const read = await readBookFirst(client, formatter, args.bookId, ctx.mcpReq.signal);
+      if (!read.ok) return read.response;
       const body: { bookId: number; content: string; title?: string } = { bookId: args.bookId, content: args.content };
       if (args.title !== undefined) body.title = args.title;
       const result = await client.post<BookNote>('book-notes', body, { signal: ctx.mcpReq.signal });

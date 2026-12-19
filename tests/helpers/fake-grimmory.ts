@@ -12,6 +12,7 @@ import { GrimmoryClient } from "../../src/services/grimmory-client.js";
 import type { PageInfo, summariseBook } from "../../src/services/response-formatter.js";
 import { createGrimmoryServer } from "../../src/server.js";
 import { recordedAnswer } from "./recorded.js";
+import { confirmToken } from "./confirm-token.js";
 
 export const BASE_URL = "https://grimmory.example";
 
@@ -173,8 +174,14 @@ export interface Harness {
   mcp: Client;
   server: McpServer;
   call(name: string, args?: Record<string, unknown>, options?: { signal?: AbortSignal }): Promise<ToolResult>;
+  /**
+   * Calls a tool that answers with a preview first, then again with the preview's token, and gives the second answer.
+   * The requests of the first call are forgotten, so that tests see those of the change.
+   */
+  confirmed(name: string, args?: Record<string, unknown>): Promise<ToolResult>;
   close(): Promise<void>;
 }
+
 
 /**
  * Start the real server with a fake Grimmory behind it.
@@ -214,7 +221,7 @@ export async function createHarness(
   const mcp = new Client({ name: "test-client", version: "0.0.1" });
   await Promise.all([server.connect(serverTransport), mcp.connect(clientTransport)]);
 
-  return {
+  const harness: Harness = {
     fake,
     client,
     mcp,
@@ -229,10 +236,18 @@ export async function createHarness(
         json: <T>() => JSON.parse(text) as T,
       };
     },
+    async confirmed(name, args = {}) {
+      const preview = await harness.call(name, args);
+      const token = confirmToken(preview);
+      if (!token) throw new Error(`${name} answered without a preview: ${preview.text}`);
+      fake.requests.splice(0);
+      return harness.call(name, { ...args, confirm: token });
+    },
     async close() {
       await mcp.close();
       await server.close();
       vi.unstubAllGlobals();
     },
   };
+  return harness;
 }

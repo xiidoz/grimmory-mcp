@@ -80,6 +80,14 @@ export const ResponseFormatSchema = z
   .default('json')
   .describe('Output format: "json" (default, compact) or "markdown" (readable summary)');
 
+/** The token of a preview, which confirms the same call; see src/confirmation.ts. */
+const confirmField = z
+  .string()
+  .min(1, { error: 'confirm must be the token from the preview' })
+  .max(1000, { error: 'confirm must be the token from the preview' })
+  .optional()
+  .describe('The token from the preview that the first call answered with; give it, with the same arguments, to make the change');
+
 const pageField = z
   .number(typeError('page must be a whole number: 0 is the first page'))
   .int({ error: 'page must be a whole number: 0 is the first page' })
@@ -293,6 +301,7 @@ export const UnmatchAuthorsInputSchema = z
   .object({
     response_format: ResponseFormatSchema,
     authorIds: idArraySchema('authorIds', MAX_IDS_WRITE).describe(`IDs of the authors, at most ${MAX_IDS_WRITE}`),
+    confirm: confirmField,
   })
   .strict();
 
@@ -321,6 +330,7 @@ export const DeleteAuthorsInputSchema = z
   .object({
     response_format: ResponseFormatSchema,
     authorIds: idArraySchema('authorIds', MAX_IDS_WRITE).describe(`IDs of the authors, at most ${MAX_IDS_WRITE}`),
+    confirm: confirmField,
   })
   .strict();
 
@@ -330,6 +340,7 @@ export const AutoMatchAuthorsInputSchema = z
     authorIds: idArraySchema('authorIds', MAX_IDS_EXTERNAL_WRITE).describe(
       `IDs of the authors to match, at most ${MAX_IDS_EXTERNAL_WRITE}`,
     ),
+    confirm: confirmField,
   })
   .strict();
 
@@ -593,6 +604,7 @@ export const BulkEditMetadataInputSchema = z
     mergeGenres: z.boolean().default(false).describe('true adds the given genres and authors to the existing ones instead of replacing them'),
     mergeMoods: z.boolean().default(false).describe('true adds the given moods instead of replacing them'),
     mergeTags: z.boolean().default(false).describe('true adds the given tags instead of replacing them'),
+    confirm: confirmField,
   })
   .strict();
 
@@ -603,6 +615,7 @@ export const ToggleAllLocksInputSchema = z
     locked: z
       .boolean(requiredError('locked is required: true locks every field, false unlocks every field'))
       .describe('true locks every metadata field of the books, false unlocks them'),
+    confirm: confirmField,
   })
   .strict();
 
@@ -620,10 +633,11 @@ export const ToggleFieldLocksInputSchema = z
     locked: z
       .boolean(requiredError('locked is required: true locks the fields, false unlocks them'))
       .describe('true locks the fields, false unlocks them'),
+    confirm: confirmField,
   })
   .strict();
 
-export const RecalcMatchScoresInputSchema = z.object({ response_format: ResponseFormatSchema }).strict();
+export const RecalcMatchScoresInputSchema = z.object({ response_format: ResponseFormatSchema, confirm: confirmField }).strict();
 
 export const GetMetadataLockFieldsInputSchema = z.object({ response_format: ResponseFormatSchema }).strict();
 
@@ -656,6 +670,7 @@ export const ConsolidateMetadataInputSchema = z
           `Only for ${SPLIT_METADATA_TYPES.join(', ')}. Give either targetValue or targetValues`,
       ),
     valuesToMerge: metadataValues('valuesToMerge').describe('Values to replace with the target values; they disappear afterwards'),
+    confirm: confirmField,
   })
   .strict();
 
@@ -666,6 +681,7 @@ export const DeleteMetadataValuesInputSchema = z
       .enum(MERGE_METADATA_TYPES, enumMessage('metadataType', MERGE_METADATA_TYPES))
       .describe(`Kind of value: ${MERGE_METADATA_TYPES.join(', ')}`),
     valuesToDelete: metadataValues('valuesToDelete').describe('Values to remove from every book in every library'),
+    confirm: confirmField,
   })
   .strict();
 
@@ -693,5 +709,5 @@ export const GetSidecarContentInputSchema = GetBookInputSchema;
 export const GetSidecarStatusInputSchema = GetBookInputSchema;
 export const ExportSidecarInputSchema = GetBookInputSchema;
 export const ImportSidecarInputSchema = GetBookInputSchema;
-export const BulkExportSidecarInputSchema = GetLibraryInputSchema;
-export const BulkImportSidecarInputSchema = GetLibraryInputSchema;
+export const BulkExportSidecarInputSchema = GetLibraryInputSchema.extend({ confirm: confirmField });
+export const BulkImportSidecarInputSchema = BulkExportSidecarInputSchema;

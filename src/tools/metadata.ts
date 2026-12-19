@@ -4,7 +4,7 @@
 
 import type { ApiResponse, GrimmoryClient } from '../services/grimmory-client.js';
 import { apiPath } from '../services/grimmory-client.js';
-import type { ResponseFormatter } from '../services/response-formatter.js';
+import { bookTitle, type ResponseFormatter } from '../services/response-formatter.js';
 import { MAX_IDS_READ } from '../constants.js';
 import { LOCK_FIELD_ALIASES, LOCK_FIELDS, SPLIT_METADATA_TYPES } from '../enums.js';
 import {
@@ -38,10 +38,18 @@ import {
   asArray,
   AUTO_MOVE_NOTE,
   checkFileSettings,
+  CONFIRM_NOTE,
+  confirmAboveNote,
+  confirmation,
+  count,
+  countBooks,
   cutShortNote,
+  facetParam,
   failure,
   fileMoves,
+  isLarge,
   movesNote,
+  PREVIEW_MOVES_NOTE,
   READ_ONLY,
   READ_ONLY_EXTERNAL,
   RETRY_NOTE,
@@ -126,9 +134,8 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
     const ids = new Set<number>();
     let total = 0;
     for (const value of values) {
-      // Spring splits a lone list parameter at its commas ("Austen, Jane"), so a single facet is sent twice.
-      const facet = `${FACET_KEY[type]}:${value}`;
-      const page = await client.get<BrowsePage<Book>>('books/page', { page: 0, size: MAX_LISTED_BOOKS, facet: [facet, facet] }, { signal });
+      const facet = facetParam(`${FACET_KEY[type]}:${value}`);
+      const page = await client.get<BrowsePage<Book>>('books/page', { page: 0, size: MAX_LISTED_BOOKS, facet }, { signal });
       if (!page.success) return undefined;
       total += page.data?.page?.totalElements ?? 0;
       for (const book of asArray(page.data?.content)) {
@@ -138,6 +145,17 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
     const { books } = await readBooks([...ids], signal);
     return { books, total: Math.max(total, ids.size) };
   };
+  /** The books as a preview lists them. */
+  const bookItems = (books: readonly Book[]) => books.map((book) => `${book.id}: ${bookTitle(book)}`);
+  /** For a preview: each value with the number of books this account can see that have it. */
+  const valueItems = async (type: MergeMetadataType, values: readonly string[], signal: AbortSignal) => {
+    const counts = await mapWithLimit(values, 5, (value) => countBooks(client, signal, `${FACET_KEY[type]}:${value}`));
+    return values.map((value, index) => {
+      const n = counts[index];
+      return `"${value}": ${n === undefined ? 'the number of books could not be read' : count(n, 'book')}`;
+    });
+  };
+  const VALUE_ITEMS_NOTE = 'The numbers count the books this account can see.';
   const missingBooks = (missing: readonly number[]) =>
     formatter.formatError(
       `These book IDs do not exist or are not visible to this account: ${missing.join(', ')}. Nothing was changed.`,
@@ -322,7 +340,7 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
       description:
         'Set or clear the same metadata fields on several books (at most 50): authors, publisher, language, ' +
         'series name and total, published date, genres, moods, tags, age and content rating. ' +
-        `${LOCK_NOTE} ${FILE_NOTE} ${RETRY_NOTE}`,
+        `${LOCK_NOTE} ${FILE_NOTE} ${confirmAboveNote('books')} ${RETRY_NOTE}`,
       inputSchema: BulkEditMetadataInputSchema,
       annotations: writeHints({ destructive: true, idempotent: true }),
       permission: 'canBulkEditMetadata',
@@ -332,6 +350,8 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
       if (setFields.length === 0 && args.clear.length === 0) {
         return formatter.formatError('Give at least one field to set or one entry in clear.');
       }
+      const confirm = confirmation(formatter, 'grimmory_bulk_edit_metadata', args);
+      if (confirm.refusal) return confirm.refusal;
 
       // Read each book first: refuse IDs that are missing or not visible, and locked fields.
       const touched = [...new Set([...setFields, ...args.clear])];
@@ -351,6 +371,17 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
 
       const files = await checkFileSettings(client, ctx.mcpReq.signal, books);
       if (!files.ok) return formatter.formatError(files.refusal);
+      if (isLarge(books) && !confirm.confirmed) {
+        const changes = [
+          setFields.length > 0 ? `set ${setFields.join(', ')}` : undefined,
+          args.clear.length > 0 ? `clear ${args.clear.join(', ')}` : undefined,
+        ].filter(Boolean);
+        return confirm.preview({
+          change: `This would ${changes.join(' and ')} on ${count(books.length, 'book')}.`,
+          items: bookItems(books),
+          ...(files.autoMove ? { note: PREVIEW_MOVES_NOTE } : {}),
+        });
+      }
 
       const body: BulkMetadataUpdateRequest = { bookIds: args.bookIds };
       const target = body as unknown as Record<string, unknown>;
@@ -386,16 +417,24 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
       description:
         'Lock or unlock every metadata field of the given books (at most 50). Grimmory keeps locked fields when it ' +
         "fetches metadata from providers or imports a sidecar, and this server's edit tools refuse them. " +
-        `Books this account cannot see are refused. ${RETRY_NOTE}`,
+        `Books this account cannot see are refused. ${confirmAboveNote('books')} ${RETRY_NOTE}`,
       inputSchema: ToggleAllLocksInputSchema,
       annotations: writeHints({ destructive: false, idempotent: true }),
       permission: 'canBulkLockUnlockMetadata',
     },
     async (args, ctx) => {
+      const confirm = confirmation(formatter, 'grimmory_toggle_all_locks', args);
+      if (confirm.refusal) return confirm.refusal;
       // Grimmory skips unknown IDs without an error, so read each book first.
-      const { missing, failed } = await readBooks(args.bookIds, ctx.mcpReq.signal);
+      const { books, missing, failed } = await readBooks(args.bookIds, ctx.mcpReq.signal);
       if (failed) return failure(formatter, failed);
       if (missing.length > 0) return missingBooks(missing);
+      if (isLarge(books) && !confirm.confirmed) {
+        return confirm.preview({
+          change: `This would ${args.locked ? 'lock' : 'unlock'} every metadata field of ${count(books.length, 'book')}.`,
+          items: bookItems(books),
+        });
+      }
       const result = await client.put<BookMetadata[]>(
         'books/metadata/toggle-all-lock',
         { bookIds: args.bookIds, lock: args.locked ? 'LOCK' : 'UNLOCK' },
@@ -416,16 +455,24 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
     {
       description:
         'Lock or unlock chosen metadata fields of the given books (at most 50). grimmory_get_lock_fields lists ' +
-        `the field names. Books this account cannot see are refused. ${RETRY_NOTE}`,
+        `the field names. Books this account cannot see are refused. ${confirmAboveNote('books')} ${RETRY_NOTE}`,
       inputSchema: ToggleFieldLocksInputSchema,
       annotations: writeHints({ destructive: false, idempotent: true }),
       permission: 'canEditMetadata',
     },
     async (args, ctx) => {
+      const confirm = confirmation(formatter, 'grimmory_toggle_field_locks', args);
+      if (confirm.refusal) return confirm.refusal;
       // Grimmory skips unknown IDs without an error, so read each book first.
-      const { missing, failed } = await readBooks(args.bookIds, ctx.mcpReq.signal);
+      const { books, missing, failed } = await readBooks(args.bookIds, ctx.mcpReq.signal);
       if (failed) return failure(formatter, failed);
       if (missing.length > 0) return missingBooks(missing);
+      if (isLarge(books) && !confirm.confirmed) {
+        return confirm.preview({
+          change: `This would ${args.locked ? 'lock' : 'unlock'} ${args.fields.join(', ')} on ${count(books.length, 'book')}.`,
+          items: bookItems(books),
+        });
+      }
       const action = args.locked ? 'LOCK' : 'UNLOCK';
       const fieldActions = Object.fromEntries(args.fields.map((field) => [field, action]));
       const result = await client.put<void>(
@@ -448,12 +495,22 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
     {
       description:
         'Recalculate the metadata match score of every book in Grimmory (how complete each book\'s metadata is). ' +
-        'It walks the whole library and can take a while.',
+        `It walks the whole library and can take a while. ${CONFIRM_NOTE}`,
       inputSchema: RecalcMatchScoresInputSchema,
       annotations: writeHints({ destructive: false, idempotent: true }),
       permission: 'admin',
     },
-    async (_args, ctx) => {
+    async (args, ctx) => {
+      const confirm = confirmation(formatter, 'grimmory_recalculate_match_scores', args);
+      if (confirm.refusal) return confirm.refusal;
+      if (!confirm.confirmed) {
+        const books = await countBooks(client, ctx.mcpReq.signal);
+        return confirm.preview({
+          change:
+            'This would recalculate the match score of every book in Grimmory' +
+            `${books === undefined ? '' : ` (${count(books, 'book')})`}; it can take a while.`,
+        });
+      }
       const result = await client.post<void>('books/metadata/recalculate-match-scores', undefined, {
         signal: ctx.mcpReq.signal,
         timeoutMs: client.config.longTimeoutMs,
@@ -498,7 +555,7 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
         "book's author list, so a split author's first name may no longer be the book's first author; a book that " +
         'lists both a target and a merged author lists the target twice afterwards. Grimmory applies this to ' +
         `locked fields too. ${MANAGE_FILE_NOTE} With auto-move on, the answer lists the files of the books this ` +
-        `account can see that moved. ${RETRY_NOTE}`,
+        `account can see that moved. ${CONFIRM_NOTE} ${RETRY_NOTE}`,
       inputSchema: ConsolidateMetadataInputSchema,
       annotations: writeHints({ destructive: true, idempotent: true }),
       permission: 'canBulkEditMetadata',
@@ -519,8 +576,20 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
         );
       }
 
+      const confirm = confirmation(formatter, 'grimmory_consolidate_metadata', args);
+      if (confirm.refusal) return confirm.refusal;
+
       const files = await checkFileSettings(client, ctx.mcpReq.signal, 'any');
       if (!files.ok) return formatter.formatError(files.refusal);
+      if (!confirm.confirmed) {
+        return confirm.preview({
+          change:
+            `This would ${targets.length > 1 ? 'split' : 'merge'} ${andQuoted(args.valuesToMerge)} into ` +
+            `${andQuoted(targets)} (${args.metadataType}) on every book in every library, locked fields included.`,
+          items: await valueItems(args.metadataType, args.valuesToMerge, ctx.mcpReq.signal),
+          note: VALUE_ITEMS_NOTE + (files.autoMove ? ` ${PREVIEW_MOVES_NOTE}` : ''),
+        });
+      }
       // With auto-move on, read the books first that the change moves, to list their files afterwards.
       const listed = files.autoMove === false ? undefined : await booksWithValues(args.metadataType, args.valuesToMerge, ctx.mcpReq.signal);
 
@@ -564,14 +633,25 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
         'Delete metadata values from every book in every library, for example a tag or a genre nobody should have. ' +
         'This cannot be undone, and Grimmory applies it to locked fields too. Deleting a series also empties the ' +
         'series number and total of those books. To clear fields of chosen books, use grimmory_bulk_edit_metadata ' +
-        `instead. ${MANAGE_FILE_NOTE} ${RETRY_NOTE}`,
+        `instead. ${MANAGE_FILE_NOTE} ${CONFIRM_NOTE} ${RETRY_NOTE}`,
       inputSchema: DeleteMetadataValuesInputSchema,
       annotations: writeHints({ destructive: true, idempotent: true }),
       permission: 'canBulkEditMetadata',
     },
     async (args, ctx) => {
+      const confirm = confirmation(formatter, 'grimmory_delete_metadata_values', args);
+      if (confirm.refusal) return confirm.refusal;
       const files = await checkFileSettings(client, ctx.mcpReq.signal, 'any');
       if (!files.ok) return formatter.formatError(files.refusal);
+      if (!confirm.confirmed) {
+        return confirm.preview({
+          change:
+            `This would delete ${andQuoted(args.valuesToDelete)} (${args.metadataType}) from every book in every ` +
+            'library, locked fields included; this cannot be undone.',
+          items: await valueItems(args.metadataType, args.valuesToDelete, ctx.mcpReq.signal),
+          note: VALUE_ITEMS_NOTE + (files.autoMove ? ` ${PREVIEW_MOVES_NOTE}` : ''),
+        });
+      }
       const body: DeleteMetadataRequest = { metadataType: args.metadataType, valuesToDelete: args.valuesToDelete };
       const result = await client.post<void>('books/metadata/manage/delete', body, {
         signal: ctx.mcpReq.signal,

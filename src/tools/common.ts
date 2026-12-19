@@ -9,7 +9,8 @@ import type {
   ToolAnnotations,
   ToolCallback,
 } from '@modelcontextprotocol/server';
-import { READ_ONLY_ENV } from '../constants.js';
+import { checkToken, CONFIRM_ARGUMENT, issueToken } from '../confirmation.js';
+import { CONFIRM_ABOVE, CONFIRM_TTL_MS, READ_ONLY_ENV } from '../constants.js';
 import { allows, PERMISSION_LABELS, type Account, type Permission } from '../permissions.js';
 import {
   apiPath,
@@ -18,8 +19,8 @@ import {
   type GrimmoryClient,
   type SseResult,
 } from '../services/grimmory-client.js';
-import type { FormattedResponse, ResponseFormatter } from '../services/response-formatter.js';
-import type { AppSettingsSubset, Book, BookFile } from '../types.js';
+import type { FormattedResponse, ResponseFormat, ResponseFormatter } from '../services/response-formatter.js';
+import type { AppSettingsSubset, Book, BookFile, BrowsePage } from '../types.js';
 
 // ---------------------------------------------------------------------------
 // Turning tools off
@@ -174,6 +175,120 @@ export function writeHints(options: { destructive: boolean; idempotent: boolean;
 /** Appended to every write tool's description. */
 export const RETRY_NOTE =
   'If the call is cancelled or times out, Grimmory may already have applied the change: read the item again before retrying.';
+
+// ---------------------------------------------------------------------------
+// Confirming large writes
+// ---------------------------------------------------------------------------
+
+const TOKEN_MINUTES = CONFIRM_TTL_MS / 60_000;
+
+const confirmSteps = (the: string) =>
+  `${the} first call changes nothing: it answers with what would change and a token. Show that to the user, and only ` +
+  `once they agree make the same call again with the token as ${CONFIRM_ARGUMENT}, within ${TOKEN_MINUTES} minutes.`;
+
+/** The description sentence of a tool that always answers its first call with a preview. */
+export const CONFIRM_NOTE = confirmSteps('The');
+
+/** The description sentence of a tool that answers with a preview when it would change more than CONFIRM_ABOVE items. */
+export function confirmAboveNote(items: string): string {
+  return `With more than ${CONFIRM_ABOVE} ${items}, ${confirmSteps('the')}`;
+}
+
+/** A preview's note while Grimmory's "Auto-Move Files on Metadata Update" is on. */
+export const PREVIEW_MOVES_NOTE = 'Auto-move is on: Grimmory may then move and rename the files of these books.';
+
+/** Whether a write to this many items answers with a preview first. */
+export function isLarge(items: readonly unknown[]): boolean {
+  return items.length > CONFIRM_ABOVE;
+}
+
+/** What a preview shows. */
+export interface PreviewContent {
+  /** What the call would change, in one or two sentences. */
+  change: string;
+  /** The books, authors or values it would change. */
+  items?: string[];
+  note?: string;
+}
+
+export interface Confirmation {
+  /** Set when the call gives a token that does not confirm it: the tool answers with this and changes nothing. */
+  refusal?: FormattedResponse;
+  /** Whether a token confirms the call. */
+  confirmed: boolean;
+  /** The answer to a call that is not confirmed yet: what it would change, and the token that confirms it. */
+  preview(content: PreviewContent): FormattedResponse;
+}
+
+const AGAIN = `Make the call again without ${CONFIRM_ARGUMENT} for a new preview.`;
+const TOKEN_REFUSALS = {
+  invalid: `The ${CONFIRM_ARGUMENT} token was not issued by this server, or the server has restarted since; nothing was changed. ${AGAIN}`,
+  expired: `The ${CONFIRM_ARGUMENT} token has expired (a token is valid for ${TOKEN_MINUTES} minutes); nothing was changed. ${AGAIN}`,
+  'other-call': `The ${CONFIRM_ARGUMENT} token was issued for other arguments; nothing was changed. A token confirms only the exact call it was issued for. ${AGAIN}`,
+};
+
+/** Read the confirmation of a write that may answer with a preview first. */
+export function confirmation(
+  formatter: ResponseFormatter,
+  tool: string,
+  args: Record<string, unknown> & { confirm?: string; response_format?: ResponseFormat },
+): Confirmation {
+  const preview = (content: PreviewContent): FormattedResponse => {
+    const { token, expires } = issueToken(tool, args);
+    const until = new Date(expires).toISOString();
+    const next = `To make the change, call ${tool} again with the same arguments and ${CONFIRM_ARGUMENT} set to this token, before ${until}.`;
+    const summary = {
+      changed: false,
+      preview: content.change,
+      ...(content.items ? { items: content.items } : {}),
+      ...(content.note ? { note: content.note } : {}),
+      [CONFIRM_ARGUMENT]: token,
+      expires: until,
+      next,
+    };
+    return formatter.format(summary, args.response_format ?? 'json', {
+      markdown: () =>
+        [
+          `Nothing was changed yet. ${content.change}`,
+          content.items?.length ? content.items.map((item) => `- ${item}`).join('\n') : undefined,
+          content.note,
+          `To make the change, call ${tool} again with the same arguments and ${CONFIRM_ARGUMENT}: "${token}", before ${until}.`,
+        ]
+          .filter(Boolean)
+          .join('\n\n'),
+    });
+  };
+  if (args.confirm === undefined) return { confirmed: false, preview };
+  const check = checkToken(tool, args, args.confirm);
+  if (check === 'valid') return { confirmed: true, preview };
+  return { confirmed: false, refusal: formatter.formatError(TOKEN_REFUSALS[check]), preview };
+}
+
+/**
+ * The facet parameter of Grimmory's book list for one facet, such as "author:Austen, Jane". Spring splits a lone list
+ * parameter at its commas, so the facet is sent twice.
+ */
+export function facetParam(facet: string): string[] {
+  return [facet, facet];
+}
+
+/**
+ * How many books this account can see, in all or with one facet of Grimmory's book list, such as "library:3".
+ * Undefined when the list cannot be read.
+ */
+export async function countBooks(client: GrimmoryClient, signal: AbortSignal, facet?: string): Promise<number | undefined> {
+  const page = await client.get<BrowsePage<Book>>(
+    'books/page',
+    { page: 0, size: 1, facet: facet === undefined ? undefined : facetParam(facet) },
+    { signal },
+  );
+  return page.success ? page.data?.page?.totalElements : undefined;
+}
+
+/** "1 book", "3 books". */
+export function count(n: number, noun: string): string {
+  return `${n} ${noun}${n === 1 ? '' : 's'}`;
+}
 
 // ---------------------------------------------------------------------------
 // Results

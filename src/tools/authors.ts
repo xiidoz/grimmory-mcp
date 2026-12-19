@@ -26,8 +26,12 @@ import { mapWithLimit } from '../utils.js';
 import { sortParam } from './books.js';
 import {
   asArray,
+  confirmAboveNote,
+  confirmation,
+  count,
   cutShortNote,
   failure,
+  isLarge,
   READ_ONLY,
   READ_ONLY_EXTERNAL,
   RETRY_NOTE,
@@ -83,6 +87,8 @@ export function registerAuthorTools(server: ToolServer, client: GrimmoryClient, 
     );
   const authorNames = (authors: AuthorDetails[]) =>
     authors.map((author) => `${author.name ?? 'Unnamed'} (${author.id})`).join(', ');
+  /** The authors as a preview lists them. */
+  const authorItems = (authors: AuthorDetails[]) => authors.map((author) => `${author.id}: ${author.name ?? 'Unnamed'}`);
 
   // -- grimmory_list_authors ------------------------------------------------
 
@@ -297,12 +303,14 @@ export function registerAuthorTools(server: ToolServer, client: GrimmoryClient, 
       description:
         "Clear the description and ASIN of authors and delete their photos, whatever their source, for example " +
         'to undo a wrong match. This cannot be undone. Grimmory ignores locks here, so authors with a locked ' +
-        `description, ASIN or photo are refused. ${RETRY_NOTE}`,
+        `description, ASIN or photo are refused. ${confirmAboveNote('authors')} ${RETRY_NOTE}`,
       inputSchema: UnmatchAuthorsInputSchema,
       annotations: writeHints({ destructive: true, idempotent: true }),
       permission: 'canEditMetadata',
     },
     async (args, ctx) => {
+      const confirm = confirmation(formatter, 'grimmory_unmatch_authors', args);
+      if (confirm.refusal) return confirm.refusal;
       const { found, missing, failed } = await readAuthors(args.authorIds, ctx.mcpReq.signal);
       if (failed) return failure(formatter, failed);
       if (missing.length) return missingAuthors(missing);
@@ -319,6 +327,12 @@ export function registerAuthorTools(server: ToolServer, client: GrimmoryClient, 
           `These authors have locked fields that unmatching would clear: ${locked.join('; ')}. Nothing was changed. ` +
             'Unlock them in Grimmory first, or leave these authors out.',
         );
+      }
+      if (isLarge(found) && !confirm.confirmed) {
+        return confirm.preview({
+          change: `This would clear the description and ASIN and delete the photo of ${count(found.length, 'author')}; this cannot be undone.`,
+          items: authorItems(found),
+        });
       }
       const result = await client.post<void>('authors/unmatch', args.authorIds, { signal: ctx.mcpReq.signal });
       if (!result.success) return failure(formatter, result);
@@ -413,15 +427,23 @@ export function registerAuthorTools(server: ToolServer, client: GrimmoryClient, 
     {
       description:
         'Delete authors and remove them from every book they are linked to. This cannot be undone. ' +
-        RETRY_NOTE,
+        `${confirmAboveNote('authors')} ${RETRY_NOTE}`,
       inputSchema: DeleteAuthorsInputSchema,
       annotations: writeHints({ destructive: true, idempotent: true }),
       permission: 'canDeleteBook',
     },
     async (args, ctx) => {
+      const confirm = confirmation(formatter, 'grimmory_delete_authors', args);
+      if (confirm.refusal) return confirm.refusal;
       const { found, missing, failed } = await readAuthors(args.authorIds, ctx.mcpReq.signal);
       if (failed) return failure(formatter, failed);
       if (missing.length) return missingAuthors(missing);
+      if (isLarge(found) && !confirm.confirmed) {
+        return confirm.preview({
+          change: `This would delete ${count(found.length, 'author')} and remove them from every book they are linked to; this cannot be undone.`,
+          items: authorItems(found),
+        });
+      }
       const result = await client.delete<void>('authors', args.authorIds, { signal: ctx.mcpReq.signal });
       if (!result.success) {
         return failure(formatter, result, {
@@ -440,12 +462,25 @@ export function registerAuthorTools(server: ToolServer, client: GrimmoryClient, 
       description:
         'Match several authors with Audible data in one go: Grimmory searches each name (region "us") and takes ' +
         "the first result, replacing description, ASIN and photo unless locked. Reports which authors were " +
-        `matched and which were not. ${RETRY_NOTE}`,
+        `matched and which were not. ${confirmAboveNote('authors')} ${RETRY_NOTE}`,
       inputSchema: AutoMatchAuthorsInputSchema,
       annotations: writeHints({ destructive: true, idempotent: false, external: true }),
       permission: 'canEditMetadata',
     },
     async (args, ctx) => {
+      const confirm = confirmation(formatter, 'grimmory_auto_match_authors', args);
+      if (confirm.refusal) return confirm.refusal;
+      if (isLarge(args.authorIds) && !confirm.confirmed) {
+        const { found, missing, failed } = await readAuthors(args.authorIds, ctx.mcpReq.signal);
+        if (failed) return failure(formatter, failed);
+        return confirm.preview({
+          change:
+            `This would match ${count(found.length, 'author')} with their first Audible result, replacing ` +
+            'description, ASIN and photo unless they are locked.',
+          items: authorItems(found),
+          ...(missing.length ? { note: `These author IDs do not exist or are not visible to this account: ${missing.join(', ')}.` } : {}),
+        });
+      }
       // Grimmory matches one author after another with a short pause, so allow time per author.
       const timeoutMs = Math.min(MAX_TIMEOUT_MS, client.config.longTimeoutMs + args.authorIds.length * 3000);
       const result = await client.ssePost<AuthorSummary>('authors/auto-match', args.authorIds, {

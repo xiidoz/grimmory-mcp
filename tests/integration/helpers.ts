@@ -11,6 +11,7 @@ import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { expect, inject } from "vitest";
 import { createGrimmoryServer, GrimmoryClient } from "../../src/lib.js";
+import { confirmToken } from "../helpers/confirm-token.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
@@ -236,6 +237,8 @@ function connection(client: Client): Connection {
 export interface Accounts {
   /** Calls a tool as one of the seed's accounts, starting the server for that account on first use. */
   call(account: AccountName, name: string, args?: Record<string, unknown>): Promise<ToolResult>;
+  /** Calls a tool that answers with a preview first, then again with the preview's token: the second answer. */
+  confirmed(account: AccountName, name: string, args?: Record<string, unknown>): Promise<ToolResult>;
   /** The tools the server offers the account. */
   listTools(account: AccountName): Promise<string[]>;
   /** Calls a tool as the account through a server that offers every tool, also those whose permission it lacks. */
@@ -264,6 +267,12 @@ export function accounts(): Accounts {
     async call(account, name, args) {
       return (await connected(account)).call(name, args);
     },
+    async confirmed(account, name, args = {}) {
+      const preview = await this.call(account, name, args);
+      const token = confirmToken(preview);
+      if (!token) throw new Error(`${name} as ${account} answered without a preview: ${preview.text}`);
+      return this.call(account, name, { ...args, confirm: token });
+    },
     async listTools(account) {
       return (await connected(account)).listTools();
     },
@@ -277,7 +286,9 @@ export function accounts(): Accounts {
     },
     async expectWithheld(account, name, args, refusal = /with 403/) {
       expect(await this.listTools(account), `the tools offered to ${account}`).not.toContain(name);
-      const result = await this.callAnyway(account, name, args);
+      let result = await this.callAnyway(account, name, args);
+      const token = confirmToken(result);
+      if (token) result = await this.callAnyway(account, name, { ...args, confirm: token });
       expect(result.isError, `${name} as ${account}`).toBe(true);
       expect(result.text, `${name} as ${account}`).toMatch(refusal);
     },

@@ -357,18 +357,19 @@ describe("locks", () => {
 });
 
 describe("library-wide metadata tools", () => {
-  it("grimmory_recalculate_match_scores posts and accepts 204", async () => {
+  it("grimmory_recalculate_match_scores, once confirmed, posts and accepts 204", async () => {
     h.fake.on("POST", "/api/v1/books/metadata/recalculate-match-scores", () => empty(204));
 
-    const result = await h.call("grimmory_recalculate_match_scores", {});
+    const result = await h.confirmed("grimmory_recalculate_match_scores", {});
 
     expect(result.isError).toBe(false);
+    expect(h.fake.single().path).toBe("/api/v1/books/metadata/recalculate-match-scores");
   });
 
   it("grimmory_consolidate_metadata checks auto-move, then sends targetValues", async () => {
     h.fake.on("POST", "/api/v1/books/metadata/manage/consolidate", () => empty(204));
 
-    const result = await h.call("grimmory_consolidate_metadata", {
+    const result = await h.confirmed("grimmory_consolidate_metadata", {
       metadataType: "tags",
       targetValue: "Classic",
       valuesToMerge: ["classic", "classics"],
@@ -386,7 +387,7 @@ describe("library-wide metadata tools", () => {
   it("grimmory_consolidate_metadata splits an author into several", async () => {
     h.fake.on("POST", "/api/v1/books/metadata/manage/consolidate", () => empty(204));
 
-    const result = await h.call("grimmory_consolidate_metadata", {
+    const result = await h.confirmed("grimmory_consolidate_metadata", {
       metadataType: "authors",
       targetValues: ["Robert Louis Stevenson", "Lloyd Osbourne", "Lloyd Osbourne"],
       valuesToMerge: ["Robert Louis Stevenson & Lloyd Osbourne"],
@@ -440,7 +441,7 @@ describe("library-wide metadata tools", () => {
     );
     h.fake.on("POST", "/api/v1/books/metadata/manage/consolidate", () => empty(204));
 
-    const result = await h.call("grimmory_consolidate_metadata", {
+    const result = await h.confirmed("grimmory_consolidate_metadata", {
       metadataType: "authors",
       targetValues: ["Robert Louis Stevenson", "Lloyd Osbourne"],
       valuesToMerge: ["Stevenson, Robert Louis & Lloyd Osbourne"],
@@ -469,7 +470,7 @@ describe("library-wide metadata tools", () => {
   it("grimmory_delete_metadata_values sends valuesToDelete and never selectAll", async () => {
     h.fake.on("POST", "/api/v1/books/metadata/manage/delete", () => empty(204));
 
-    await h.call("grimmory_delete_metadata_values", { metadataType: "moods", valuesToDelete: ["gloomy"] });
+    await h.confirmed("grimmory_delete_metadata_values", { metadataType: "moods", valuesToDelete: ["gloomy"] });
 
     expect(h.fake.find("POST", "/api/v1/books/metadata/manage/delete")!.body).toEqual({
       metadataType: "moods",
@@ -481,7 +482,7 @@ describe("library-wide metadata tools", () => {
     h.fake.on("GET", "/api/v1/settings", settings(true));
     h.fake.on("POST", "/api/v1/books/metadata/manage/delete", () => empty(204));
 
-    const result = await h.call("grimmory_delete_metadata_values", { metadataType: "moods", valuesToDelete: ["gloomy"] });
+    const result = await h.confirmed("grimmory_delete_metadata_values", { metadataType: "moods", valuesToDelete: ["gloomy"] });
 
     expect(result.isError).toBe(false);
     expect(h.fake.find("POST", "/api/v1/books/metadata/manage/delete")).toBeDefined();
@@ -491,7 +492,7 @@ describe("library-wide metadata tools", () => {
   it("grimmory_consolidate_metadata adds no note about files while auto-move is off", async () => {
     h.fake.on("POST", "/api/v1/books/metadata/manage/consolidate", () => empty(204));
 
-    const result = await h.call("grimmory_consolidate_metadata", { metadataType: "tags", targetValue: "Classic", valuesToMerge: ["classics"] });
+    const result = await h.confirmed("grimmory_consolidate_metadata", { metadataType: "tags", targetValue: "Classic", valuesToMerge: ["classics"] });
 
     expect(result.text).toBe('Merged "classics" into "Classic" (tags).');
   });

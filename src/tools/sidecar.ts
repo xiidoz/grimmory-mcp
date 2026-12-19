@@ -20,9 +20,14 @@ import type { AppSettingsSubset, Book, Library, SidecarMetadata } from '../types
 import {
   AUTO_MOVE_NOTE,
   checkFileSettings,
+  CONFIRM_NOTE,
+  confirmation,
+  count,
+  countBooks,
   failure,
   fileMoves,
   movesNote,
+  PREVIEW_MOVES_NOTE,
   READ_ONLY,
   readBookFirst,
   RETRY_NOTE,
@@ -51,6 +56,12 @@ export function registerSidecarTools(server: ToolServer, client: GrimmoryClient,
         forbidden: `Library ${libraryId} is not assigned to this account`,
       }),
     };
+  };
+
+  /** "Reading" (13 books), for a preview. */
+  const libraryWithCount = async (libraryId: number, name: string, signal: AbortSignal) => {
+    const books = await countBooks(client, signal, `library:${libraryId}`);
+    return `"${name}"${books === undefined ? '' : ` (${count(books, 'book')})`}`;
   };
 
   /**
@@ -185,16 +196,24 @@ export function registerSidecarTools(server: ToolServer, client: GrimmoryClient,
     {
       description:
         'Write the sidecar file of every book in a library, replacing the files that are there. Refused while ' +
-        `sidecar files are turned off in Grimmory. ${RETRY_NOTE}`,
+        `sidecar files are turned off in Grimmory. ${CONFIRM_NOTE} ${RETRY_NOTE}`,
       inputSchema: BulkExportSidecarInputSchema,
       annotations: writeHints({ destructive: true, idempotent: true }),
       permission: 'canEditMetadata',
     },
     async (args, ctx) => {
+      const confirm = confirmation(formatter, 'grimmory_bulk_export_sidecar', args);
+      if (confirm.refusal) return confirm.refusal;
       const library = await checkLibrary(args.libraryId, ctx.mcpReq.signal);
       if (!library.ok) return library.response;
       const off = await sidecarsOff(ctx.mcpReq.signal);
       if (off) return formatter.formatError(off);
+      if (!confirm.confirmed) {
+        const which = await libraryWithCount(args.libraryId, library.name, ctx.mcpReq.signal);
+        return confirm.preview({
+          change: `This would write the sidecar file of every book in ${which}, replacing the files that are there.`,
+        });
+      }
       const result = await client.post<{ message?: string; exported?: number }>(
         apiPath`libraries/${args.libraryId}/sidecar/export-all`,
         {},
@@ -220,13 +239,15 @@ export function registerSidecarTools(server: ToolServer, client: GrimmoryClient,
         'Read the sidecar file of every book in a library into Grimmory, replacing their metadata. Runs as one long ' +
         'job in Grimmory, which goes on even if this call is cancelled. Depending on its settings, Grimmory then ' +
         `writes the metadata into the book files. ${AUTO_MOVE_NOTE} Refused for a library with comics while "Write ` +
-        `Metadata to CBX" is on: Grimmory would convert files and could replace other files. ` +
+        `Metadata to CBX" is on: Grimmory would convert files and could replace other files. ${CONFIRM_NOTE} ` +
         RETRY_NOTE,
       inputSchema: BulkImportSidecarInputSchema,
       annotations: writeHints({ destructive: true, idempotent: true }),
       permission: 'canEditMetadata',
     },
     async (args, ctx) => {
+      const confirm = confirmation(formatter, 'grimmory_bulk_import_sidecar', args);
+      if (confirm.refusal) return confirm.refusal;
       const library = await checkLibrary(args.libraryId, ctx.mcpReq.signal);
       if (!library.ok) return library.response;
       // The counts do not tell .cbz files from .cbr and .cb7 ones, so any comic counts.
@@ -236,6 +257,13 @@ export function registerSidecarTools(server: ToolServer, client: GrimmoryClient,
       const comics = !counts.success || (counts.data?.CBX ?? 0) > 0;
       const files = await checkFileSettings(client, ctx.mcpReq.signal, comics ? 'any' : []);
       if (!files.ok) return formatter.formatError(files.refusal);
+      if (!confirm.confirmed) {
+        const which = await libraryWithCount(args.libraryId, library.name, ctx.mcpReq.signal);
+        return confirm.preview({
+          change: `This would read the sidecar file of every book in ${which} into Grimmory, replacing their metadata.`,
+          ...(files.autoMove ? { note: PREVIEW_MOVES_NOTE } : {}),
+        });
+      }
       const result = await client.post<{ message?: string; imported?: number }>(
         apiPath`libraries/${args.libraryId}/sidecar/import-all`,
         {},

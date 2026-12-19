@@ -43,6 +43,11 @@ export const MAX_IDS_EXTERNAL_WRITE = 25;
 /** Loops the MCP server runs itself, one request per item */
 export const MAX_ITEMS_LOOP = 10;
 
+/** Writes to more books or authors than this answer first with a preview and a token; see src/confirmation.ts. */
+export const CONFIRM_ABOVE = 10;
+/** How long such a token is valid. */
+export const CONFIRM_TTL_MS = 10 * 60_000;
+
 /** Grimmory caches recommendations with the first limit asked for, so always ask for the maximum */
 export const RECOMMENDATION_LIMIT = 25;
 

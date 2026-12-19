@@ -1,0 +1,74 @@
+// ============================================================================
+// Grimmory MCP Server — File Tools
+// ============================================================================
+
+import type { GrimmoryClient } from '../services/grimmory-client.js';
+import { bookTitle, type FilePreview, type ResponseFormatter } from '../services/response-formatter.js';
+import { PreviewFileMovesInputSchema } from '../schemas/index.js';
+import { changedMetadata, effectivePattern, pathsInCommon, planBookMoves } from '../naming-pattern.js';
+import type { AppSettingsSubset, Library } from '../types.js';
+import { asArray, failure, Progress, READ_ONLY, readBooks, type ToolServer } from './common.js';
+
+/**
+ * Register the tools about book files on the MCP server.
+ */
+export function registerFileTools(server: ToolServer, client: GrimmoryClient, formatter: ResponseFormatter): void {
+  // -- grimmory_preview_file_moves -------------------------------------------
+
+  server.registerTool(
+    'grimmory_preview_file_moves',
+    {
+      title: 'Preview file moves',
+      description:
+        'Show where Grimmory would move and rename the files of books (at most 50) after a metadata change, ' +
+        'without changing anything. With "Auto-Move Files on Metadata Update" on, Grimmory moves a book\'s files ' +
+        "to its library's naming pattern after every metadata change, replacing any file already at the new path. " +
+        'Give the values a change would set in metadata and the fields it would empty in clear, as ' +
+        'grimmory_update_book_metadata takes them; with neither, it shows where the files go at the next metadata ' +
+        'change. It names books of this call whose files would end up at one path; files of other books are not ' +
+        'checked. Patterns with parts this server cannot resolve as Grimmory would, and books kept as a folder, ' +
+        'are reported as not predicted.',
+      inputSchema: PreviewFileMovesInputSchema,
+      annotations: READ_ONLY,
+    },
+    async (args, ctx) => {
+      const signal = ctx.mcpReq.signal;
+      const both = args.clear.filter((field) => field in args.metadata);
+      if (both.length > 0) {
+        return formatter.formatError(`Give each field in metadata or in clear, not both: ${both.join(', ')}.`);
+      }
+
+      const progress = new Progress(ctx, args.bookIds.length + 2);
+      // The settings response holds secrets for admins: only the naming pattern and the auto-move flag are read.
+      const settings = await client.get<AppSettingsSubset>('settings', undefined, { signal });
+      if (!settings.success) return failure(formatter, settings);
+      const libraries = await client.get<Library[]>('libraries', undefined, { signal });
+      if (!libraries.success) return failure(formatter, libraries);
+      progress.step('Read the naming patterns');
+      const { books, missing, failed } = await readBooks(client, args.bookIds, signal, progress);
+      if (failed) return failure(formatter, failed);
+
+      const move = settings.data?.metadataPersistenceSettings?.moveFilesToLibraryPattern;
+      const patterns = new Map(asArray(libraries.data).map((library) => [library.id, library.fileNamingPattern]));
+      const preview: FilePreview = {
+        autoMove: typeof move === 'boolean' ? move : undefined,
+        books: books.map((book) => {
+          const { pattern, source } = effectivePattern(patterns.get(book.libraryId), settings.data?.uploadPattern);
+          const plan = planBookMoves(book, changedMetadata(book.metadata, args.metadata, args.clear), pattern);
+          return { bookId: book.id!, title: bookTitle(book), libraryId: book.libraryId, pattern, patternSource: source, ...plan };
+        }),
+        missing,
+        sharedPaths: [],
+      };
+      preview.sharedPaths = pathsInCommon(
+        preview.books.flatMap((book) =>
+          book.ok && book.libraryId !== undefined
+            ? book.files.map((file) => ({ bookId: book.bookId, libraryId: book.libraryId!, path: file.to }))
+            : [],
+        ),
+      );
+      progress.step('Resolved the paths');
+      return formatter.formatFilePreview(preview, args.response_format);
+    },
+  );
+}

@@ -1,0 +1,1086 @@
+[
+  {
+    "name": "subtitle",
+    "pattern": "{title} - {subtitle}",
+    "metadata": {
+      "title": "T1",
+      "authors": [
+        "Sun Tzu"
+      ],
+      "subtitle": "Sub One"
+    },
+    "file": "Base.pdf",
+    "path": "T1 - Sub One.pdf"
+  },
+  {
+    "name": "language publisher isbn13",
+    "pattern": "{language}/{publisher}/{isbn}",
+    "metadata": {
+      "title": "T2",
+      "authors": [
+        "Sun Tzu"
+      ],
+      "language": "en",
+      "publisher": "Penguin",
+      "isbn13": "9780141439518",
+      "isbn10": "0141439513"
+    },
+    "file": "Base.pdf",
+    "path": "en/Penguin/9780141439518.pdf"
+  },
+  {
+    "name": "isbn10 only",
+    "pattern": "{isbn} {title}",
+    "metadata": {
+      "title": "T3",
+      "authors": [
+        "Sun Tzu"
+      ],
+      "isbn10": "0141439513"
+    },
+    "file": "Base.pdf",
+    "path": "0141439513 T3.pdf"
+  },
+  {
+    "name": "year early",
+    "pattern": "{year} {title}",
+    "metadata": {
+      "title": "T4",
+      "authors": [
+        "Sun Tzu"
+      ],
+      "publishedDate": "0999-03-01"
+    },
+    "file": "Base.pdf",
+    "path": "999 T4.pdf"
+  },
+  {
+    "name": "current filename",
+    "pattern": "{currentFilename}",
+    "metadata": {
+      "title": "T5",
+      "authors": [
+        "Sun Tzu"
+      ]
+    },
+    "file": "999 T4.pdf",
+    "path": "999 T4.pdf"
+  },
+  {
+    "name": "extension placeholder",
+    "pattern": "{title}.{extension}",
+    "metadata": {
+      "title": "T6",
+      "authors": [
+        "Sun Tzu"
+      ]
+    },
+    "file": "Base.pdf",
+    "path": "T6.pdf"
+  },
+  {
+    "name": "title first sort",
+    "pattern": "{title:first} - {title:sort}",
+    "metadata": {
+      "title": "Alpha Beta Gamma",
+      "authors": [
+        "Sun Tzu"
+      ]
+    },
+    "file": "Base.pdf",
+    "path": "Alpha Beta Gamma - Gamma, Alpha Beta.pdf"
+  },
+  {
+    "name": "series initial",
+    "pattern": "{series:initial}/{title}",
+    "metadata": {
+      "title": "T9",
+      "authors": [
+        "Sun Tzu"
+      ],
+      "seriesName": "zeta series"
+    },
+    "file": "Base.pdf",
+    "path": "Z/T9.pdf"
+  },
+  {
+    "name": "authors initial upper",
+    "pattern": "{authors:initial} {authors:upper}",
+    "metadata": {
+      "title": "T10",
+      "authors": [
+        "ursula Le Guin",
+        "Mary Shelley"
+      ]
+    },
+    "file": "Base.pdf",
+    "path": "G URSULA LE GUIN, MARY SHELLEY.pdf"
+  },
+  {
+    "name": "sort one word",
+    "pattern": "{authors:sort} {title}",
+    "metadata": {
+      "title": "T11",
+      "authors": [
+        "Plato"
+      ]
+    },
+    "file": "Base.pdf",
+    "path": "Plato T11.pdf"
+  },
+  {
+    "name": "sort hyphen",
+    "pattern": "{authors:sort} {title}",
+    "metadata": {
+      "title": "T12",
+      "authors": [
+        "Jean-Jacques Rousseau"
+      ]
+    },
+    "file": "Base.pdf",
+    "path": "Rousseau, Jean-Jacques T12.pdf"
+  },
+  {
+    "name": "sort initials",
+    "pattern": "{authors:sort} {title}",
+    "metadata": {
+      "title": "T13",
+      "authors": [
+        "J. R. R. Tolkien"
+      ]
+    },
+    "file": "Base.pdf",
+    "path": "Tolkien, J. R. R. T13.pdf"
+  },
+  {
+    "name": "sort particle",
+    "pattern": "{authors:sort} {title}",
+    "metadata": {
+      "title": "T14",
+      "authors": [
+        "Ursula K. Le Guin"
+      ]
+    },
+    "file": "Base.pdf",
+    "path": "Guin, Ursula K. Le T14.pdf"
+  },
+  {
+    "name": "sort already sorted",
+    "pattern": "{authors:sort} {title}",
+    "metadata": {
+      "title": "T15",
+      "authors": [
+        "Doyle, Arthur Conan"
+      ]
+    },
+    "file": "Base.pdf",
+    "path": "Doyle T15.pdf"
+  },
+  {
+    "name": "three authors",
+    "pattern": "{authors}",
+    "metadata": {
+      "title": "T16",
+      "authors": [
+        "A One",
+        "B Two",
+        "C Three"
+      ]
+    },
+    "file": "Base.pdf",
+    "path": "A One, B Two, C Three.pdf"
+  },
+  {
+    "name": "initial accent",
+    "pattern": "{title:initial}/{title}",
+    "metadata": {
+      "title": "élan vital",
+      "authors": [
+        "Sun Tzu"
+      ]
+    },
+    "file": "Base.pdf",
+    "path": "É/élan vital.pdf"
+  },
+  {
+    "name": "initial digit",
+    "pattern": "{title:initial}/{title}",
+    "metadata": {
+      "title": "1984 again",
+      "authors": [
+        "Sun Tzu"
+      ]
+    },
+    "file": "Base.pdf",
+    "path": "1/1984 again.pdf"
+  },
+  {
+    "name": "initial quote",
+    "pattern": "{title:initial}/{title}",
+    "metadata": {
+      "title": "'Salem's Lot",
+      "authors": [
+        "Sun Tzu"
+      ]
+    },
+    "file": "Base.pdf",
+    "path": "'/'Salem's Lot.pdf"
+  },
+  {
+    "name": "upper sharp s",
+    "pattern": "{title:upper}",
+    "metadata": {
+      "title": "Straße",
+      "authors": [
+        "Sun Tzu"
+      ]
+    },
+    "file": "Base.pdf",
+    "path": "STRASSE.pdf"
+  },
+  {
+    "name": "many authors",
+    "pattern": "{authors}/{title}",
+    "metadata": {
+      "title": "T17",
+      "authors": [
+        "Author Number 01 Longname",
+        "Author Number 02 Longname",
+        "Author Number 03 Longname",
+        "Author Number 04 Longname",
+        "Author Number 05 Longname",
+        "Author Number 06 Longname",
+        "Author Number 07 Longname",
+        "Author Number 08 Longname",
+        "Author Number 09 Longname",
+        "Author Number 10 Longname",
+        "Author Number 11 Longname",
+        "Author Number 12 Longname"
+      ]
+    },
+    "file": "Base.pdf",
+    "path": "Author Number 01 Longname, Author Number 02 Longname, Author Number 03 Longname, Author Number 04 Longname, Author Number 05 Longname, Author Number 06 Longname et al/T17.pdf"
+  },
+  {
+    "name": "long ascii",
+    "pattern": "{title}",
+    "metadata": {
+      "title": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "authors": [
+        "Sun Tzu"
+      ]
+    },
+    "file": "Base.pdf",
+    "path": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA.pdf"
+  },
+  {
+    "name": "long words",
+    "pattern": "{title}",
+    "metadata": {
+      "title": "word0 word1 word2 word3 word4 word5 word6 word7 word8 word9 word10 word11 word12 word13 word14 word15 word16 word17 word18 word19 word20 word21 word22 word23 word24 word25 word26 word27 word28 word29 word30 word31 word32 word33 word34 word35 word36 word37 word38 word39 word40 word41 word42 word43 word44 word45 word46 word47 word48 word49",
+      "authors": [
+        "Sun Tzu"
+      ]
+    },
+    "file": "Base.pdf",
+    "path": "word0 word1 word2 word3 word4 word5 word6 word7 word8 word9 word10 word11 word12 word13 word14 word15 word16 word17 word18 word19 word20 word21 word22 word23 word24 word25 word26 word27 word28 word29 .pdf"
+  },
+  {
+    "name": "long file name",
+    "pattern": "{title} - {subtitle} - {publisher}",
+    "metadata": {
+      "title": "TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT",
+      "authors": [
+        "Sun Tzu"
+      ],
+      "subtitle": "SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS",
+      "publisher": "PPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPP"
+    },
+    "file": "Base.pdf",
+    "path": "TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT - SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS.pdf"
+  },
+  {
+    "name": "long folder",
+    "pattern": "{series}/{title}",
+    "metadata": {
+      "title": "T18",
+      "authors": [
+        "Sun Tzu"
+      ],
+      "seriesName": "SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS"
+    },
+    "file": "Base.pdf",
+    "path": "SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS/T18.pdf"
+  },
+  {
+    "name": "tab",
+    "pattern": "{title}",
+    "metadata": {
+      "title": "Tab\there",
+      "authors": [
+        "Sun Tzu"
+      ]
+    },
+    "file": "Base.pdf",
+    "path": "Tabhere.pdf"
+  },
+  {
+    "name": "dots",
+    "pattern": "{title}",
+    "metadata": {
+      "title": ".Hidden.",
+      "authors": [
+        "Sun Tzu"
+      ]
+    },
+    "file": "Tabhere.pdf",
+    "path": "Tabhere.pdf"
+  },
+  {
+    "name": "emoji",
+    "pattern": "{title}",
+    "metadata": {
+      "title": "📚 Books",
+      "authors": [
+        "Sun Tzu"
+      ]
+    },
+    "file": "Base.pdf",
+    "path": "📚 Books.pdf"
+  },
+  {
+    "name": "decomposed",
+    "pattern": "{title}",
+    "metadata": {
+      "title": "Cafe\u0301 decomposed",
+      "authors": [
+        "Sun Tzu"
+      ]
+    },
+    "file": "Base.pdf",
+    "path": "Cafe\u0301 decomposed.pdf"
+  },
+  {
+    "name": "pattern literal invalid",
+    "pattern": "{title}?x:y",
+    "metadata": {
+      "title": "T19",
+      "authors": [
+        "Sun Tzu"
+      ]
+    },
+    "file": "Base.pdf",
+    "path": "T19?x:y.pdf"
+  },
+  {
+    "name": "literal block",
+    "pattern": "<abc>{title}",
+    "metadata": {
+      "title": "T20",
+      "authors": [
+        "Sun Tzu"
+      ]
+    },
+    "file": "Base.pdf",
+    "path": "abcT20.pdf"
+  },
+  {
+    "name": "block partly missing",
+    "pattern": "<{series} #{seriesIndex}/>{title}",
+    "metadata": {
+      "title": "T21",
+      "authors": [
+        "Sun Tzu"
+      ],
+      "seriesName": "Only Series"
+    },
+    "file": "Base.pdf",
+    "path": "T21.pdf"
+  },
+  {
+    "name": "else modifier",
+    "pattern": "<{series}|{authors:first}>/{title}",
+    "metadata": {
+      "title": "T22",
+      "authors": [
+        "First Author",
+        "Second Author"
+      ]
+    },
+    "file": "Base.pdf",
+    "path": "First Author/T22.pdf"
+  },
+  {
+    "name": "else both missing",
+    "pattern": "<{series}|{publisher}>/{title}",
+    "metadata": {
+      "title": "T23",
+      "authors": [
+        "Sun Tzu"
+      ]
+    },
+    "file": "Base.pdf",
+    "path": "T23.pdf"
+  },
+  {
+    "name": "pipe outside",
+    "pattern": "{title}|x",
+    "metadata": {
+      "title": "T24",
+      "authors": [
+        "Sun Tzu"
+      ]
+    },
+    "file": "Base.pdf",
+    "path": "T24|x.pdf"
+  },
+  {
+    "name": "separator without value",
+    "pattern": "{series} - {title}",
+    "metadata": {
+      "title": "T25",
+      "authors": [
+        "Sun Tzu"
+      ]
+    },
+    "file": "Base.pdf",
+    "path": " - T25.pdf"
+  },
+  {
+    "name": "trailing space",
+    "pattern": "{title} ",
+    "metadata": {
+      "title": "T26",
+      "authors": [
+        "Sun Tzu"
+      ]
+    },
+    "file": "Base.pdf",
+    "path": "T26 .pdf"
+  },
+  {
+    "name": "backslash",
+    "pattern": "{authors}\\{title}",
+    "metadata": {
+      "title": "T27",
+      "authors": [
+        "Sun Tzu"
+      ]
+    },
+    "file": "Base.pdf",
+    "path": "Sun Tzu\\T27.pdf"
+  },
+  {
+    "name": "index 0",
+    "pattern": "{seriesIndex} {title}",
+    "metadata": {
+      "title": "T29",
+      "authors": [
+        "Sun Tzu"
+      ],
+      "seriesName": "S",
+      "seriesNumber": 0
+    },
+    "file": "Base.pdf",
+    "path": "00 T29.pdf"
+  },
+  {
+    "name": "index 100",
+    "pattern": "{seriesIndex} {title}",
+    "metadata": {
+      "title": "T30",
+      "authors": [
+        "Sun Tzu"
+      ],
+      "seriesName": "S",
+      "seriesNumber": 100
+    },
+    "file": "Base.pdf",
+    "path": "100 T30.pdf"
+  },
+  {
+    "name": "index 2.25",
+    "pattern": "{seriesIndex} {title}",
+    "metadata": {
+      "title": "T31",
+      "authors": [
+        "Sun Tzu"
+      ],
+      "seriesName": "S",
+      "seriesNumber": 2.25
+    },
+    "file": "Base.pdf",
+    "path": "02.25 T31.pdf"
+  },
+  {
+    "name": "index 10.5",
+    "pattern": "{seriesIndex} {title}",
+    "metadata": {
+      "title": "T32",
+      "authors": [
+        "Sun Tzu"
+      ],
+      "seriesName": "S",
+      "seriesNumber": 10.5
+    },
+    "file": "Base.pdf",
+    "path": "10.5 T32.pdf"
+  },
+  {
+    "name": "index without series",
+    "pattern": "<{seriesIndex} >{title}",
+    "metadata": {
+      "title": "T33",
+      "authors": [
+        "Sun Tzu"
+      ],
+      "seriesNumber": 4
+    },
+    "file": "Base.pdf",
+    "path": "04 T33.pdf"
+  },
+  {
+    "name": "slash in value",
+    "pattern": "{authors}/{title}",
+    "metadata": {
+      "title": "T34",
+      "authors": [
+        "AC/DC"
+      ]
+    },
+    "file": "Base.pdf",
+    "path": "ACDC/T34.pdf"
+  },
+  {
+    "name": "empty result",
+    "pattern": "{series}",
+    "metadata": {
+      "title": "T35",
+      "authors": [
+        "Sun Tzu"
+      ]
+    },
+    "file": "T34.pdf",
+    "path": "T34.pdf"
+  },
+  {
+    "name": "only folder",
+    "pattern": "{series}/",
+    "metadata": {
+      "title": "T36",
+      "authors": [
+        "Sun Tzu"
+      ],
+      "seriesName": "Folder Only"
+    },
+    "file": "T34.pdf",
+    "path": "Folder Only/T34.pdf"
+  },
+  {
+    "name": "leading slash",
+    "pattern": "/{authors}/{title}",
+    "metadata": {
+      "title": "T37",
+      "authors": [
+        "Sun Tzu"
+      ]
+    },
+    "file": "Base.pdf",
+    "path": "Sun Tzu/T37.pdf"
+  },
+  {
+    "name": "no title",
+    "pattern": "{title}",
+    "metadata": {
+      "authors": [
+        "Sun Tzu"
+      ]
+    },
+    "file": "T37.pdf",
+    "path": "T37.pdf"
+  },
+  {
+    "name": "doyle",
+    "pattern": "{authors} {title}",
+    "metadata": {
+      "title": "T40",
+      "authors": [
+        "Doyle, Arthur Conan"
+      ]
+    },
+    "file": "Base.pdf",
+    "path": "Doyle, Arthur Conan T40.pdf"
+  },
+  {
+    "name": "dot leading",
+    "pattern": "{title}",
+    "metadata": {
+      "title": ".Hidden",
+      "authors": [
+        "Sun Tzu"
+      ]
+    },
+    "file": "Doyle, Arthur Conan T40.pdf",
+    "path": "Doyle, Arthur Conan T40.pdf"
+  },
+  {
+    "name": "ends with removed",
+    "pattern": "{title}",
+    "metadata": {
+      "title": "Ends with ?",
+      "authors": [
+        "Sun Tzu"
+      ]
+    },
+    "file": "Base.pdf",
+    "path": "Ends with.pdf"
+  },
+  {
+    "name": "space folder",
+    "pattern": "{series} /{title}",
+    "metadata": {
+      "title": "T41",
+      "authors": [
+        "Sun Tzu"
+      ]
+    },
+    "file": "Base.pdf",
+    "path": " /T41.pdf"
+  },
+  {
+    "name": "authors 180",
+    "pattern": "{authors}/{title}",
+    "metadata": {
+      "title": "T42",
+      "authors": [
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      ]
+    },
+    "file": "Base.pdf",
+    "path": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/T42.pdf"
+  },
+  {
+    "name": "authors 181",
+    "pattern": "{authors}/{title}",
+    "metadata": {
+      "title": "T43",
+      "authors": [
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      ]
+    },
+    "file": "Base.pdf",
+    "path": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa et al/T43.pdf"
+  },
+  {
+    "name": "authors one long",
+    "pattern": "{authors}/{title}",
+    "metadata": {
+      "title": "T44",
+      "authors": [
+        "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      ]
+    },
+    "file": "Base.pdf",
+    "path": "ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc et al/T44.pdf"
+  },
+  {
+    "name": "authors 80 80 30",
+    "pattern": "{authors}/{title}",
+    "metadata": {
+      "title": "T45",
+      "authors": [
+        "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "ffffffffffffffffffffffffffffff"
+      ]
+    },
+    "file": "Base.pdf",
+    "path": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd, eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee et al/T45.pdf"
+  },
+  {
+    "name": "authors 80 80 14",
+    "pattern": "{authors}/{title}",
+    "metadata": {
+      "title": "T46",
+      "authors": [
+        "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "ffffffffffffff"
+      ]
+    },
+    "file": "Base.pdf",
+    "path": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd, eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee, ffffffffffffff/T46.pdf"
+  },
+  {
+    "name": "authors 80 80 14 10",
+    "pattern": "{authors}/{title}",
+    "metadata": {
+      "title": "T47",
+      "authors": [
+        "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "ffffffffffffff",
+        "gggggggggg"
+      ]
+    },
+    "file": "Base.pdf",
+    "path": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd, eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee, ffffffffffffff et al/T47.pdf"
+  },
+  {
+    "name": "authors 80 80 8 10",
+    "pattern": "{authors}/{title}",
+    "metadata": {
+      "title": "T48",
+      "authors": [
+        "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "ffffffff",
+        "gggggggggg"
+      ]
+    },
+    "file": "Base.pdf",
+    "path": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd, eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee, ffffffff et al/T48.pdf"
+  },
+  {
+    "name": "authors sort long",
+    "pattern": "{authors:sort}/{title}",
+    "metadata": {
+      "title": "T49",
+      "authors": [
+        "hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii"
+      ]
+    },
+    "file": "Base.pdf",
+    "path": "al., hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii et/T49.pdf"
+  },
+  {
+    "name": "title 200",
+    "pattern": "{title}",
+    "metadata": {
+      "title": "jjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjj",
+      "authors": [
+        "Sun Tzu"
+      ]
+    },
+    "file": "Base.pdf",
+    "path": "jjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjj.pdf"
+  },
+  {
+    "name": "title 201",
+    "pattern": "{title}",
+    "metadata": {
+      "title": "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk",
+      "authors": [
+        "Sun Tzu"
+      ]
+    },
+    "file": "Base.pdf",
+    "path": "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk.pdf"
+  },
+  {
+    "name": "title multibyte",
+    "pattern": "{title}",
+    "metadata": {
+      "title": "ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé",
+      "authors": [
+        "Sun Tzu"
+      ]
+    },
+    "file": "Base.pdf",
+    "path": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé.pdf"
+  },
+  {
+    "name": "subtitle 250",
+    "pattern": "{subtitle}",
+    "metadata": {
+      "title": "T50",
+      "authors": [
+        "Sun Tzu"
+      ],
+      "subtitle": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll"
+    },
+    "file": "Base.pdf",
+    "path": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll.pdf"
+  },
+  {
+    "name": "publisher 250",
+    "pattern": "{publisher}",
+    "metadata": {
+      "title": "T51",
+      "authors": [
+        "Sun Tzu"
+      ],
+      "publisher": "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm"
+    },
+    "file": "Base.pdf",
+    "path": "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm.pdf"
+  },
+  {
+    "name": "file 251",
+    "pattern": "{title} {subtitle}",
+    "metadata": {
+      "title": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+      "authors": [
+        "Sun Tzu"
+      ],
+      "subtitle": "oooooooooooooooooooooooooooooooooooooooooooooooooo"
+    },
+    "file": "Base.pdf",
+    "path": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn oooooooooooooooooooooooooooooooooooooooo.pdf"
+  },
+  {
+    "name": "file multibyte",
+    "pattern": "{title} {subtitle}",
+    "metadata": {
+      "title": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé",
+      "authors": [
+        "Sun Tzu"
+      ],
+      "subtitle": "üüüüüüüüüüüüüüüüüüüüüüüüüüüüüü"
+    },
+    "file": "Base.pdf",
+    "path": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé üüüüüüüüüüüüüüüüüüüü.pdf"
+  },
+  {
+    "name": "file and folder",
+    "pattern": "{publisher}/{title} {subtitle}",
+    "metadata": {
+      "title": "pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp",
+      "authors": [
+        "Sun Tzu"
+      ],
+      "subtitle": "qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+      "publisher": "Pub"
+    },
+    "file": "Base.pdf",
+    "path": "Pub/pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq.pdf"
+  },
+  {
+    "name": "modifier then sanitize",
+    "pattern": "{title:upper}",
+    "metadata": {
+      "title": "a:b?c",
+      "authors": [
+        "Sun Tzu"
+      ]
+    },
+    "file": "Base.pdf",
+    "path": "ABC.pdf"
+  },
+  {
+    "name": "year modifier",
+    "pattern": "{year:initial} {title}",
+    "metadata": {
+      "title": "T54",
+      "authors": [
+        "Sun Tzu"
+      ],
+      "publishedDate": "1999-05-05"
+    },
+    "file": "Base.pdf",
+    "path": "1 T54.pdf"
+  },
+  {
+    "name": "nested block",
+    "pattern": "<{series}<{seriesIndex}>>{title}",
+    "metadata": {
+      "title": "T55",
+      "authors": [
+        "Sun Tzu"
+      ],
+      "seriesName": "Ser"
+    },
+    "file": "Base.pdf",
+    "path": "<Ser>T55.pdf"
+  },
+  {
+    "name": "two pipes",
+    "pattern": "<{series}|{publisher}|none>/{title}",
+    "metadata": {
+      "title": "T56",
+      "authors": [
+        "Sun Tzu"
+      ]
+    },
+    "file": "Base.pdf",
+    "path": "|none/T56.pdf"
+  },
+  {
+    "name": "empty else",
+    "pattern": "<{series}|>{title}",
+    "metadata": {
+      "title": "T57",
+      "authors": [
+        "Sun Tzu"
+      ]
+    },
+    "file": "Base.pdf",
+    "path": "T57.pdf"
+  },
+  {
+    "name": "dot leading again",
+    "pattern": "{title}",
+    "metadata": {
+      "title": ".Hidden",
+      "authors": [
+        "Sun Tzu"
+      ]
+    },
+    "file": "T57.pdf",
+    "path": "T57.pdf"
+  },
+  {
+    "name": "reset",
+    "pattern": "{title}",
+    "metadata": {
+      "title": "T60",
+      "authors": [
+        "Sun Tzu"
+      ]
+    },
+    "file": "Base.pdf",
+    "path": "T60.pdf"
+  },
+  {
+    "name": "dot leading in folder",
+    "pattern": "{series}/{title}",
+    "metadata": {
+      "title": "T61",
+      "authors": [
+        "Sun Tzu"
+      ],
+      "seriesName": ".Ser"
+    },
+    "file": "Base.pdf",
+    "path": ".Ser/T61.pdf"
+  },
+  {
+    "name": "dot trailing in folder",
+    "pattern": "{series}/{title}",
+    "metadata": {
+      "title": "T62",
+      "authors": [
+        "Sun Tzu"
+      ],
+      "seriesName": "Vol."
+    },
+    "file": "Base.pdf",
+    "path": "Vol/T62.pdf"
+  },
+  {
+    "name": "title first with comma",
+    "pattern": "{title:first}",
+    "metadata": {
+      "title": "Alpha, Beta Gamma",
+      "authors": [
+        "Sun Tzu"
+      ]
+    },
+    "file": "Base.pdf",
+    "path": "Alpha.pdf"
+  },
+  {
+    "name": "title sort with comma",
+    "pattern": "{title:sort}",
+    "metadata": {
+      "title": "Delta, Epsilon Zeta",
+      "authors": [
+        "Sun Tzu"
+      ]
+    },
+    "file": "Base.pdf",
+    "path": "Delta.pdf"
+  },
+  {
+    "name": "literal extension",
+    "pattern": "{title}.pdf",
+    "metadata": {
+      "title": "T64",
+      "authors": [
+        "Sun Tzu"
+      ]
+    },
+    "file": "Base.pdf",
+    "path": "T64.pdf.pdf"
+  },
+  {
+    "name": "extension in folder",
+    "pattern": "{extension}/{title}",
+    "metadata": {
+      "title": "T65",
+      "authors": [
+        "Sun Tzu"
+      ]
+    },
+    "file": "Base.pdf",
+    "path": "pdf/T65"
+  },
+  {
+    "name": "folder over 245",
+    "pattern": "{title} {subtitle}/{publisher}",
+    "metadata": {
+      "title": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr",
+      "authors": [
+        "Sun Tzu"
+      ],
+      "subtitle": "ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss",
+      "publisher": "Pub"
+    },
+    "file": "Base.pdf",
+    "path": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr ssssssssssssssssssssssssssssssssssssssssssss/Pub.pdf"
+  },
+  {
+    "name": "series 1.1",
+    "pattern": "{seriesIndex} {title}",
+    "metadata": {
+      "title": "T66",
+      "authors": [
+        "Sun Tzu"
+      ],
+      "seriesName": "S",
+      "seriesNumber": 1.1
+    },
+    "file": "Base.pdf",
+    "path": "01.1 T66.pdf"
+  },
+  {
+    "name": "series 7.0",
+    "pattern": "{seriesIndex} {title}",
+    "metadata": {
+      "title": "T67",
+      "authors": [
+        "Sun Tzu"
+      ],
+      "seriesName": "S",
+      "seriesNumber": 7
+    },
+    "file": "Base.pdf",
+    "path": "07 T67.pdf"
+  },
+  {
+    "name": "dot leading with folder",
+    "pattern": "{authors}/{title}",
+    "metadata": {
+      "title": ".Hidden",
+      "authors": [
+        "Folder Author"
+      ]
+    },
+    "file": "Base.pdf",
+    "path": "Folder Author/.Hidden.pdf"
+  },
+  {
+    "name": "empty file with folder",
+    "pattern": "{authors}/{series}",
+    "metadata": {
+      "title": "T70",
+      "authors": [
+        "Other Author"
+      ]
+    },
+    "file": "Base.pdf",
+    "path": "Other Author/.pdf"
+  }
+]

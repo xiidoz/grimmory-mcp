@@ -22,7 +22,8 @@ import type {
   PagedModel,
   Shelf,
 } from '../types.js';
-import { fitItems, fitJson, stripHtml, truncateText } from '../utils.js';
+import type { BookMoves, PatternSource } from '../naming-pattern.js';
+import { andList, fitItems, fitJson, stripHtml, truncateText } from '../utils.js';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -58,8 +59,27 @@ interface ListOptions<T> {
   page?: PageInfo;
   /** Extra lines under the title (markdown) or an extra `note` (JSON). */
   note?: string;
+  /** Fields added to the JSON form, beside the items. */
+  fields?: Record<string, unknown>;
   empty?: string;
 }
+
+/** Where the files of books would go after a metadata change. */
+export interface FilePreview {
+  /** "Auto-Move Files on Metadata Update": on, off, or undefined when Grimmory's answer does not say. */
+  autoMove: boolean | undefined;
+  books: Array<{ bookId: number; title: string; libraryId?: number; pattern: string; patternSource: PatternSource } & BookMoves>;
+  /** IDs of books that are missing or that the account cannot see. */
+  missing: number[];
+  /** Paths at which files of more than one of the books would end up. */
+  sharedPaths: { path: string; bookIds: number[] }[];
+}
+
+const PATTERN_SOURCES: Record<PatternSource, string> = {
+  library: "the library's own pattern",
+  default: 'the default pattern',
+  none: 'no pattern: files keep their names',
+};
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -223,6 +243,7 @@ export class ResponseFormatter {
           body.omittedNote = 'Output limit reached: ask for a smaller page size to see these items.';
         }
         if (options.note) body.note = options.note;
+        Object.assign(body, options.fields);
         return fitJson(body, limit);
       };
       const text =
@@ -424,6 +445,38 @@ export class ResponseFormatter {
           if (distribution.average != null) parts.push(`Average: ${distribution.average}`);
         }
         return parts.join('\n\n');
+      },
+    });
+  }
+
+  // -- files -------------------------------------------------------------------
+
+  formatFilePreview(preview: FilePreview, format: ResponseFormat): FormattedResponse {
+    const notes: string[] = [];
+    const setting = '"Auto-Move Files on Metadata Update"';
+    if (preview.autoMove === true) notes.push(`${setting} is on: Grimmory moves the files as shown after the change.`);
+    else if (preview.autoMove === false) {
+      notes.push(`${setting} is off: Grimmory moves no files after metadata changes. These are the paths it would use with the setting on.`);
+    } else notes.push(`Grimmory's answer does not say whether ${setting} is on.`);
+    for (const shared of preview.sharedPaths) {
+      notes.push(
+        `Books ${andList(shared.bookIds)} would end up at the same path, \`${shared.path}\`, or at paths that differ only ` +
+          'in case or accent encoding: Grimmory v3.6.0 would replace the file of one with another. Give them metadata ' +
+          'that leads to different paths.',
+      );
+    }
+    if (preview.missing.length > 0) notes.push(`Not found or not visible to this account: ${preview.missing.join(', ')}.`);
+    return this.list(preview.books, format, {
+      title: 'Where the files would go',
+      note: notes.join('\n\n'),
+      fields: { autoMove: preview.autoMove ?? null, sharedPaths: preview.sharedPaths, missing: preview.missing },
+      empty: 'No book to show.',
+      markdown: (book) => {
+        const lines = [`## ${book.bookId}: ${book.title}`, `Pattern: \`${book.pattern}\` (${PATTERN_SOURCES[book.patternSource]})`];
+        if (!book.ok) lines.push(`Not predicted: ${book.reason}`);
+        else if (!book.moves) lines.push('Its files stay where they are.');
+        else lines.push(...book.files.map((file) => (file.from === file.to ? `- \`${file.from}\` stays` : `- \`${file.from}\` → \`${file.to}\``)));
+        return lines.join('\n');
       },
     });
   }

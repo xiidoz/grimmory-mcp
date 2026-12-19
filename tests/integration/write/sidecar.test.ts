@@ -63,11 +63,11 @@ describe("with sidecar files on", () => {
   it("grimmory_bulk_export_sidecar and bulk_import_sidecar go through a whole library", async () => {
     const libraryId = readSeed().libraries.Workbench.id;
 
-    const exported = await as.call("editor", "grimmory_bulk_export_sidecar", { libraryId });
+    const exported = await as.confirmed("editor", "grimmory_bulk_export_sidecar", { libraryId });
     expect(exported.isError, exported.text).toBe(false);
     expect(await status("Workbench/The Tell-Tale Heart.mp3")).toBe("IN_SYNC");
 
-    const imported = await as.call("editor", "grimmory_bulk_import_sidecar", { libraryId });
+    const imported = await as.confirmed("editor", "grimmory_bulk_import_sidecar", { libraryId });
     expect(imported.isError, imported.text).toBe(false);
     expect(imported.text).toMatch(/Imported sidecar files in "Workbench"/);
   });

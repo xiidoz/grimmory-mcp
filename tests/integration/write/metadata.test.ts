@@ -3,6 +3,7 @@
 // ============================================================================
 
 import { afterAll, describe, expect, it } from "vitest";
+import { confirmToken } from "../../helpers/confirm-token.js";
 import { accounts, bookId } from "../helpers.js";
 
 interface MetadataJson {
@@ -137,7 +138,7 @@ describe("grimmory_consolidate_metadata", () => {
       mergeTags: true,
     });
 
-    const result = await as.call("librarian", "grimmory_consolidate_metadata", {
+    const result = await as.confirmed("librarian", "grimmory_consolidate_metadata", {
       metadataType: "tags",
       targetValue: "story",
       valuesToMerge: ["tale"],
@@ -159,18 +160,24 @@ describe("grimmory_consolidate_metadata", () => {
 });
 
 describe("grimmory_delete_metadata_values", () => {
-  it("removes a value from every book", async () => {
+  it("previews the change, and removes the value from every book with the preview's token", async () => {
     await as.call("librarian", "grimmory_bulk_edit_metadata", {
       bookIds: [bookId(COMIC)],
       tags: ["obsolete"],
       mergeTags: true,
     });
+    const args = { metadataType: "tags", valuesToDelete: ["obsolete"] };
 
-    const result = await as.call("librarian", "grimmory_delete_metadata_values", {
-      metadataType: "tags",
-      valuesToDelete: ["obsolete"],
-    });
+    const preview = await as.call("librarian", "grimmory_delete_metadata_values", args);
+    expect(preview.isError, preview.text).toBe(false);
+    expect(preview.json<{ items: string[] }>().items).toEqual(['"obsolete": 1 book']);
+    expect((await metadataOf(COMIC)).tags).toContain("obsolete");
 
+    const confirm = confirmToken(preview);
+    const other = await as.call("librarian", "grimmory_delete_metadata_values", { ...args, valuesToDelete: ["outdated"], confirm });
+    expect(other.text).toMatch(/^Error: The confirm token was issued for other arguments; nothing was changed\./);
+
+    const result = await as.call("librarian", "grimmory_delete_metadata_values", { ...args, confirm });
     expect(result.isError, result.text).toBe(false);
     expect((await metadataOf(COMIC)).tags).not.toContain("obsolete");
   });
@@ -185,7 +192,7 @@ describe("grimmory_delete_metadata_values", () => {
 
 describe("grimmory_recalculate_match_scores", () => {
   it("runs for an administrator", async () => {
-    const result = await as.call("admin", "grimmory_recalculate_match_scores");
+    const result = await as.confirmed("admin", "grimmory_recalculate_match_scores");
 
     expect(result.isError, result.text).toBe(false);
   });

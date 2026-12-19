@@ -127,7 +127,7 @@ describe("sidecar writes", () => {
     h.fake.on("GET", "/api/v1/libraries/1", createLibrary());
     h.fake.on("POST", "/api/v1/libraries/1/sidecar/export-all", { message: "Bulk export completed", exported: 12 });
 
-    const result = await h.call("grimmory_bulk_export_sidecar", { libraryId: 1 });
+    const result = await h.confirmed("grimmory_bulk_export_sidecar", { libraryId: 1 });
 
     expect(h.fake.apiRequests.map((r) => `${r.method} ${r.path}`)).toEqual([
       "GET /api/v1/libraries/1",
@@ -179,7 +179,7 @@ describe("sidecar writes", () => {
     h.fake.on("GET", "/api/v1/libraries/1/format-counts", { EPUB: 3 });
     h.fake.on("POST", "/api/v1/libraries/1/sidecar/import-all", json({ message: "Bulk import completed", imported: 3 }));
 
-    const result = await h.call("grimmory_bulk_import_sidecar", { libraryId: 1 });
+    const result = await h.confirmed("grimmory_bulk_import_sidecar", { libraryId: 1 });
 
     expect(result.text).toBe('Imported sidecar files in "Reading": 3 book(s).');
     expect(h.fake.find("GET", "/api/v1/settings")).toBeDefined();
@@ -196,7 +196,8 @@ describe("sidecar writes", () => {
     h.fake.on("GET", "/api/v1/libraries/1/format-counts", counts);
     h.fake.on("POST", "/api/v1/libraries/1/sidecar/import-all", json({ message: "Bulk import completed", imported: 3 }));
 
-    const result = await h.call("grimmory_bulk_import_sidecar", { libraryId: 1 });
+    const args = { libraryId: 1 };
+    const result = refused ? await h.call("grimmory_bulk_import_sidecar", args) : await h.confirmed("grimmory_bulk_import_sidecar", args);
 
     expect(result.isError).toBe(refused);
     expect(h.fake.find("POST", "/api/v1/libraries/1/sidecar/import-all") === undefined).toBe(refused);

@@ -3,7 +3,8 @@
  * Grimmory MCP Server - Command-line entry
  *
  * Signs in to Grimmory and serves MCP over stdio. Everything this process logs goes to stderr: stdout carries the
- * protocol. Programs that embed the server import lib.ts instead.
+ * protocol. Programs that embed the server import lib.ts instead. With a command, such as `login`, it runs that
+ * instead (see cli.ts).
  *
  * The server starts even when its settings are wrong or Grimmory refuses the sign-in: its tools then answer with the
  * reason, which the assistant can pass on, while a client shows little more than a stopped server.
@@ -13,6 +14,7 @@ import { constants } from 'node:os';
 import { PassThrough } from 'node:stream';
 import type { McpServer } from '@modelcontextprotocol/server';
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio';
+import { runCommand } from './cli.js';
 import { DISABLE_TOOLS_ENV, ENABLE_TOOLS_ENV, READ_ONLY_ENV, TESTED_GRIMMORY_VERSION } from './constants.js';
 import { createGrimmoryServer } from './server.js';
 import { ConfigurationError, GrimmoryClient, readClientConfig, type GrimmoryClientConfig } from './services/grimmory-client.js';
@@ -126,7 +128,16 @@ async function main() {
   logInfo('Server connected and ready');
 }
 
-main().catch((error) => {
-  logError(`Fatal error: ${error instanceof Error ? error.message : String(error)}`);
-  process.exit(1);
-});
+const [command, ...commandArgs] = process.argv.slice(2);
+if (command === undefined) {
+  main().catch((error) => {
+    logError(`Fatal error: ${error instanceof Error ? error.message : String(error)}`);
+    process.exit(1);
+  });
+} else {
+  const io = { input: process.stdin, output: process.stdout, errors: process.stderr, env: process.env };
+  void runCommand(command, commandArgs, io).then((code) => {
+    // Exits once the output is written: idle connections to Grimmory would keep the process up for seconds.
+    process.stdout.write('', () => process.exit(code));
+  });
+}

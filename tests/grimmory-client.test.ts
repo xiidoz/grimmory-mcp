@@ -43,16 +43,23 @@ describe("configuration", () => {
     return path;
   };
 
-  it("reads URL, username, password and timeouts", () => {
-    expect(readClientConfig({ ...env, GRIMMORY_TIMEOUT_MS: "5000" })).toEqual({
+  it("reads URL, username, password, session file and timeouts", () => {
+    expect(readClientConfig({ ...env, GRIMMORY_TIMEOUT_MS: "5000", GRIMMORY_MCP_SESSION_FILE: "/sessions/session.json" })).toEqual({
       baseUrl: "https://books.example.org",
       username: "reader",
       password: "secret",
       passwordSource: "environment",
       headers: {},
+      sessionFile: "/sessions/session.json",
       timeoutMs: 5000,
       longTimeoutMs: 50000,
     });
+  });
+
+  it("refuses a relative session file", () => {
+    expect(() => readClientConfig({ ...env, GRIMMORY_MCP_SESSION_FILE: "session.json" })).toThrow(
+      "GRIMMORY_MCP_SESSION_FILE must be an absolute path.",
+    );
   });
 
   it("reads the password from a file, without the line break at its end", () => {

@@ -10,14 +10,14 @@ Tested with **Grimmory v3.6.0**.
 
 - **53 tools** for books, libraries, shelves, authors, reading status, notes, reviews, metadata, sidecar files and statistics
 - **Write tools are marked as such**, so clients that honour MCP tool annotations can ask before each change. Turn them all off with one setting, or single tools by name
-- **Signs in with username and password, or through the proxy in front of Grimmory**, and refreshes the session on its own. Starts even when the sign-in fails, and says why in every tool's answer
+- **Signs in with a session you store once in a terminal**, so that no password sits in the client's configuration, or with username and password, or through the proxy in front of Grimmory. Renews the session on its own. Starts even when the sign-in fails, and says why in every tool's answer
 - **JSON or Markdown** output, kept within a size limit
 - **Stdio transport**, for Claude Code, Claude Desktop and other MCP clients
 
 ## Requirements
 
 - Node.js 24 or later, or Docker (see [Docker](#docker))
-- A Grimmory account with a username and password. Use an account made for the assistant, with only the permissions it needs (see [Permissions](#permissions)).
+- A Grimmory account. Use one made for the assistant, with only the permissions it needs (see [Permissions](#permissions)).
 
 ## Installation
 
@@ -42,17 +42,41 @@ The server reads its settings from environment variables, which you set in your 
 | `GRIMMORY_PASSWORD_FILE` | see below | A file that holds the password, such as a Docker secret, in place of `GRIMMORY_PASSWORD`. A line break at its end is not part of the password. |
 | `GRIMMORY_HEADERS` | no | Headers for a proxy in front of Grimmory, one per line as `Name: value`. See [A proxy in front of Grimmory](#a-proxy-in-front-of-grimmory). |
 | `GRIMMORY_HEADERS_FILE` | no | A file that holds these headers, in place of `GRIMMORY_HEADERS`. |
+| `GRIMMORY_MCP_SESSION_FILE` | no | Where the `login` command keeps sessions. See [Signing in once](#signing-in-once). |
 | `GRIMMORY_EMAIL` | no | Old name of `GRIMMORY_USERNAME`; still read, but set it to the username. |
 | `GRIMMORY_TIMEOUT_MS` | no | How long to wait for Grimmory, in milliseconds. Default `30000`. |
 | `GRIMMORY_LONG_TIMEOUT_MS` | no | Limit for slow calls such as provider searches and library-wide jobs. Default `50000`. |
 | `GRIMMORY_MCP_READ_ONLY` | no | `true` turns off every tool that changes something, so that only reading tools remain. Default `false`. See [Turning tools off](#turning-tools-off). |
 | `GRIMMORY_MCP_DISABLE_TOOLS` | no | Tools to turn off, separated by commas, for example `delete_authors,delete_note`. The `grimmory_` prefix is optional. See [Turning tools off](#turning-tools-off). |
 
-Set `GRIMMORY_PASSWORD` or `GRIMMORY_PASSWORD_FILE`, not both. Without either, the server asks the proxy in front of Grimmory to sign it in, which works only where Grimmory's remote authentication is on; see [A proxy in front of Grimmory](#a-proxy-in-front-of-grimmory).
+The server signs in with the first of these that it has:
 
-Your MCP client keeps these values in its configuration file, the password included. Keep that file private, or keep the password in a file of its own with `GRIMMORY_PASSWORD_FILE`.
+1. `GRIMMORY_PASSWORD` or `GRIMMORY_PASSWORD_FILE`, with `GRIMMORY_USERNAME`. Set one of the two, not both.
+2. A session that the `login` command stored for `GRIMMORY_URL`; see [Signing in once](#signing-in-once). With `GRIMMORY_USERNAME`, it has to be that account's.
+3. The proxy in front of Grimmory, where Grimmory's remote authentication is on; see [A proxy in front of Grimmory](#a-proxy-in-front-of-grimmory).
+
+Your MCP client keeps these values in its configuration file, a password included. Keep that file private, or sign in once with `login` so that no password needs to be there.
 
 The server signs in to Grimmory when it starts. If a setting is wrong or the sign-in fails, it starts anyway and logs why on stderr: every tool then answers with the reason, and `grimmory_get_sign_in_status` shows how the server signs in and what went wrong. Fix a wrong setting in the client's configuration and restart the server. A sign-in that failed for another reason is tried again with the next tool call, but after a refused password not for 15 minutes, so that Grimmory does not block the account.
+
+### Signing in once
+
+The server's `login` command signs in to Grimmory in a terminal and stores the session. The server then signs in with it, so the client's configuration needs only `GRIMMORY_URL`. Run it where the server runs, with the same `GRIMMORY_URL`:
+
+```bash
+GRIMMORY_URL=https://books.example.org node /absolute/path/to/grimmory-mcp/dist/index.js login
+```
+
+In PowerShell, set the address first with `$env:GRIMMORY_URL = 'https://books.example.org'`. Without `GRIMMORY_URL`, `login` asks for it. It asks for the username and the password, which it does not show, and keeps no password.
+
+- **Where.** `session.json` in `%APPDATA%\grimmory-mcp\` on Windows, `~/Library/Application Support/grimmory-mcp/` on macOS, and `$XDG_CONFIG_HOME/grimmory-mcp/` (by default `~/.config/grimmory-mcp/`) on Linux, readable only by you. `GRIMMORY_MCP_SESSION_FILE` sets another path, for the commands and the server alike. The file holds a session per Grimmory address and account.
+- **How long.** Grimmory's session lasts 30 days, and the server renews it whenever it uses it, so it ends only after 30 days without use, or when the account signs out everywhere. Then the tools say to run `login` again. Several server processes can share the session.
+- **Single sign-on.** For an account that signs in through single sign-on (OIDC), run `login --refresh-token`. Sign in to Grimmory's web app in a private browser window, open the browser's developer tools, copy the value of `refreshToken_Internal` from the site's local storage, close the window without signing out, and paste the value when `login` asks for it. Grimmory accepts each refresh token once, so the web app in that window is signed out at its next renewal. A token is accepted only from 2 minutes after it was issued: `login` waits until then.
+- **Proxies.** `login --header "Name: value"`, repeatable, sends a header for a proxy in front of Grimmory and stores it with the session, so that the server sends it too.
+- **`status`** shows how the server signs in and whether that works, as `grimmory_get_sign_in_status` does.
+- **`logout`** deletes the stored session. Its refresh token stays valid at Grimmory until it runs out, but nothing holds it any more. `logout --everywhere` first signs the account out at Grimmory, which ends every session of the account: the web app's and other programs' too. Grimmory has no way to end only one.
+
+With several accounts on one Grimmory, set `GRIMMORY_USERNAME` for `logout` and for the server, to choose the account. `help` lists the commands. Each exits with 0 on success and 1 on failure.
 
 ### Claude Code
 
@@ -113,6 +137,14 @@ The client starts the container itself, with `-i` so that it can talk to the ser
 ```
 
 With Claude Code, replace `-- node ...` at the end of the `claude mcp add` command above with `-- docker run -i --rm -e GRIMMORY_URL -e GRIMMORY_USERNAME -e GRIMMORY_PASSWORD ghcr.io/xiidoz/grimmory-mcp:edge`. Further variables, such as `GRIMMORY_MCP_READ_ONLY`, need both a value in the client's configuration and `-e NAME` in the `docker run` arguments.
+
+To sign in once instead of passing the password, keep the session in a Docker volume, here `grimmory-mcp`, mounted at `/config`. Run `login` in a terminal, with `-it` this time, since it asks questions:
+
+```bash
+docker run -it --rm -v grimmory-mcp:/config -e GRIMMORY_URL=https://books.example.org ghcr.io/xiidoz/grimmory-mcp:edge login
+```
+
+Then give the client the same volume, and leave out the username and the password: `"args": ["run", "-i", "--rm", "-v", "grimmory-mcp:/config", "-e", "GRIMMORY_URL", "ghcr.io/xiidoz/grimmory-mcp:edge"]`. `logout` and `status` run like `login`.
 
 A file named in `GRIMMORY_PASSWORD_FILE` or `GRIMMORY_HEADERS_FILE` has to be inside the container: mount it, for example with `-v /path/to/password:/run/secrets/grimmory-password:ro`, and set `GRIMMORY_PASSWORD_FILE` to `/run/secrets/grimmory-password`. The server runs as user 1000, which must be able to read the file.
 
@@ -302,10 +334,12 @@ At start, the server logs on stderr how many tools it turned off, and which name
 
 - **Every tool answers with an error about the sign-in or the settings.** Ask for `grimmory_get_sign_in_status`: it shows how the server signs in, the last sign-in and why it failed. After fixing a setting, restart the server.
 - **"Sign-in failed (401)".** Check `GRIMMORY_USERNAME`: it must be the username, not the e-mail address. After 5 failed sign-ins, Grimmory blocks the username and your address for 15 minutes.
-- **"Sign-in by the proxy failed".** The server has no password, so it asked the proxy in front of Grimmory to sign it in. Set `GRIMMORY_USERNAME` and `GRIMMORY_PASSWORD`, or see [A proxy in front of Grimmory](#a-proxy-in-front-of-grimmory).
+- **"no session … is stored".** The server has no password and finds no session for `GRIMMORY_URL`. Run `login` with the same `GRIMMORY_URL` and, if you changed it, the same `GRIMMORY_MCP_SESSION_FILE`; in Docker, with the same volume. See [Signing in once](#signing-in-once).
+- **"The session stored for … has ended".** It went 30 days without use, or the account signed out everywhere. Run `login` again.
+- **"Sign-in by the proxy failed".** The server has no password and no stored session, so it asked the proxy in front of Grimmory to sign it in. Run `login`, or see [A proxy in front of Grimmory](#a-proxy-in-front-of-grimmory).
 - **"answered with its web page".** `GRIMMORY_URL` points somewhere other than Grimmory, or your Grimmory version lacks this route. The server is tested with v3.6.0.
 - **403 or "Access denied".** The account lacks the permission the tool names, or the library is not assigned to it.
-- **Single sign-on.** The server signs in with username and password only. If your Grimmory allows only OIDC sign-in, password sign-in works only for admin accounts.
+- **Single sign-on.** If your Grimmory allows only OIDC sign-in, a password works only for admin accounts. Other accounts sign in with `login --refresh-token`; see [Signing in once](#signing-in-once).
 - **A tool is missing.** `GRIMMORY_MCP_READ_ONLY` or `GRIMMORY_MCP_DISABLE_TOOLS` may have turned it off; see [Turning tools off](#turning-tools-off).
 - **No answers to requests piped in by hand.** The server stops as soon as its input closes, as MCP clients expect, and drops the requests it has not answered yet. With `echo ... | node dist/index.js`, the input closes at once. Keep it open until the answers arrive, or try the server with an MCP client such as the MCP Inspector.
 

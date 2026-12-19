@@ -168,6 +168,8 @@ export async function connectAs(account: AccountName, env: Record<string, string
       GRIMMORY_URL: inject("grimmoryUrl"),
       GRIMMORY_USERNAME: accounts[account].username,
       GRIMMORY_PASSWORD: accounts[account].password,
+      // A file no test writes, so that no server signs in with a session that someone stored on this computer.
+      GRIMMORY_MCP_SESSION_FILE: join(ROOT, "integration", ".run", "no-session.json"),
       ...env,
     },
     stderr: "pipe",

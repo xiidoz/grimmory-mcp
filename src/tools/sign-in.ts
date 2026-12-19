@@ -3,6 +3,7 @@
 // ============================================================================
 
 import type { GrimmoryClient, SignInMethod, SignInStatus } from '../services/grimmory-client.js';
+import type { SessionSource } from '../services/session-store.js';
 import type { ResponseFormatter } from '../services/response-formatter.js';
 import { GetSignInStatusInputSchema } from '../schemas/index.js';
 import { READ_ONLY, type ToolServer } from './common.js';
@@ -10,11 +11,18 @@ import { READ_ONLY, type ToolServer } from './common.js';
 const METHODS: Record<SignInMethod, string> = {
   password: 'the password in GRIMMORY_PASSWORD',
   'password-file': 'the password in the file GRIMMORY_PASSWORD_FILE names',
-  proxy: 'the proxy in front of Grimmory, with Grimmory\'s remote authentication (no password is set)',
+  session: 'a session stored by the login command',
+  proxy: "the proxy in front of Grimmory, with Grimmory's remote authentication",
 };
 
-/** The status as markdown, for the user to read. */
-function describe(status: SignInStatus): string {
+const SOURCES: Record<SessionSource, string> = {
+  password: 'with a password',
+  oidc: 'through single sign-on',
+  'refresh-token': 'with a refresh token copied from the web app',
+};
+
+/** The status as markdown, for the user to read; also what the status command prints. */
+export function describeSignInStatus(status: SignInStatus): string {
   const lines = ['# Sign-in to Grimmory', ''];
   if (status.problem !== undefined) {
     lines.push(
@@ -25,6 +33,9 @@ function describe(status: SignInStatus): string {
   }
   lines.push(`- **Grimmory:** ${status.url}`);
   if (status.method) lines.push(`- **Signs in with:** ${METHODS[status.method]}`);
+  if (status.session) {
+    lines.push(`- **Stored session:** in ${status.session.file}; the login command signed in ${SOURCES[status.session.source]}`);
+  }
   if (status.username) lines.push(`- **Username in the settings:** ${status.username}`);
   if (status.signedInAs) {
     lines.push(`- **Signed in as:** ${status.signedInAs}`);
@@ -64,7 +75,7 @@ export function registerSignInTools(server: ToolServer, client: GrimmoryClient, 
     },
     async (args, ctx) => {
       const status = await client.signInStatus(ctx.mcpReq.signal);
-      return formatter.format(status, args.response_format, { markdown: describe });
+      return formatter.format(status, args.response_format, { markdown: describeSignInStatus });
     },
   );
 }

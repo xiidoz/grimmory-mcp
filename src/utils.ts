@@ -19,19 +19,26 @@ export function stripHtml(html: string): string {
     .trim();
 }
 
+let logging = true;
+
+/** Turn the log off, for the commands, which tell the user what happened in words of their own. */
+export function setLogging(on: boolean): void {
+  logging = on;
+}
+
 /**
  * Log an error message to stderr. Never write to stdout: on a stdio server
  * it carries the protocol.
  */
 export function logError(message: string): void {
-  process.stderr.write(`[grimmory-mcp:error] ${message}\n`);
+  if (logging) process.stderr.write(`[grimmory-mcp:error] ${message}\n`);
 }
 
 /**
  * Log an info message to stderr.
  */
 export function logInfo(message: string): void {
-  process.stderr.write(`[grimmory-mcp] ${message}\n`);
+  if (logging) process.stderr.write(`[grimmory-mcp] ${message}\n`);
 }
 
 /**

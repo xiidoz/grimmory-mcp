@@ -13,7 +13,7 @@
 import { constants } from 'node:os';
 import { PassThrough } from 'node:stream';
 import type { McpServer } from '@modelcontextprotocol/server';
-import { StdioServerTransport } from '@modelcontextprotocol/server/stdio';
+import { serveStdio, StdioServerTransport, type StdioServerHandle } from '@modelcontextprotocol/server/stdio';
 import { runCommand } from './cli.js';
 import { DISABLE_TOOLS_ENV, ENABLE_TOOLS_ENV, READ_ONLY_ENV, TESTED_GRIMMORY_VERSION } from './constants.js';
 import { createGrimmoryServer } from './server.js';
@@ -21,23 +21,23 @@ import { ConfigurationError, GrimmoryClient, readClientConfig, type GrimmoryClie
 import { parseReadOnly, parseToolNames } from './tools/common.js';
 import { logError, logInfo } from './utils.js';
 
-/** How long shutdown waits for the MCP server to close. */
+/** How long shutdown waits for the MCP connection to close. */
 const SHUTDOWN_TIMEOUT_MS = 2_000;
 
-let server: McpServer | undefined;
+let connection: StdioServerHandle | undefined;
 let stopping = false;
 
 /**
- * Close the server and exit 0, within SHUTDOWN_TIMEOUT_MS. Closing aborts the signals of the requests still running,
- * and with them their requests to Grimmory; their answers are dropped. Answers already written are sent first: on
- * Linux and macOS, Node writes to a pipe asynchronously, and exiting would cut them off.
+ * Close the connection and exit 0, within SHUTDOWN_TIMEOUT_MS. Closing aborts the signals of the requests still
+ * running, and with them their requests to Grimmory; their answers are dropped. Answers already written are sent
+ * first: on Linux and macOS, Node writes to a pipe asynchronously, and exiting would cut them off.
  */
 function shutdown(reason: string): void {
   if (stopping) return;
   stopping = true;
   logInfo(`Shutting down: ${reason}`);
-  const closed = server?.close().catch((error: unknown) => {
-    logError(`Closing the server failed: ${error instanceof Error ? error.message : String(error)}`);
+  const closed = connection?.close().catch((error: unknown) => {
+    logError(`Closing the connection failed: ${error instanceof Error ? error.message : String(error)}`);
   });
   const flushed = Promise.resolve(closed).then(() =>
     process.stdout.writableLength > 0
@@ -110,6 +110,8 @@ async function main() {
     if (!authResult.success) logInfo('The server starts anyway: its tools answer with the reason until a sign-in works.');
   }
 
+  // The SDK builds a server when the client's first message arrives, and builds a second one when a client asks
+  // server/discover and then opens with initialize after all. The first one is built here, for the log line.
   const created = createGrimmoryServer(client, { readOnly, disabled });
   const { tools } = created;
   const unknown = [...disabled].filter((name) => !tools.registered.includes(name));
@@ -122,10 +124,18 @@ async function main() {
       `. Tested with Grimmory v${TESTED_GRIMMORY_VERSION}.`,
   );
 
-  server = created.server;
-  await server.connect(new StdioServerTransport(input, process.stdout));
+  let unused: McpServer | undefined = created.server;
+  const nextServer = (): McpServer => {
+    const server = unused ?? createGrimmoryServer(client, { readOnly, disabled }).server;
+    unused = undefined;
+    return server;
+  };
+  connection = serveStdio(nextServer, {
+    transport: new StdioServerTransport(input, process.stdout),
+    onerror: (error) => logError(`MCP connection: ${error.message}`),
+  });
 
-  logInfo('Server connected and ready');
+  logInfo('Server ready');
 }
 
 const [command, ...commandArgs] = process.argv.slice(2);

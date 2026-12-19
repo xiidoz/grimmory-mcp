@@ -77,7 +77,7 @@ describe("signing in with a stored session", () => {
     expect(request.headers.get("authorization")).toBe(`Bearer ${stored.accessToken}`);
     expect(request.headers.get("cf-access-client-id")).toBe("id");
     expect(request.headers.get("x-extra")).toBe("1");
-    expect(fake.requests.map((r) => r.path)).toEqual(["/api/v1/libraries"]);
+    expect(fake.requests.map((r) => r.path)).toEqual(["/api/v1/users/me", "/api/v1/libraries"]);
   });
 
   it("lets GRIMMORY_HEADERS override a stored header of the same name", async () => {

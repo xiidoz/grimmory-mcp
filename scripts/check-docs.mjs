@@ -17,7 +17,7 @@ try {
   console.error(`check-docs: cannot load dist/lib.js. Run npm run build first. (${error.message})`);
   process.exit(1);
 }
-const { createGrimmoryServer, GrimmoryClient, parseToolNames } = lib;
+const { createGrimmoryServer, GrimmoryClient, parseToolNames, PERMISSION_LABELS } = lib;
 
 const client = new GrimmoryClient({ baseUrl: 'http://127.0.0.1', username: 'check-docs', password: 'check-docs' });
 const { tools } = createGrimmoryServer(client);
@@ -143,8 +143,41 @@ if (toolsSection) {
   }
 }
 
+// The permissions table: each tool that needs a permission in the row of that permission, and only there.
+const permissionsSection = section('Permissions', true);
+if (permissionsSection) {
+  const byLabel = new Map(Object.entries(PERMISSION_LABELS).map(([permission, label]) => [label, permission]));
+  const listed = new Map();
+  for (const { number, text } of permissionsSection) {
+    if (!text.trim().startsWith('|')) continue;
+    const cells = text.trim().replace(/^\||\|$/g, '').split(/(?<!\\)\|/).map((cell) => cell.trim());
+    if (cells.length < 2 || /^-+$/.test(cells[0]) || cells[0] === 'Grimmory permission') continue;
+    const where = `${README}:${number}`;
+    const permission = cells[0].startsWith('none') ? null : byLabel.get(cells[0]);
+    if (permission === undefined) {
+      report(where, `"${cells[0]}" is not one of Grimmory's permissions.`);
+      continue;
+    }
+    for (const [, name] of cells[1].matchAll(/`([a-z][a-z0-9_]*)`/g)) {
+      const tool = fullName(name);
+      if (!registered.has(tool)) continue; // reported below
+      listed.set(tool, permission);
+      const needed = tools.permissions.get(tool) ?? null;
+      if (needed !== permission) {
+        report(
+          where,
+          `lists ${name} under "${cells[0]}", but it needs ${needed ? `"${PERMISSION_LABELS[needed]}"` : 'no permission'}.`,
+        );
+      }
+    }
+  }
+  for (const [tool, permission] of tools.permissions) {
+    if (!listed.has(tool)) report(README, `the permissions table lacks ${tool}, which needs "${PERMISSION_LABELS[permission]}".`);
+  }
+}
+
 // These sections name tools without the grimmory_ prefix.
-for (const lines of [section('Permissions'), switchesSection, section('Safety')]) {
+for (const lines of [permissionsSection, switchesSection, section('Safety')]) {
   for (const { number, text } of lines ?? []) {
     for (const [, name] of text.matchAll(/`([a-z][a-z0-9]*(?:_[a-z0-9]+)+)`/g)) {
       if (!name.startsWith('grimmory_') && !registered.has(fullName(name))) {

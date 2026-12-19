@@ -3,7 +3,7 @@
 // ============================================================================
 
 import { afterAll, describe, expect, it } from "vitest";
-import { accounts, bookId, type AccountName } from "../helpers.js";
+import { accounts, bookId } from "../helpers.js";
 
 interface MetadataJson {
   subtitle?: string;
@@ -27,13 +27,6 @@ async function metadataOf(file: string): Promise<MetadataJson> {
   return result.json<{ metadata: MetadataJson }>().metadata;
 }
 
-/** Refused by Grimmory with 403 for this account. */
-async function expectRefused(account: AccountName, tool: string, args: Record<string, unknown>) {
-  const result = await as.call(account, tool, args);
-  expect(result.isError, `${tool} as ${account}`).toBe(true);
-  expect(result.text).toMatch(/with 403/);
-}
-
 describe("grimmory_update_book_metadata", () => {
   it("changes only the fields it is given", async () => {
     const result = await as.call("editor", "grimmory_update_book_metadata", {
@@ -45,8 +38,8 @@ describe("grimmory_update_book_metadata", () => {
     expect(await metadataOf(NOVEL)).toMatchObject({ subtitle: "A Novel", tags: ["gothic"] });
   });
 
-  it("is refused without the Edit Single Metadata permission", async () => {
-    await expectRefused("reader", "grimmory_update_book_metadata", {
+  it("is left out without the Edit Single Metadata permission, which Grimmory requires", async () => {
+    await as.expectWithheld("reader", "grimmory_update_book_metadata", {
       bookId: bookId("Reading/Pride and Prejudice.epub"),
       metadata: { subtitle: "A Novel" },
     });
@@ -79,8 +72,8 @@ describe("grimmory_toggle_field_locks", () => {
     expect((await metadataOf(NOVEL)).subtitleLocked).toBe(false);
   });
 
-  it("is refused without the Edit Single Metadata permission", async () => {
-    await expectRefused("reader", "grimmory_toggle_field_locks", {
+  it("is left out without the Edit Single Metadata permission, which Grimmory requires", async () => {
+    await as.expectWithheld("reader", "grimmory_toggle_field_locks", {
       bookIds: [bookId("Reading/Pride and Prejudice.epub")],
       fields: ["titleLocked"],
       locked: true,
@@ -113,8 +106,8 @@ describe("grimmory_toggle_all_locks", () => {
     });
   });
 
-  it("is refused without the Bulk Lock/Unlock Metadata permission", async () => {
-    await expectRefused("editor", "grimmory_toggle_all_locks", { bookIds: [bookId(AUDIOBOOK)], locked: true });
+  it("is left out without the Bulk Lock/Unlock Metadata permission, which Grimmory requires", async () => {
+    await as.expectWithheld("editor", "grimmory_toggle_all_locks", { bookIds: [bookId(AUDIOBOOK)], locked: true });
   });
 });
 
@@ -131,8 +124,8 @@ describe("grimmory_bulk_edit_metadata", () => {
     expect((await metadataOf(COMIC)).tags).toContain("short");
   });
 
-  it("is refused without the Access Bulk Metadata Editor permission", async () => {
-    await expectRefused("editor", "grimmory_bulk_edit_metadata", { bookIds: [bookId(AUDIOBOOK)], tags: ["short"] });
+  it("is left out without the Access Bulk Metadata Editor permission, which Grimmory requires", async () => {
+    await as.expectWithheld("editor", "grimmory_bulk_edit_metadata", { bookIds: [bookId(AUDIOBOOK)], tags: ["short"] });
   });
 });
 
@@ -156,8 +149,8 @@ describe("grimmory_consolidate_metadata", () => {
     expect(tags).not.toContain("tale");
   });
 
-  it("is refused without the Access Bulk Metadata Editor permission", async () => {
-    await expectRefused("editor", "grimmory_consolidate_metadata", {
+  it("is left out without the Access Bulk Metadata Editor permission, which Grimmory requires", async () => {
+    await as.expectWithheld("editor", "grimmory_consolidate_metadata", {
       metadataType: "tags",
       targetValue: "story",
       valuesToMerge: ["tale"],
@@ -182,8 +175,8 @@ describe("grimmory_delete_metadata_values", () => {
     expect((await metadataOf(COMIC)).tags).not.toContain("obsolete");
   });
 
-  it("is refused without the Access Bulk Metadata Editor permission", async () => {
-    await expectRefused("editor", "grimmory_delete_metadata_values", {
+  it("is left out without the Access Bulk Metadata Editor permission, which Grimmory requires", async () => {
+    await as.expectWithheld("editor", "grimmory_delete_metadata_values", {
       metadataType: "tags",
       valuesToDelete: ["obsolete"],
     });
@@ -197,10 +190,7 @@ describe("grimmory_recalculate_match_scores", () => {
     expect(result.isError, result.text).toBe(false);
   });
 
-  it("is refused to everyone else", async () => {
-    const result = await as.call("librarian", "grimmory_recalculate_match_scores");
-
-    expect(result.isError).toBe(true);
-    expect(result.text).toMatch(/Only admins can recalculate match scores/);
+  it("is left out for everyone else, as Grimmory refuses it to them", async () => {
+    await as.expectWithheld("librarian", "grimmory_recalculate_match_scores", {}, /Only admins can recalculate match scores/);
   });
 });

@@ -35,8 +35,6 @@ import {
   writeHints,
 } from './common.js';
 
-const EDIT_PERMISSION = 'Needs the "Edit Single Metadata" permission or admin.';
-
 type Thumbnail = ApiResponse<Uint8Array | null>;
 
 /** Say what changed, from the author's thumbnail before and after a photo change. */
@@ -180,9 +178,10 @@ export function registerAuthorTools(server: ToolServer, client: GrimmoryClient, 
         'or ASIN clears it. Renaming changes the author of every linked book. A name another author already has ' +
         'is refused: Grimmory cannot merge authors by renaming. Grimmory changes only its own records: book files ' +
         "keep the old name until a book's metadata is written again, and with \"Auto-Move Files on Metadata " +
-        `Update" on, its files then move to the new name's folder. ${EDIT_PERMISSION} ${RETRY_NOTE}`,
+        `Update" on, its files then move to the new name's folder. ${RETRY_NOTE}`,
       inputSchema: UpdateAuthorInputSchema,
       annotations: writeHints({ destructive: true, idempotent: true }),
+      permission: 'canEditMetadata',
     },
     async (args, ctx) => {
       const body: Record<string, string> = {};
@@ -213,9 +212,10 @@ export function registerAuthorTools(server: ToolServer, client: GrimmoryClient, 
       description:
         'Search Audible (through Audnexus) for author data to match an author with. Searches by the given name, ' +
         "by the author's own name when none is given, or looks up an ASIN directly. Returns candidates with " +
-        `their ASIN for grimmory_match_author. ${EDIT_PERMISSION}`,
+        'their ASIN for grimmory_match_author.',
       inputSchema: SearchAuthorMetadataInputSchema,
       annotations: READ_ONLY_EXTERNAL,
+      permission: 'canEditMetadata',
     },
     async (args, ctx) => {
       let query = args.query;
@@ -250,9 +250,10 @@ export function registerAuthorTools(server: ToolServer, client: GrimmoryClient, 
       description:
         'Match an author with an Audible author ASIN found by grimmory_search_author_metadata. Grimmory downloads ' +
         "the data and replaces the author's description, ASIN and photo, unless those fields are locked. " +
-        `${EDIT_PERMISSION} ${RETRY_NOTE}`,
+        RETRY_NOTE,
       inputSchema: MatchAuthorInputSchema,
       annotations: writeHints({ destructive: true, idempotent: true, external: true }),
+      permission: 'canEditMetadata',
     },
     async (args, ctx) => {
       const result = await client.post<AuthorDetails>(
@@ -273,9 +274,10 @@ export function registerAuthorTools(server: ToolServer, client: GrimmoryClient, 
       description:
         "Search Audible for the author's name and match the author with the first result in one step. " +
         "Replaces the author's description, ASIN and photo unless locked; the first result can be the wrong person. " +
-        `${EDIT_PERMISSION} ${RETRY_NOTE}`,
+        RETRY_NOTE,
       inputSchema: QuickMatchAuthorInputSchema,
       annotations: writeHints({ destructive: true, idempotent: false, external: true }),
+      permission: 'canEditMetadata',
     },
     async (args, ctx) => {
       const result = await client.post<AuthorDetails>(apiPath`authors/${args.authorId}/quick-match`, undefined, {
@@ -295,9 +297,10 @@ export function registerAuthorTools(server: ToolServer, client: GrimmoryClient, 
       description:
         "Clear the description and ASIN of authors and delete their photos, whatever their source, for example " +
         'to undo a wrong match. This cannot be undone. Grimmory ignores locks here, so authors with a locked ' +
-        `description, ASIN or photo are refused. ${EDIT_PERMISSION} ${RETRY_NOTE}`,
+        `description, ASIN or photo are refused. ${RETRY_NOTE}`,
       inputSchema: UnmatchAuthorsInputSchema,
       annotations: writeHints({ destructive: true, idempotent: true }),
+      permission: 'canEditMetadata',
     },
     async (args, ctx) => {
       const { found, missing, failed } = await readAuthors(args.authorIds, ctx.mcpReq.signal);
@@ -330,10 +333,10 @@ export function registerAuthorTools(server: ToolServer, client: GrimmoryClient, 
     {
       description:
         "Search the web (DuckDuckGo image search, through Grimmory) for photos of an author. Searches the author's " +
-        'name unless a query is given. Returns image URLs for grimmory_set_author_photo_url. ' +
-        EDIT_PERMISSION,
+        'name unless a query is given. Returns image URLs for grimmory_set_author_photo_url.',
       inputSchema: SearchAuthorPhotosInputSchema,
       annotations: READ_ONLY_EXTERNAL,
+      permission: 'canEditMetadata',
     },
     async (args, ctx) => {
       let query = args.query;
@@ -372,9 +375,10 @@ export function registerAuthorTools(server: ToolServer, client: GrimmoryClient, 
       description:
         "Replace an author's photo with an image Grimmory downloads from a URL, such as one from " +
         'grimmory_search_author_photos. Refused when the photo is locked. ' +
-        `${EDIT_PERMISSION} ${RETRY_NOTE}`,
+        RETRY_NOTE,
       inputSchema: SetAuthorPhotoUrlInputSchema,
       annotations: writeHints({ destructive: true, idempotent: true, external: true }),
+      permission: 'canEditMetadata',
     },
     async (args, ctx) => {
       // Grimmory v3.6.0 does not honour the photo lock here, so check it first.
@@ -409,10 +413,10 @@ export function registerAuthorTools(server: ToolServer, client: GrimmoryClient, 
     {
       description:
         'Delete authors and remove them from every book they are linked to. This cannot be undone. ' +
-        'Needs the "Delete Books" permission or admin. ' +
         RETRY_NOTE,
       inputSchema: DeleteAuthorsInputSchema,
       annotations: writeHints({ destructive: true, idempotent: true }),
+      permission: 'canDeleteBook',
     },
     async (args, ctx) => {
       const { found, missing, failed } = await readAuthors(args.authorIds, ctx.mcpReq.signal);
@@ -436,9 +440,10 @@ export function registerAuthorTools(server: ToolServer, client: GrimmoryClient, 
       description:
         'Match several authors with Audible data in one go: Grimmory searches each name (region "us") and takes ' +
         "the first result, replacing description, ASIN and photo unless locked. Reports which authors were " +
-        `matched and which were not. ${EDIT_PERMISSION} ${RETRY_NOTE}`,
+        `matched and which were not. ${RETRY_NOTE}`,
       inputSchema: AutoMatchAuthorsInputSchema,
       annotations: writeHints({ destructive: true, idempotent: false, external: true }),
+      permission: 'canEditMetadata',
     },
     async (args, ctx) => {
       // Grimmory matches one author after another with a short pause, so allow time per author.

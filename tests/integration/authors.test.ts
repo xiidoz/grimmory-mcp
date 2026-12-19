@@ -113,13 +113,11 @@ describe("grimmory_search_author_photos", () => {
 });
 
 describe("grimmory_search_author_metadata and grimmory_search_author_photos", () => {
-  it("are refused without the Edit Single Metadata permission", async () => {
+  it("are left out without the Edit Single Metadata permission, which Grimmory requires", async () => {
     const author = await authorNamed("Jane Austen");
 
     for (const tool of ["grimmory_search_author_metadata", "grimmory_search_author_photos"]) {
-      const result = await as.call("reader", tool, { authorId: author.id });
-      expect(result.isError, tool).toBe(true);
-      expect(result.text, tool).toMatch(/with 403/);
+      await as.expectWithheld("reader", tool, { authorId: author.id });
     }
   });
 });

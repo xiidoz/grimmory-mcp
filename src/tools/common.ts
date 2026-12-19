@@ -2,8 +2,15 @@
 // Grimmory MCP Server — Shared tool plumbing
 // ============================================================================
 
-import type { McpServer, ToolAnnotations } from '@modelcontextprotocol/server';
+import type {
+  McpServer,
+  RegisteredTool,
+  StandardSchemaWithJSON,
+  ToolAnnotations,
+  ToolCallback,
+} from '@modelcontextprotocol/server';
 import { READ_ONLY_ENV } from '../constants.js';
+import { allows, PERMISSION_LABELS, type Account, type Permission } from '../permissions.js';
 import { ConfigurationError, type ApiResponse, type GrimmoryClient, type SseResult } from '../services/grimmory-client.js';
 import type { FormattedResponse, ResponseFormatter } from '../services/response-formatter.js';
 import type { AppSettingsSubset, Book, BookFile } from '../types.js';
@@ -12,9 +19,26 @@ import type { AppSettingsSubset, Book, BookFile } from '../types.js';
 // Turning tools off
 // ---------------------------------------------------------------------------
 
-/** The part of McpServer the tool modules use. */
+/** How a tool module describes a tool. */
+export interface ToolConfig<InputArgs extends StandardSchemaWithJSON | undefined> {
+  title?: string;
+  description: string;
+  inputSchema?: InputArgs;
+  annotations?: ToolAnnotations;
+  /**
+   * The Grimmory permission the tool needs; admins have every permission. Left out when any account may use the
+   * tool. The tool's description gets a sentence that names it.
+   */
+  permission?: Permission;
+}
+
+/** What the tool modules register their tools with. */
 export interface ToolServer {
-  registerTool: McpServer['registerTool'];
+  registerTool<InputArgs extends StandardSchemaWithJSON | undefined = undefined>(
+    name: string,
+    config: ToolConfig<InputArgs>,
+    callback: ToolCallback<InputArgs>,
+  ): RegisteredTool;
 }
 
 /** Which tools stay off. Every tool is on unless it is named here or GRIMMORY_MCP_READ_ONLY leaves it out. */
@@ -25,12 +49,26 @@ export interface ToolSelection {
   disabled?: ReadonlySet<string>;
 }
 
-/** A ToolServer that also records what was registered. */
+/** A ToolServer that also records what was registered, and turns tools on and off for the account. */
 export interface GatedToolServer extends ToolServer {
   /** Every registered tool name, in order. */
   readonly registered: string[];
   /** The registered names that are off: named in GRIMMORY_MCP_DISABLE_TOOLS, or writes under GRIMMORY_MCP_READ_ONLY. */
   readonly disabled: string[];
+  /** The permission each tool needs, by name; the tools any account may use are not in it. */
+  readonly permissions: ReadonlyMap<string, Permission>;
+  /** The registered names that are off because the account lacks their permission. */
+  readonly unpermitted: string[];
+  /**
+   * Turn off the tools whose permission the account lacks, and turn on the others that the settings leave on.
+   * Without an account every tool is on, as far as the settings allow. Tells the client when its list changed.
+   */
+  applyAccount(account: Account | undefined): void;
+}
+
+/** The sentence a tool's description ends with when the tool needs a permission. */
+export function permissionSentence(permission: Permission): string {
+  return permission === 'admin' ? 'Admins only.' : `Needs the "${PERMISSION_LABELS[permission]}" permission or admin.`;
 }
 
 /**
@@ -61,23 +99,47 @@ export function parseReadOnly(raw: string | undefined): boolean {
 
 /**
  * Wrap the server so that tools left out by the selection are registered disabled: they then do not appear in
- * tools/list and cannot be called.
+ * tools/list and cannot be called. applyAccount does the same for the tools the account lacks the permission for.
  */
 export function createToolServer(server: McpServer, selection: ToolSelection = {}): GatedToolServer {
-  const register = server.registerTool.bind(server) as (...args: unknown[]) => ReturnType<McpServer['registerTool']>;
+  const register = server.registerTool.bind(server) as (...args: unknown[]) => RegisteredTool;
   const registered: string[] = [];
   const disabled: string[] = [];
-  const registerTool = ((name: string, config: { annotations?: ToolAnnotations }, callback: unknown) => {
-    const tool = register(name, config, callback);
+  const permissions = new Map<string, Permission>();
+  const unpermitted: string[] = [];
+  const tools = new Map<string, RegisteredTool>();
+  const registerTool = ((name: string, config: ToolConfig<StandardSchemaWithJSON | undefined>, callback: unknown) => {
+    const { permission, ...rest } = config;
+    const description = permission ? `${rest.description} ${permissionSentence(permission)}` : rest.description;
+    const tool = register(name, { ...rest, description }, callback);
     registered.push(name);
+    tools.set(name, tool);
+    if (permission) permissions.set(name, permission);
     const changesSomething = config.annotations?.readOnlyHint !== true;
     if (selection.disabled?.has(name) || (selection.readOnly && changesSomething)) {
       tool.disable();
       disabled.push(name);
     }
     return tool;
-  }) as McpServer['registerTool'];
-  return { registerTool, registered, disabled };
+  }) as ToolServer['registerTool'];
+
+  const applyAccount = (account: Account | undefined) => {
+    let changed = false;
+    unpermitted.length = 0;
+    for (const [name, tool] of tools) {
+      if (disabled.includes(name)) continue;
+      const permission = permissions.get(name);
+      const permitted = account === undefined || permission === undefined || allows(account, permission);
+      if (!permitted) unpermitted.push(name);
+      // Set directly, so that the client hears of the change once and not once per tool.
+      if (tool.enabled !== permitted) {
+        tool.enabled = permitted;
+        changed = true;
+      }
+    }
+    if (changed) server.sendToolListChanged();
+  };
+  return { registerTool, registered, disabled, permissions, unpermitted, applyAccount };
 }
 
 // ---------------------------------------------------------------------------

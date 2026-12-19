@@ -31,7 +31,7 @@ describe("grimmory_refresh_reviews", () => {
     expect(await reviews()).toHaveLength(REVIEWS.reviews.length);
   });
 
-  it("is refused without the Edit Single Metadata permission", async () => {
+  it("is left out without the Edit Single Metadata permission, which Grimmory requires", async () => {
     // With downloads on, the tool leaves the call to Grimmory, which refuses before it downloads anything.
     const restore = await changeSetting<{ downloadEnabled: boolean }>(
       "METADATA_PUBLIC_REVIEWS_SETTINGS",
@@ -39,10 +39,7 @@ describe("grimmory_refresh_reviews", () => {
       (settings) => ({ ...settings, downloadEnabled: true }),
     );
     try {
-      const result = await as.call("reader", "grimmory_refresh_reviews", { bookId: book() });
-
-      expect(result.isError).toBe(true);
-      expect(result.text).toMatch(/refresh with 403/);
+      await as.expectWithheld("reader", "grimmory_refresh_reviews", { bookId: book() }, /refresh with 403/);
     } finally {
       await restore();
     }
@@ -51,13 +48,10 @@ describe("grimmory_refresh_reviews", () => {
 });
 
 describe("grimmory_delete_review", () => {
-  it("is refused without the Edit Single Metadata permission", async () => {
+  it("is left out without the Edit Single Metadata permission, which Grimmory requires", async () => {
     const [review] = await reviews();
 
-    const result = await as.call("reader", "grimmory_delete_review", { reviewId: review!.id });
-
-    expect(result.isError).toBe(true);
-    expect(result.text).toMatch(/reviews\/\d+ with 403/);
+    await as.expectWithheld("reader", "grimmory_delete_review", { reviewId: review!.id }, /reviews\/\d+ with 403/);
   });
 
   it("deletes one review", async () => {
@@ -71,11 +65,8 @@ describe("grimmory_delete_review", () => {
 });
 
 describe("grimmory_delete_all_book_reviews", () => {
-  it("is refused without the Edit Single Metadata permission", async () => {
-    const result = await as.call("reader", "grimmory_delete_all_book_reviews", { bookId: book() });
-
-    expect(result.isError).toBe(true);
-    expect(result.text).toMatch(/reviews\/book\/\d+ with 403/);
+  it("is left out without the Edit Single Metadata permission, which Grimmory requires", async () => {
+    await as.expectWithheld("reader", "grimmory_delete_all_book_reviews", { bookId: book() }, /reviews\/book\/\d+ with 403/);
   });
 
   it("deletes every review of a book", async () => {

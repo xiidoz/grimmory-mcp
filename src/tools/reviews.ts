@@ -14,7 +14,6 @@ import {
 import type { AppSettingsSubset, Book, BookReview } from '../types.js';
 import { asArray, failure, READ_ONLY_EXTERNAL, RETRY_NOTE, type ToolServer, writeHints } from './common.js';
 
-const EDIT_PERMISSION = 'Needs the "Edit Single Metadata" permission or admin.';
 const REVIEW_SETTINGS = '"Download Public Reviews" and "Review Sources", under "Public Reviews" in the metadata settings';
 
 /**
@@ -51,9 +50,10 @@ export function registerReviewTools(server: ToolServer, client: GrimmoryClient, 
       description:
         'Delete the stored reviews of a book and download them again from the review sources enabled in ' +
         "Grimmory's Public Reviews settings. Refused when the book's reviews are locked (Grimmory would keep them) " +
-        `or downloads are off (Grimmory would delete them and download none). ${EDIT_PERMISSION} ${RETRY_NOTE}`,
+        `or downloads are off (Grimmory would delete them and download none). ${RETRY_NOTE}`,
       inputSchema: RefreshBookReviewsInputSchema,
       annotations: writeHints({ destructive: true, idempotent: false, external: true }),
+      permission: 'canEditMetadata',
     },
     async (args, ctx) => {
       // Grimmory deletes the stored reviews before it downloads, and answers
@@ -101,9 +101,10 @@ export function registerReviewTools(server: ToolServer, client: GrimmoryClient, 
   server.registerTool(
     'grimmory_delete_review',
     {
-      description: `Delete one stored review. ${EDIT_PERMISSION} ${RETRY_NOTE}`,
+      description: `Delete one stored review. ${RETRY_NOTE}`,
       inputSchema: DeleteReviewInputSchema,
       annotations: writeHints({ destructive: true, idempotent: true }),
+      permission: 'canEditMetadata',
     },
     async (args, ctx) => {
       const result = await client.delete<void>(apiPath`reviews/${args.reviewId}`, undefined, { signal: ctx.mcpReq.signal });
@@ -119,9 +120,10 @@ export function registerReviewTools(server: ToolServer, client: GrimmoryClient, 
     {
       description:
         'Delete every stored review of a book. They can be downloaded again with grimmory_refresh_reviews. ' +
-        `${EDIT_PERMISSION} ${RETRY_NOTE}`,
+        RETRY_NOTE,
       inputSchema: DeleteAllBookReviewsInputSchema,
       annotations: writeHints({ destructive: true, idempotent: true }),
+      permission: 'canEditMetadata',
     },
     async (args, ctx) => {
       const result = await client.delete<void>(apiPath`reviews/book/${args.bookId}`, undefined, {

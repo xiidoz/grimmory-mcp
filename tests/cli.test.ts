@@ -155,8 +155,9 @@ describe("logout", () => {
     const result = await run(["logout", "--everywhere"]);
 
     expect(result.code, result.errors).toBe(0);
-    expect(fake.requests.map((r) => `${r.method} ${r.path}`)).toEqual(["POST /api/v1/auth/logout"]);
-    expect(fake.requests[0]!.headers.get("authorization")).toBe(`Bearer ${session.accessToken}`);
+    // Signing in with the stored session reads what the account may do, as every sign-in does.
+    expect(fake.requests.map((r) => `${r.method} ${r.path}`)).toEqual(["GET /api/v1/users/me", "POST /api/v1/auth/logout"]);
+    expect(fake.requests[1]!.headers.get("authorization")).toBe(`Bearer ${session.accessToken}`);
     expect(existsSync(file)).toBe(false);
     expect(result.output).toContain("everywhere: the web app and every other program have to sign in again");
   });

@@ -6,6 +6,7 @@ import type { GrimmoryClient, SignInMethod, SignInStatus } from '../services/gri
 import type { SessionSource } from '../services/session-store.js';
 import type { ResponseFormatter } from '../services/response-formatter.js';
 import { GetSignInStatusInputSchema } from '../schemas/index.js';
+import { PERMISSION_LABELS } from '../permissions.js';
 import { READ_ONLY, type ToolServer } from './common.js';
 
 const METHODS: Record<SignInMethod, string> = {
@@ -46,6 +47,16 @@ export function describeSignInStatus(status: SignInStatus): string {
   } else {
     lines.push('- **Signed in:** no');
   }
+  if (status.account) {
+    const { permissions, libraries } = status.account;
+    const admin = permissions.includes(PERMISSION_LABELS.admin);
+    lines.push(
+      admin
+        ? '- **Permissions:** all, as an admin'
+        : `- **Permissions:** ${permissions.length > 0 ? permissions.join(', ') : 'none'}; tools that need others are left out.`,
+      `- **Libraries:** ${admin ? 'all, as an admin' : libraries.length > 0 ? libraries.join(', ') : 'none'}`,
+    );
+  }
   if (status.last) {
     const what = status.last.what === 'refresh' ? 'Last renewal of the session' : 'Last sign-in';
     lines.push(
@@ -67,9 +78,10 @@ export function registerSignInTools(server: ToolServer, client: GrimmoryClient, 
     {
       description:
         'How this server signs in to Grimmory and whether that works: the address, the method, the account, how ' +
-        'long the session lasts, and why the last sign-in failed or the settings are wrong. Call it when other ' +
-        'tools report a sign-in or settings problem. Needs no Grimmory permission, and never shows a password or ' +
-        'token.',
+        'long the session lasts, and why the last sign-in failed or the settings are wrong. Also the permissions ' +
+        'and libraries of the account; this server leaves out the tools whose permission it lacks. Call it when ' +
+        'other tools report a sign-in or settings problem, or a tool seems to be missing. Needs no Grimmory ' +
+        'permission, and never shows a password or token.',
       inputSchema: GetSignInStatusInputSchema,
       annotations: READ_ONLY,
     },

@@ -8,7 +8,7 @@ import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Book } from "../../../src/types.js";
 import { confirmToken } from "../../helpers/confirm-token.js";
-import { accounts, asAdmin, bookId, changeSetting } from "../helpers.js";
+import { accounts, asAdmin, bookId, changeSetting, downloadAsAdmin } from "../helpers.js";
 
 const EPUB = "Workbench/Northanger Abbey.epub";
 const CBZ = "Workbench/Little Nemo in Slumberland 001.cbz";
@@ -18,12 +18,11 @@ const IMAGE = "http://127.0.0.1:5556/dex/theme/logo.png";
 
 const as = accounts();
 const read = (file: string) => asAdmin<Book>("GET", `books/${bookId(file)}`);
-const coverUpdatedOn = async (file: string) => (await read(file)).metadata?.coverUpdatedOn;
+const sha256 = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
 /** The SHA-256 of the file in the copy of the test set that Grimmory works on. */
-const hash = (file: string) =>
-  createHash("sha256")
-    .update(readFileSync(join(dirname(process.env.GRIMMORY_IT_SEED!), "books", file)))
-    .digest("hex");
+const hash = (file: string) => sha256(readFileSync(join(dirname(process.env.GRIMMORY_IT_SEED!), "books", file)));
+// Grimmory dates a cover change in whole seconds, so two changes can share a date: the tests compare the image.
+const cover = async (file: string) => sha256(await downloadAsAdmin(`media/book/${bookId(file)}/cover`));
 
 let restoreSetting: (() => Promise<void>) | undefined;
 
@@ -66,24 +65,24 @@ describe("grimmory_set_cover", () => {
   });
 
   it("sets the cover from a URL and writes it into the EPUB file, as it says", async () => {
-    const before = { hash: hash(EPUB), cover: await coverUpdatedOn(EPUB) };
+    const before = { hash: hash(EPUB), cover: await cover(EPUB) };
 
     const result = await as.call("editor", "grimmory_set_cover", { bookId: bookId(EPUB), source: "url", url: IMAGE });
 
     expect(result.isError, result.text).toBe(false);
     expect(result.text).toContain('Grimmory also writes it into "Northanger Abbey.epub", replacing the cover inside the file.');
-    expect(await coverUpdatedOn(EPUB)).not.toBe(before.cover);
+    expect(await cover(EPUB)).not.toBe(before.cover);
     expect(hash(EPUB)).not.toBe(before.hash);
   });
 
   it("writes no generated cover into a comic", async () => {
-    const before = { hash: hash(CBZ), cover: await coverUpdatedOn(CBZ) };
+    const before = { hash: hash(CBZ), cover: await cover(CBZ) };
 
     const result = await as.call("editor", "grimmory_set_cover", { bookId: bookId(CBZ), source: "generated" });
 
     expect(result.isError, result.text).toBe(false);
     expect(result.text).toContain('Grimmory writes no cover into comic files, so "Little Nemo in Slumberland 001.cbz" stays as it was.');
-    expect(await coverUpdatedOn(CBZ)).not.toBe(before.cover);
+    expect(await cover(CBZ)).not.toBe(before.cover);
     expect(hash(CBZ)).toBe(before.hash);
   });
 
@@ -99,24 +98,24 @@ describe("grimmory_set_cover", () => {
   });
 
   it("relays a failed download and changes nothing", async () => {
-    const before = await coverUpdatedOn(EPUB);
+    const before = await cover(EPUB);
 
     const result = await as.call("editor", "grimmory_set_cover", { bookId: bookId(EPUB), source: "url", url: "http://127.0.0.1:1/none.png" });
 
     expect(result.isError).toBe(true);
-    expect(await coverUpdatedOn(EPUB)).toBe(before);
+    expect(await cover(EPUB)).toBe(before);
   });
 
   it("refuses a locked cover, which Grimmory would set from a URL", async () => {
     const locked = await as.call("editor", "grimmory_toggle_field_locks", { bookIds: [bookId(EPUB)], fields: ["coverLocked"], locked: true });
     expect(locked.isError, locked.text).toBe(false);
-    const before = await coverUpdatedOn(EPUB);
+    const before = await cover(EPUB);
 
     const result = await as.call("editor", "grimmory_set_cover", { bookId: bookId(EPUB), source: "url", url: IMAGE });
 
     expect(result.isError).toBe(true);
     expect(result.text).toContain("is locked");
-    expect(await coverUpdatedOn(EPUB)).toBe(before);
+    expect(await cover(EPUB)).toBe(before);
   });
 
   it("is left out without the Edit Single Metadata permission, which Grimmory requires", async () => {
@@ -126,7 +125,7 @@ describe("grimmory_set_cover", () => {
 
 describe("grimmory_regenerate_covers", () => {
   it("previews a library, then starts on its books", async () => {
-    const before = await coverUpdatedOn(CBZ);
+    const before = await cover(CBZ);
     const args = { libraryId: (await read(CBZ)).libraryId, source: "file" };
 
     const preview = await as.call("admin", "grimmory_regenerate_covers", args);
@@ -140,7 +139,7 @@ describe("grimmory_regenerate_covers", () => {
     expect(result.isError, result.text).toBe(false);
     expect(result.text).toContain('Grimmory started to regenerate the covers of 5 books in "Workbench" from their files.');
     // Grimmory works through them in the background.
-    await expect.poll(() => coverUpdatedOn(CBZ), { timeout: 30_000, interval: 1_000 }).not.toBe(before);
+    await expect.poll(() => cover(CBZ), { timeout: 30_000, interval: 1_000 }).not.toBe(before);
   });
 
   it("names the IDs it did not find, and what Grimmory writes generated covers into", async () => {

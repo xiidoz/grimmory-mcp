@@ -1,0 +1,419 @@
+// ============================================================================
+// Grimmory MCP Server — Checking where Grimmory will move files
+// ============================================================================
+//
+// With "Auto-Move Files on Metadata Update" on, Grimmory v3.6.0 moves a book's files to its library's naming pattern
+// after a metadata change, and replaces any file already at the new path. Before such a change, the writes work out
+// where each file of each book they change would go, and compare that with the files of the other books in the same
+// library folder and with the new paths of the other books of the write.
+
+import type { MergeMetadataType } from '../enums.js';
+import {
+  changedMetadata,
+  effectivePattern,
+  foldPath,
+  libraryPath,
+  PATTERN_FIELDS,
+  planBookMoves,
+  type PatternMetadata,
+} from '../naming-pattern.js';
+import type { GrimmoryClient } from '../services/grimmory-client.js';
+import type { FormattedResponse, ResponseFormatter } from '../services/response-formatter.js';
+import type { AuthorDetails, Book, BookFile, BookMetadata, BrowsePage, Library, SidecarMetadata } from '../types.js';
+import { asArray, type Progress, readBooks } from './common.js';
+
+/** Books a list page holds, the most Grimmory gives. */
+export const PAGE_SIZE = 100;
+
+/** The description sentence of the writes that check the paths first. */
+export const PATH_CHECK_NOTE =
+  'With auto-move on, it first works out where the files would go, and refuses a change that would move a file ' +
+  'onto the file of another book in the same library folder, or onto the new path of another book of the change.';
+
+/** When the writes that check the paths answer with a preview, after "when", for confirmWhenNote. */
+export const PATH_RISK = 'a new path differs from another file only in case or accent encoding, or the paths cannot be checked';
+
+// ---------------------------------------------------------------------------
+// The check
+// ---------------------------------------------------------------------------
+
+/** A book a write changes, read in full, with its metadata after the write. */
+export interface BookChange {
+  book: Book;
+  metadata: PatternMetadata;
+}
+
+/** A file that would land where another book's file is, or will be. */
+export interface Collision {
+  bookId: number;
+  from: string;
+  to: string;
+  otherBookId: number;
+  /** The other book's file, or its new path in the same write. */
+  otherPath: string;
+  otherMoves: boolean;
+  /** Equal paths; otherwise they differ only in case or accent encoding. */
+  exact: boolean;
+}
+
+export type PathCheck =
+  | { kind: 'clear' }
+  | { kind: 'collides'; collisions: Collision[] }
+  | { kind: 'unchecked'; reason: string };
+
+const CLEAR: PathCheck = { kind: 'clear' };
+
+const AUTO_MOVE_UNKNOWN: PathCheck = {
+  kind: 'unchecked',
+  reason: 'Grimmory\'s settings do not say whether "Auto-Move Files on Metadata Update" is on',
+};
+
+/** A file's place: the library folder it is in, and its path inside that folder. */
+interface Place {
+  bookId: number;
+  root: string;
+  path: string;
+  /** A new path of a book of the write. */
+  moves: boolean;
+}
+
+/**
+ * The library folder a book's files are in, as Grimmory's absolute path of the primary file shows it. A library can
+ * have several folders; books whose answer gives no absolute path are placed in their library as a whole.
+ */
+function rootOf(book: Book): string {
+  const file = book.primaryFile;
+  const inside = file && libraryPath(file);
+  const full = file?.filePath?.replace(/\\/g, '/');
+  if (inside && full?.endsWith(`/${inside}`)) return full.slice(0, -inside.length - 1);
+  return `library ${book.libraryId}`;
+}
+
+const folderOf = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf('/')));
+const exactKey = (place: Place) => `${place.root}\u0000${place.path}`;
+const foldedKey = (place: Place) => `${place.root}\u0000${foldPath(place.path)}`;
+
+/**
+ * Check where the files of these books would go after a write, before it is made. Reads Grimmory's libraries, the
+ * book list of each library a file would move in, and the books whose primary file sits in a folder a file would move
+ * into, for their other files.
+ */
+export async function checkPaths(
+  client: GrimmoryClient,
+  signal: AbortSignal,
+  changes: readonly BookChange[],
+  uploadPattern: string | null | undefined,
+  progress?: Progress,
+): Promise<PathCheck> {
+  if (changes.length === 0) return CLEAR;
+  const libraries = await client.get<Library[]>('libraries', undefined, { signal });
+  if (!libraries.success) return { kind: 'unchecked', reason: `Grimmory's libraries could not be read (${libraries.error})` };
+  const patterns = new Map(asArray(libraries.data).map((library) => [library.id, library.fileNamingPattern]));
+
+  const changed = new Set(changes.map((change) => change.book.id));
+  const occupied: Place[] = [];
+  const targets: (Place & { from: string })[] = [];
+  for (const { book, metadata } of changes) {
+    if (!patterns.has(book.libraryId)) return { kind: 'unchecked', reason: `the library of book ${book.id} could not be read` };
+    const { pattern } = effectivePattern(patterns.get(book.libraryId), uploadPattern);
+    const plan = planBookMoves(book, metadata, pattern);
+    if (!plan.ok) return { kind: 'unchecked', reason: `the new paths of book ${book.id} cannot be worked out: ${plan.reason}` };
+    const root = rootOf(book);
+    for (const file of plan.files) {
+      occupied.push({ bookId: book.id!, root, path: file.from, moves: false });
+      if (file.to !== file.from) targets.push({ bookId: book.id!, root, path: file.to, from: file.from, moves: true });
+    }
+  }
+  if (targets.length === 0) return CLEAR;
+
+  // The other books of each library a file moves in; their other files only where a file moves into their folder.
+  const folders = new Set(targets.map((target) => foldPath(`${target.root}\u0000${folderOf(target.path)}`)));
+  const movers = new Set(targets.map((target) => target.bookId));
+  const libraryIds = new Set(changes.filter(({ book }) => movers.has(book.id!)).map(({ book }) => book.libraryId));
+  const toRead: number[] = [];
+  for (const libraryId of libraryIds) {
+    for (let page = 0; ; page++) {
+      const list = await client.get<BrowsePage<Book>>(
+        'books/page',
+        // Sending `sort` makes Grimmory page in a defined order.
+        { page, size: PAGE_SIZE, sort: 'addedOn', facet: [`library:${libraryId}`] },
+        { signal },
+      );
+      if (!list.success) return { kind: 'unchecked', reason: `the books of library ${libraryId} could not be listed (${list.error})` };
+      const totalPages = list.data?.page?.totalPages ?? 1;
+      if (progress?.total !== undefined && page === 0) progress.total += totalPages;
+      progress?.step(`Listed page ${page + 1} of ${totalPages} of library ${libraryId}`);
+      for (const item of asArray(list.data?.content)) {
+        const path = item.primaryFile && libraryPath(item.primaryFile);
+        if (item.id === undefined || changed.has(item.id) || !path) continue;
+        const root = rootOf(item);
+        occupied.push({ bookId: item.id, root, path, moves: false });
+        if (folders.has(foldPath(`${root}\u0000${folderOf(path)}`))) toRead.push(item.id);
+      }
+      if (page + 1 >= totalPages) break;
+    }
+  }
+  if (progress?.total !== undefined) progress.total += toRead.length;
+  const neighbours = await readBooks(client, toRead, signal, progress);
+  if (neighbours.failed) return { kind: 'unchecked', reason: `the books in the new folders could not be read (${neighbours.failed.error})` };
+  for (const book of neighbours.books) {
+    const root = rootOf(book);
+    for (const file of [...(book.alternativeFormats ?? []), ...(book.supplementaryFiles ?? [])] as BookFile[]) {
+      const path = libraryPath(file);
+      if (path) occupied.push({ bookId: book.id!, root, path, moves: false });
+    }
+  }
+
+  const index = new Map<string, Place[]>();
+  for (const place of [...occupied, ...targets]) index.set(foldedKey(place), [...(index.get(foldedKey(place)) ?? []), place]);
+  const collisions: Collision[] = [];
+  const pairs = new Set<string>();
+  for (const target of targets) {
+    for (const other of index.get(foldedKey(target)) ?? []) {
+      if (other.bookId === target.bookId) continue;
+      // Two new paths that meet are one collision, not two.
+      if (other.moves) {
+        const pair = `${Math.min(target.bookId, other.bookId)}:${Math.max(target.bookId, other.bookId)}:${foldedKey(target)}`;
+        if (pairs.has(pair)) continue;
+        pairs.add(pair);
+      }
+      collisions.push({
+        bookId: target.bookId,
+        from: target.from,
+        to: target.path,
+        otherBookId: other.bookId,
+        otherPath: other.path,
+        otherMoves: other.moves,
+        exact: exactKey(other) === exactKey(target),
+      });
+    }
+  }
+  return collisions.length > 0 ? { kind: 'collides', collisions } : CLEAR;
+}
+
+// ---------------------------------------------------------------------------
+// The metadata after a write
+// ---------------------------------------------------------------------------
+
+/** What checkFileSettings reads of the settings that decide whether and where files move. */
+export interface MoveSettings {
+  autoMove: boolean | undefined;
+  uploadPattern: string | null | undefined;
+}
+
+/** A name as Grimmory's database compares author names, series names and other values: without case or accents. */
+export function foldName(name: string): string {
+  return name.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trimEnd();
+}
+
+const isMissing = (value: unknown) => value === undefined || value === null || (typeof value === 'string' && value.trim() === '');
+
+/**
+ * The names Grimmory gives the authors of a write, by given name. Grimmory looks each name up without regard to case
+ * or accents and gives the book the name of the author it finds, as authors/by-name does; a name it does not find
+ * becomes a new author, which later names of the same write then find. Undefined when an author could not be looked
+ * up.
+ */
+export async function storedAuthorNames(
+  client: GrimmoryClient,
+  names: readonly string[],
+  signal: AbortSignal,
+): Promise<Map<string, string> | undefined> {
+  const stored = new Map<string, string>();
+  const created = new Map<string, string>();
+  for (const name of new Set(names.filter((name) => !isMissing(name)))) {
+    const found = await client.get<AuthorDetails>('authors/by-name', { name }, { signal });
+    if (found.success && found.data?.name) {
+      stored.set(name, found.data.name);
+      continue;
+    }
+    // Grimmory v3.6.0 answers a name it does not know with 400 (or 404).
+    if (found.success || found.kind !== 'http' || (found.status !== 400 && found.status !== 404)) return undefined;
+    const key = foldName(name);
+    if (!created.has(key)) created.set(key, name);
+    stored.set(name, created.get(key)!);
+  }
+  return stored;
+}
+
+/** A change of one book's metadata, as a write gives it to Grimmory. */
+export interface MetadataChange {
+  book: Book;
+  change: Partial<PatternMetadata>;
+  clear?: readonly string[];
+  /** The given authors are added to the current ones instead of replacing them. */
+  mergeAuthors?: boolean;
+  /** Grimmory leaves locked fields as they are, as in sidecar imports. */
+  keepLocked?: boolean;
+}
+
+/** The metadata a book's file names come from after a change, with the authors' names as Grimmory stores them. */
+export function metadataAfter(change: MetadataChange, stored: ReadonlyMap<string, string>): PatternMetadata {
+  const metadata = change.book.metadata;
+  const locked = (field: string) => change.keepLocked === true && metadata?.[`${field}Locked`] === true;
+  const given: Partial<PatternMetadata> = {};
+  for (const field of PATTERN_FIELDS) {
+    const value = change.change[field];
+    if (!isMissing(value) && !locked(field)) Object.assign(given, { [field]: value });
+  }
+  if (given.authors) {
+    const names = [...new Set(given.authors.filter((name) => !isMissing(name)).map((name) => stored.get(name) ?? name))];
+    const current = metadata?.authors ?? [];
+    given.authors = change.mergeAuthors ? [...current, ...names.filter((name) => !current.includes(name))] : names;
+    if (given.authors.length === 0) delete given.authors;
+  }
+  return changedMetadata(metadata, given, (change.clear ?? []).filter((field) => !locked(field)));
+}
+
+/**
+ * The change that importing a sidecar file makes to a book's metadata; undefined when the file holds no metadata, so
+ * Grimmory changes nothing.
+ */
+export function sidecarChange(sidecar: SidecarMetadata | undefined): Partial<PatternMetadata> | undefined {
+  const m = sidecar?.metadata;
+  if (!m || typeof m !== 'object') return undefined;
+  const text = (value: unknown) => (typeof value === 'string' ? value : undefined);
+  const series = typeof m.series === 'object' && m.series !== null ? (m.series as Record<string, unknown>) : {};
+  return {
+    title: text(m.title),
+    subtitle: text(m.subtitle),
+    authors: Array.isArray(m.authors) ? m.authors.filter((name): name is string => typeof name === 'string') : undefined,
+    publisher: text(m.publisher),
+    publishedDate: text(m.publishedDate),
+    language: text(m.language),
+    isbn13: text(m.isbn13),
+    isbn10: text(m.isbn10),
+    seriesName: text(series.name),
+    seriesNumber: typeof series.number === 'number' ? series.number : undefined,
+  };
+}
+
+/** The check of a write that changes these books' metadata: clear while auto-move is off. */
+export async function checkMetadataChanges(
+  client: GrimmoryClient,
+  signal: AbortSignal,
+  settings: MoveSettings,
+  changes: readonly MetadataChange[],
+  progress?: Progress,
+): Promise<PathCheck> {
+  if (settings.autoMove === false) return CLEAR;
+  if (settings.autoMove === undefined) return AUTO_MOVE_UNKNOWN;
+  const names = changes.flatMap((change) => (change.clear?.includes('authors') ? [] : (change.change.authors ?? [])));
+  const stored = await storedAuthorNames(client, names, signal);
+  if (!stored) return { kind: 'unchecked', reason: 'the authors could not be looked up in Grimmory' };
+  const books = changes.map((change) => ({ book: change.book, metadata: metadataAfter(change, stored) }));
+  return checkPaths(client, signal, books, settings.uploadPattern, progress);
+}
+
+/** What grimmory_consolidate_metadata or grimmory_delete_metadata_values does to the books with the values. */
+export type ManagedChange = { merge: readonly string[]; into: readonly string[] } | { delete: readonly string[] };
+
+/**
+ * The metadata a book's file names come from after a merge or a deletion of values. Grimmory matches the values
+ * without case or accents. A merge gives each target the given spelling, removes each merged author from the book
+ * and adds the targets at the end of its authors, once for each merged author it had.
+ */
+export function metadataAfterManaged(type: MergeMetadataType, metadata: BookMetadata | undefined, change: ManagedChange): PatternMetadata {
+  const after = changedMetadata(metadata);
+  const matches = (value: string | null | undefined, values: readonly string[]) =>
+    typeof value === 'string' && values.some((other) => foldName(other) === foldName(value));
+  const single = (field: 'seriesName' | 'publisher' | 'language') => {
+    if ('delete' in change) {
+      if (!matches(after[field], change.delete)) return after;
+      const { [field]: _, ...rest } = after;
+      // Deleting a series also empties the series number.
+      if (field === 'seriesName') delete rest.seriesNumber;
+      return rest;
+    }
+    return matches(after[field], change.merge) ? { ...after, [field]: change.into[0] } : after;
+  };
+  switch (type) {
+    case 'authors': {
+      let authors = [...(after.authors ?? [])];
+      if ('delete' in change) authors = authors.filter((name) => !matches(name, change.delete));
+      else {
+        authors = authors.map((name) => change.into.find((target) => foldName(target) === foldName(name)) ?? name);
+        for (const merged of new Set(change.merge.map(foldName))) {
+          const at = authors.findIndex((name) => foldName(name) === merged);
+          if (at < 0) continue;
+          authors.splice(at, 1);
+          authors.push(...change.into);
+        }
+      }
+      const { authors: _, ...rest } = after;
+      return authors.length > 0 ? { ...rest, authors } : rest;
+    }
+    case 'series':
+      return single('seriesName');
+    case 'publishers':
+      return single('publisher');
+    case 'languages':
+      return single('language');
+    default:
+      // Genres, moods and tags are not in file names, but Grimmory still moves the books' files to their pattern.
+      return after;
+  }
+}
+
+/** The check of a merge or deletion of values, for the books with them that this account can see. */
+export async function checkManagedChange(
+  client: GrimmoryClient,
+  signal: AbortSignal,
+  settings: MoveSettings,
+  type: MergeMetadataType,
+  change: ManagedChange,
+  books: readonly Book[],
+  progress?: Progress,
+): Promise<PathCheck> {
+  if (settings.autoMove === false) return CLEAR;
+  if (settings.autoMove === undefined) return AUTO_MOVE_UNKNOWN;
+  const changes = books.map((book) => ({ book, metadata: metadataAfterManaged(type, book.metadata, change) }));
+  return checkPaths(client, signal, changes, settings.uploadPattern, progress);
+}
+
+// ---------------------------------------------------------------------------
+// What the writes tell the user
+// ---------------------------------------------------------------------------
+
+/** One line per collision. */
+export function collisionLines(collisions: readonly Collision[]): string[] {
+  return collisions.map((c) => {
+    const other = c.otherMoves ? `the new path of book ${c.otherBookId} in this change` : `the file of book ${c.otherBookId}`;
+    return c.exact
+      ? `book ${c.bookId}: \`${c.from}\` → \`${c.to}\`, onto ${other}`
+      : `book ${c.bookId}: \`${c.from}\` → \`${c.to}\`, which differs only in case or accent encoding from \`${c.otherPath}\`, ${other}`;
+  });
+}
+
+/** The refusal of a write that would move a file onto another book's file; undefined when there is none. */
+export function pathRefusal(formatter: ResponseFormatter, check: PathCheck): FormattedResponse | undefined {
+  if (check.kind !== 'collides') return undefined;
+  const exact = check.collisions.filter((collision) => collision.exact);
+  if (exact.length === 0) return undefined;
+  return formatter.formatError(
+    [
+      'Refused: with "Auto-Move Files on Metadata Update" on, Grimmory would move files onto those of other books, ' +
+        'and Grimmory v3.6.0 replaces a file already at a new path, so a book would lose its file. Nothing was changed.',
+      ...collisionLines(exact).map((line) => `- ${line}`),
+      'Give the books metadata that leads to different paths; grimmory_preview_file_moves shows where the files would go.',
+    ].join('\n'),
+  );
+}
+
+/** For a preview: why the new paths need the user's agreement, with the files concerned; undefined when they do not. */
+export function pathRiskNote(check: PathCheck): string | undefined {
+  if (check.kind === 'clear') return undefined;
+  if (check.kind === 'unchecked') {
+    return (
+      `This server could not check where Grimmory will move the files: ${check.reason}. With "Auto-Move Files on ` +
+      'Metadata Update" on, Grimmory v3.6.0 replaces any file already at a new path.'
+    );
+  }
+  return [
+    'These new paths differ from other files only in case or accent encoding. Whether they are one file depends on ' +
+      'the storage, which this server cannot see: Linux file systems such as ext4, Btrfs, XFS and ZFS keep them ' +
+      "apart; NTFS, exFAT, FAT, macOS's default APFS, TrueNAS datasets made with the SMB preset and many SMB shares " +
+      'treat them as one, and there Grimmory v3.6.0 would replace the other file.',
+    ...collisionLines(check.collisions).map((line) => `- ${line}`),
+  ].join('\n');
+}

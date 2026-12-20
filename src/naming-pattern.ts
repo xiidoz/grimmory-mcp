@@ -316,16 +316,21 @@ export function planBookMoves(book: Book, metadata: PatternMetadata, pattern: st
   return { ok: true, moves: files.some((file) => file.from !== file.to), files };
 }
 
+/** A path as many volumes compare names: without regard to case or to how accented letters are encoded. */
+export function foldPath(path: string): string {
+  return path.normalize('NFC').toLowerCase();
+}
+
 /**
  * The paths that files of more than one book point at. Paths are compared within a library and without regard to
- * case or accent encoding, which many volumes treat as one name.
+ * case or accent encoding (see foldPath).
  */
 export function pathsInCommon(
   files: readonly { bookId: number; libraryId: number; path: string }[],
 ): { path: string; bookIds: number[] }[] {
   const owners = new Map<string, { path: string; bookIds: Set<number> }>();
   for (const { bookId, libraryId, path } of files) {
-    const key = `${libraryId}:${path.normalize('NFC').toLowerCase()}`;
+    const key = `${libraryId}:${foldPath(path)}`;
     const owner = owners.get(key) ?? { path, bookIds: new Set<number>() };
     owners.set(key, { path: owner.path, bookIds: owner.bookIds.add(bookId) });
   }

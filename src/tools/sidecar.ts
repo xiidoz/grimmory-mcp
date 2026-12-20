@@ -16,26 +16,43 @@ import {
   GetSidecarStatusInputSchema,
   ImportSidecarInputSchema,
 } from '../schemas/index.js';
-import type { AppSettingsSubset, Book, Library, SidecarMetadata } from '../types.js';
+import type { AppSettingsSubset, Book, BrowsePage, Library, SidecarMetadata } from '../types.js';
+import { mapWithLimit } from '../utils.js';
 import {
+  asArray,
   AUTO_MOVE_NOTE,
   checkFileSettings,
   CONFIRM_NOTE,
   confirmation,
+  confirmWhenNote,
   count,
   countBooks,
   failure,
   fileMoves,
   movesNote,
   PREVIEW_MOVES_NOTE,
+  Progress,
   READ_ONLY,
   readBookFirst,
+  readBooks,
   RETRY_NOTE,
   type ToolServer,
   unlistedMovesNote,
   withNote,
   writeHints,
 } from './common.js';
+import {
+  checkMetadataChanges,
+  type MetadataChange,
+  type MoveSettings,
+  PAGE_SIZE,
+  PATH_CHECK_NOTE,
+  type PathCheck,
+  PATH_RISK,
+  pathRefusal,
+  pathRiskNote,
+  sidecarChange,
+} from './path-check.js';
 
 const SIDECAR_SETTING = '"Enable Sidecar JSON", under "Sidecar JSON Files" in the Metadata Persistence settings';
 
@@ -74,6 +91,66 @@ export function registerSidecarTools(server: ToolServer, client: GrimmoryClient,
     if (!settings.success) return null;
     if (settings.data?.metadataPersistenceSettings?.sidecarSettings?.enabled === true) return null;
     return `Sidecar files are turned off in Grimmory, so it would write nothing. Nothing was changed. Turn on ${SIDECAR_SETTING}.`;
+  };
+
+  /**
+   * The metadata changes of importing these books' sidecar files, for the check of the new paths; books without a
+   * sidecar file change nothing. The reason when a file could not be read.
+   */
+  const sidecarChanges = async (books: readonly Book[], signal: AbortSignal, progress?: Progress) => {
+    const reads = await mapWithLimit(books, 5, async (book) => {
+      const read = await client.get<SidecarMetadata>(apiPath`books/${book.id!}/sidecar`, undefined, { signal });
+      progress?.step(`Read the sidecar file of book ${book.id}`);
+      return read;
+    });
+    const changes: MetadataChange[] = [];
+    for (const [index, read] of reads.entries()) {
+      const book = books[index]!;
+      if (!read.success) {
+        if (read.kind === 'http' && read.status === 404) continue;
+        return `the sidecar file of book ${book.id} could not be read (${read.error})`;
+      }
+      const change = sidecarChange(read.data);
+      if (change) changes.push({ book, change, keepLocked: true });
+    }
+    return changes;
+  };
+
+  /**
+   * The check of importing the sidecar files of every book in a library: lists the books, reads their sidecar files,
+   * and reads in full the books that have one. How many books there are is known only once they are listed, so the
+   * progress has no total.
+   */
+  const checkLibraryImport = async (libraryId: number, files: MoveSettings, signal: AbortSignal, progress: Progress): Promise<PathCheck> => {
+    const ids: number[] = [];
+    for (let page = 0; ; page++) {
+      // Sending `sort` makes Grimmory page in a defined order.
+      const list = await client.get<BrowsePage<Book>>(
+        'books/page',
+        { page, size: PAGE_SIZE, sort: 'addedOn', facet: [`library:${libraryId}`] },
+        { signal },
+      );
+      if (!list.success) return { kind: 'unchecked', reason: `the books of library ${libraryId} could not be listed (${list.error})` };
+      progress.step(`Listed page ${page + 1} of the library`);
+      for (const book of asArray(list.data?.content)) if (book.id !== undefined) ids.push(book.id);
+      if (page + 1 >= (list.data?.page?.totalPages ?? 1)) break;
+    }
+    const changes = await sidecarChanges(ids.map((id) => ({ id })), signal, progress);
+    if (typeof changes === 'string') return { kind: 'unchecked', reason: changes };
+    const read = await readBooks(client, changes.map((change) => change.book.id!), signal, progress);
+    if (read.failed || read.missing.length > 0) {
+      return { kind: 'unchecked', reason: 'the books with sidecar files could not all be read' };
+    }
+    const full = new Map(read.books.map((book) => [book.id, book]));
+    const withFiles = changes.map((change) => ({ ...change, book: full.get(change.book.id)! }));
+    return checkMetadataChanges(client, signal, files, withFiles, progress);
+  };
+
+  /** The check of importing these books' sidecar files; clear while auto-move is off. */
+  const checkImport = async (books: readonly Book[], files: MoveSettings, signal: AbortSignal, progress?: Progress): Promise<PathCheck> => {
+    const changes = files.autoMove ? await sidecarChanges(books, signal, progress) : [];
+    if (typeof changes === 'string') return { kind: 'unchecked', reason: changes };
+    return checkMetadataChanges(client, signal, files, changes, progress);
   };
 
   // -- grimmory_get_sidecar --------------------------------------------------
@@ -166,7 +243,8 @@ export function registerSidecarTools(server: ToolServer, client: GrimmoryClient,
         "Read a book's sidecar file from disk into Grimmory, replacing the book's metadata with it (locked fields " +
         `stay). Depending on its settings, Grimmory then writes the metadata into the book file. ${AUTO_MOVE_NOTE} ` +
         'The answer lists every file that moved. Refused for a .cbr or .cb7 comic while "Write Metadata to CBX" is ' +
-        `on: Grimmory would convert the file and could replace another file. ${RETRY_NOTE}`,
+        `on: Grimmory would convert the file and could replace another file. ${PATH_CHECK_NOTE} ` +
+        `${confirmWhenNote(`When ${PATH_RISK}`)} ${RETRY_NOTE}`,
       inputSchema: ImportSidecarInputSchema,
       annotations: writeHints({ destructive: true, idempotent: true }),
       permission: 'canEditMetadata',
@@ -177,6 +255,21 @@ export function registerSidecarTools(server: ToolServer, client: GrimmoryClient,
       const before = read.book;
       const files = await checkFileSettings(client, ctx.mcpReq.signal, [before]);
       if (!files.ok) return formatter.formatError(files.refusal);
+      // The sidecar file, then the pages of the library and the books the check reads.
+      const paths = await checkImport([before], files, ctx.mcpReq.signal, new Progress(ctx, 1));
+      const refusal = pathRefusal(formatter, paths);
+      if (refusal) return refusal;
+      const risk = pathRiskNote(paths);
+      if (risk) {
+        const confirm = confirmation(formatter, 'grimmory_import_sidecar', args);
+        if (confirm.refusal) return confirm.refusal;
+        if (!confirm.confirmed) {
+          return confirm.preview({
+            change: `This would read the sidecar file of book ${args.bookId} into Grimmory, replacing its metadata.`,
+            note: risk,
+          });
+        }
+      }
       const result = await client.post<{ message?: string }>(apiPath`books/${args.bookId}/sidecar/import`, {}, {
         signal: ctx.mcpReq.signal,
       });
@@ -239,7 +332,8 @@ export function registerSidecarTools(server: ToolServer, client: GrimmoryClient,
         'Read the sidecar file of every book in a library into Grimmory, replacing their metadata. Runs as one long ' +
         'job in Grimmory, which goes on even if this call is cancelled. Depending on its settings, Grimmory then ' +
         `writes the metadata into the book files. ${AUTO_MOVE_NOTE} Refused for a library with comics while "Write ` +
-        `Metadata to CBX" is on: Grimmory would convert files and could replace other files. ${CONFIRM_NOTE} ` +
+        `Metadata to CBX" is on: Grimmory would convert files and could replace other files. ${PATH_CHECK_NOTE} ` +
+        `To check, it reads every sidecar file of the library first. ${CONFIRM_NOTE} The preview says when ${PATH_RISK}. ` +
         RETRY_NOTE,
       inputSchema: BulkImportSidecarInputSchema,
       annotations: writeHints({ destructive: true, idempotent: true }),
@@ -257,11 +351,17 @@ export function registerSidecarTools(server: ToolServer, client: GrimmoryClient,
       const comics = !counts.success || (counts.data?.CBX ?? 0) > 0;
       const files = await checkFileSettings(client, ctx.mcpReq.signal, comics ? 'any' : []);
       if (!files.ok) return formatter.formatError(files.refusal);
+      const paths = files.autoMove
+        ? await checkLibraryImport(args.libraryId, files, ctx.mcpReq.signal, new Progress(ctx))
+        : await checkImport([], files, ctx.mcpReq.signal);
+      const refusal = pathRefusal(formatter, paths);
+      if (refusal) return refusal;
       if (!confirm.confirmed) {
         const which = await libraryWithCount(args.libraryId, library.name, ctx.mcpReq.signal);
+        const note = [files.autoMove ? PREVIEW_MOVES_NOTE : undefined, pathRiskNote(paths)].filter(Boolean).join('\n\n');
         return confirm.preview({
           change: `This would read the sidecar file of every book in ${which} into Grimmory, replacing their metadata.`,
-          ...(files.autoMove ? { note: PREVIEW_MOVES_NOTE } : {}),
+          ...(note ? { note } : {}),
         });
       }
       const result = await client.post<{ message?: string; imported?: number }>(

@@ -144,6 +144,14 @@ export interface Shelf {
   bookCount?: number;
 }
 
+/** model/dto/response/DuplicateGroup.java: books that one match finds alike, with the one Grimmory suggests keeping. */
+export interface DuplicateGroup {
+  suggestedTargetBookId?: number;
+  /** ISBN, EXTERNAL_ID, TITLE_AUTHOR, DIRECTORY or FILENAME. */
+  matchReason?: string;
+  books?: Book[];
+}
+
 /** model/dto/MagicShelf.java: a shelf whose books are those that match its rules. */
 export interface MagicShelf {
   id?: number;

@@ -274,3 +274,23 @@ describe("grimmory_get_series", () => {
     expect(result.text).toContain('No series "Sherlock Holmes" among the books this account can see.');
   });
 });
+
+describe("grimmory_get_books", () => {
+  it("gives the books in the order asked, and names the IDs it did not find or may not show", async () => {
+    const hound = bookId("Reading/The Hound of the Baskervilles.epub");
+    const pride = bookId("Reading/Pride and Prejudice.epub");
+    const workbench = bookId("Workbench/Northanger Abbey.epub");
+
+    const result = await as.call("reader", "grimmory_get_books", { bookIds: [hound, 999999, pride, workbench] });
+    const markdown = await as.call("reader", "grimmory_get_books", { bookIds: [hound, 999999], response_format: "markdown" });
+
+    expect(result.isError, result.text).toBe(false);
+    const body = result.json<{ content: { id: number; title: string }[]; missing: number[] }>();
+    expect(body.content.map((book) => [book.id, book.title])).toEqual([
+      [hound, "The Hound of the Baskervilles"],
+      [pride, "Pride and Prejudice"],
+    ]);
+    expect(body.missing).toEqual([999999, workbench]);
+    expect(markdown.text).toContain("Not found, or not visible to this account: IDs 999999.");
+  });
+});

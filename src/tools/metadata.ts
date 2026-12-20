@@ -16,6 +16,7 @@ import {
   GetComicInfoInputSchema,
   GetFileMetadataInputSchema,
   GetMetadataLockFieldsInputSchema,
+  ListMetadataProvidersInputSchema,
   LookupIsbnInputSchema,
   ProspectiveMetadataInputSchema,
   RecalcMatchScoresInputSchema,
@@ -178,6 +179,24 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
     formatter.formatError(
       `These book IDs do not exist or are not visible to this account: ${missing.join(', ')}. Nothing was changed.`,
     );
+
+  // -- grimmory_list_metadata_providers --------------------------------------
+
+  server.registerTool(
+    'grimmory_list_metadata_providers',
+    {
+      description:
+        "List Grimmory's metadata providers, such as Amazon, Google or Open Library, and whether each is on. " +
+        'A provider that is off finds nothing; grimmory_prospective_metadata takes providers by name.',
+      inputSchema: ListMetadataProvidersInputSchema,
+      annotations: READ_ONLY,
+    },
+    async (args, ctx) => {
+      const result = await client.get<MetadataProviderStatus[]>('metadata/providers', undefined, { signal: ctx.mcpReq.signal });
+      if (!result.success) return failure(formatter, result);
+      return formatter.formatMetadataProviders(asArray(result.data), args.response_format);
+    },
+  );
 
   // -- grimmory_lookup_isbn --------------------------------------------------
 

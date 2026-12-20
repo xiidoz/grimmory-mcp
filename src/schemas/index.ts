@@ -13,6 +13,7 @@ import {
   DEFAULT_PAGE_SIZE,
   MAX_FACETS,
   MAX_IDS_EXTERNAL_WRITE,
+  MAX_IDS_READ,
   MAX_IDS_WRITE,
   MAX_ITEMS_LOOP,
   MAX_PAGE_SIZE,
@@ -22,6 +23,8 @@ import {
   BOOK_FACET_KEYS,
   BOOK_SORT_KEYS,
   CLEAR_FLAGS,
+  DEFAULT_DUPLICATE_MATCHES,
+  DUPLICATE_MATCHES,
   LOCK_FIELD_ALIASES,
   LOCK_FIELDS,
   MERGE_METADATA_TYPES,
@@ -228,6 +231,32 @@ export const ListFacetsInputSchema = z
     path: ['valueSearch'],
   });
 
+export const GetBooksInputSchema = z
+  .object({
+    bookIds: idArraySchema('bookIds', MAX_IDS_READ).describe(`IDs of the books, at most ${MAX_IDS_READ}`),
+    response_format: ResponseFormatSchema,
+  })
+  .strict();
+
+export const FindDuplicatesInputSchema = z
+  .object({
+    libraryId: idSchema('libraryId').describe('ID of the library to search'),
+    matches: z
+      .array(z.enum(DUPLICATE_MATCHES, enumMessage('Each entry of matches', DUPLICATE_MATCHES)))
+      .min(1, { error: `matches needs at least one of: ${DUPLICATE_MATCHES.join(', ')}` })
+      .transform((matches) => [...new Set(matches)])
+      .default([...DEFAULT_DUPLICATE_MATCHES])
+      .describe(
+        'How to match books, in the order Grimmory tries them: "isbn", "external_id" (a provider\'s ID such as ' +
+          'Goodreads or Open Library), "title_author" (the same title and at least one author in common), ' +
+          '"directory" (the same subfolder; books right in a library folder are left out) and "filename" (the same ' +
+          'file name without its extension, case and ' +
+          `punctuation). Default ${DEFAULT_DUPLICATE_MATCHES.map((match) => `"${match}"`).join(', ')}, as Grimmory's web app.`,
+      ),
+    response_format: ResponseFormatSchema,
+  })
+  .strict();
+
 export const GetSeriesInputSchema = z
   .object({
     series: nonEmptyText('series', 500).describe('Name of the series, in any case; grimmory_list_facets with facet "series" names them'),
@@ -263,6 +292,8 @@ export const GetLibraryInputSchema = z
   .strict();
 
 export const ListShelvesInputSchema = z.object({ response_format: ResponseFormatSchema }).strict();
+
+export const ListMetadataProvidersInputSchema = z.object({ response_format: ResponseFormatSchema }).strict();
 
 export const GetShelfBooksInputSchema = z
   .object({

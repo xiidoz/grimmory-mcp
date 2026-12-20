@@ -1,0 +1,52 @@
+{
+  "account": "reader",
+  "method": "GET",
+  "path": "metadata/providers",
+  "status": 200,
+  "answer": [
+    {
+      "name": "AppleBooks",
+      "enabled": false
+    },
+    {
+      "name": "GoodReads",
+      "enabled": false
+    },
+    {
+      "name": "Audible",
+      "enabled": false
+    },
+    {
+      "name": "OpenLibrary",
+      "enabled": true
+    },
+    {
+      "name": "Google",
+      "enabled": false
+    },
+    {
+      "name": "Douban",
+      "enabled": false
+    },
+    {
+      "name": "Lubimyczytac",
+      "enabled": false
+    },
+    {
+      "name": "Amazon",
+      "enabled": false
+    },
+    {
+      "name": "Hardcover",
+      "enabled": false
+    },
+    {
+      "name": "Comicvine",
+      "enabled": false
+    },
+    {
+      "name": "Ranobedb",
+      "enabled": false
+    }
+  ]
+}

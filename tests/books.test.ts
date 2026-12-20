@@ -213,6 +213,32 @@ describe("grimmory_list_facets", () => {
   });
 });
 
+describe("grimmory_get_books", () => {
+  it("asks for the books by ID once each, and names the ones Grimmory did not give", async () => {
+    h.fake.on("GET", "/api/v1/books/batch", [createListBook({ id: 4 }), createListBook({ id: 2 })]);
+
+    const body = (await h.call("grimmory_get_books", { bookIds: [4, 9, 2, 4] })).json<ListJson<BookSummary> & { missing: number[] }>();
+    const markdown = await h.call("grimmory_get_books", { bookIds: [4, 9], response_format: "markdown" });
+
+    expect(h.fake.apiRequests[0]!.query.getAll("ids")).toEqual(["4", "9", "2"]);
+    expect(body.content.map((book) => book.id)).toEqual([4, 2]);
+    expect(body.missing).toEqual([9]);
+    expect(markdown.text).toContain("Not found, or not visible to this account: IDs 9.");
+  });
+
+  it("says when it found none, and takes at most 100 IDs", async () => {
+    h.fake.on("GET", "/api/v1/books/batch", []);
+
+    const none = await h.call("grimmory_get_books", { bookIds: [7], response_format: "markdown" });
+    const many = await h.call("grimmory_get_books", { bookIds: Array.from({ length: 101 }, (_, i) => i + 1) });
+
+    expect(none.text).toContain("None of these books exists or is visible to this account.");
+    expect(many.isError).toBe(true);
+    expect(many.text).toContain("bookIds takes at most 100 IDs per call");
+    expect(h.fake.apiRequests).toHaveLength(1);
+  });
+});
+
 describe("grimmory_get_series", () => {
   /** A book of the series, as the book list gives it. */
   const volume = (id: number, seriesNumber: number | undefined, title = `Volume ${id}`): Book => {

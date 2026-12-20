@@ -1,0 +1,10 @@
+{
+  "account": "admin",
+  "method": "GET",
+  "path": "libraries/health",
+  "status": 200,
+  "answer": {
+    "1": true,
+    "2": true
+  }
+}

@@ -171,6 +171,20 @@ async function waitForImport(token: string, id: number, expected: number, name: 
   throw new Error(`${name} holds ${count} of ${expected} books after ${IMPORT_TIMEOUT_MS / 1000} s.`);
 }
 
+/**
+ * Grimmory checks every 30 seconds whether the folders of each library can be read, and knows nothing of a library
+ * before its first check. Wait for it, so that the tests and recordings find both libraries checked.
+ */
+async function waitForHealth(token: string, ids: number[]) {
+  const deadline = Date.now() + 90_000;
+  while (Date.now() < deadline) {
+    const health = await request<Record<string, boolean>>("GET", "libraries/health", token);
+    if (ids.every((id) => String(id) in health)) return;
+    await sleep(2_000);
+  }
+  throw new Error(`Grimmory has not checked the folders of libraries ${ids.join(", ")} after 90 s.`);
+}
+
 export type Role = "reader" | "editor" | "librarian" | "outsider";
 
 /** 6. The role accounts: the permissions are Grimmory's, and each sees only the libraries named here. */
@@ -519,6 +533,8 @@ async function main() {
     await waitForImport(token, libraries[name].id, expected, name);
     step(`${name} (ID ${libraries[name].id}) holds its ${expected} books`);
   }
+  await waitForHealth(token, LIBRARIES.map((name) => libraries[name].id));
+  step("Grimmory has checked the folders of both libraries");
 
   const accounts = { admin } as Record<"admin" | Role, { username: string; password: string }>;
   for (const role of Object.keys(ROLES) as Role[]) {

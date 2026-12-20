@@ -149,6 +149,20 @@
           "tool_name": "grimmory_batch_isbn_lookup"
         }
       ]
+    },
+    {
+      "id": 10,
+      "prompt": "Which metadata providers are turned on in my Grimmory?",
+      "expected_output": "Call grimmory_list_metadata_providers and name the providers that are on",
+      "files": [],
+      "assertions": [
+        {
+          "name": "lists_providers",
+          "description": "Should call grimmory_list_metadata_providers",
+          "type": "tool_call",
+          "tool_name": "grimmory_list_metadata_providers"
+        }
+      ]
     }
   ]
 }

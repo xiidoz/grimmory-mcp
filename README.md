@@ -1,6 +1,6 @@
 # Grimmory MCP Server
 
-A [Model Context Protocol (MCP)](https://modelcontextprotocol.io) server for [Grimmory](https://github.com/grimmory-tools/grimmory), the self-hosted book library. It lets AI assistants such as Claude read and manage a Grimmory library through 57 tools.
+A [Model Context Protocol (MCP)](https://modelcontextprotocol.io) server for [Grimmory](https://github.com/grimmory-tools/grimmory), the self-hosted book library. It lets AI assistants such as Claude read and manage a Grimmory library through 60 tools.
 
 This is a fork of [bannert1337/grimmory-mcp](https://github.com/bannert1337/grimmory-mcp), the original server by bannert1337, repaired and checked against Grimmory v3.6.0. Install it from this fork until the changes are available upstream.
 
@@ -8,7 +8,7 @@ Tested with **Grimmory v3.6.0**.
 
 ## Features
 
-- **57 tools** for books, libraries, shelves, authors, reading status, notes, reviews, metadata, file moves, sidecar files and statistics
+- **60 tools** for books, libraries, shelves, authors, reading status, notes, reviews, metadata, file moves, sidecar files and statistics
 - **Write tools are marked as such**, so clients that honour MCP tool annotations can ask before each change. Turn them all off with one setting, or single tools by name
 - **Signs in with a session you store once in a terminal**, so that no password sits in the client's configuration, or with username and password, or through the proxy in front of Grimmory. Renews the session on its own. Starts even when the sign-in fails, and says why in every tool's answer
 - **JSON or Markdown** output, kept within a size limit
@@ -200,11 +200,11 @@ What an account may do is set in Grimmory under user management. After signing i
 
 | Grimmory permission | Tools it unlocks |
 |---|---|
-| none (any account) | `get_sign_in_status`; every reading tool for books, libraries, shelves, authors, notes, reviews, the notebook, similar books, file metadata, ComicInfo, lock names and sidecar files; `preview_file_moves` and `find_path_collisions`; your own read status, rating and progress; your own notes |
+| none (any account) | `get_sign_in_status`; every reading tool for books, libraries, shelves, authors, notes, reviews, the notebook, similar books, file metadata, ComicInfo, lock names, metadata providers and sidecar files; `preview_file_moves` and `find_path_collisions`; your own read status, rating and progress; your own notes |
 | Edit Single Metadata | `update_author`, `search_author_metadata`, `match_author`, `quick_match_author`, `unmatch_authors`, `auto_match_authors`, `search_author_photos`, `set_author_photo_url`, `refresh_reviews`, `delete_review`, `delete_all_book_reviews`, `update_book_metadata`, `toggle_field_locks`, `prospective_metadata`, `export_sidecar`, `import_sidecar`, `bulk_export_sidecar`, `bulk_import_sidecar` |
 | Access Bulk Metadata Editor | `bulk_edit_metadata`, `consolidate_metadata`, `delete_metadata_values` |
 | Bulk Lock/Unlock Metadata | `toggle_all_locks` |
-| Manage Library | `lookup_isbn`, `batch_isbn_lookup` |
+| Manage Library | `lookup_isbn`, `batch_isbn_lookup`, `find_duplicates` |
 | Delete Books | `delete_authors` |
 | View User Reading Statistics | `get_stats` |
 | Full Administrator Access | `recalculate_match_scores` |
@@ -243,13 +243,15 @@ At start, the server logs on stderr how many tools it turned off, and which name
 | `grimmory_list_facets` | The facets of the book list, or one facet's values with their numbers of books, for the same selection |
 | `grimmory_get_series` | The books of a series in the order of their numbers, with its total and the numbers missing or shared |
 | `grimmory_get_book` | One book in full, with its description |
+| `grimmory_get_books` | Up to 100 books by ID in one request, naming the IDs not found |
 
 ### Libraries
 
 | Tool | Description |
 |---|---|
-| `grimmory_list_libraries` | The libraries this account can see |
-| `grimmory_get_library` | One library and its folders |
+| `grimmory_list_libraries` | The libraries this account can see, and whether their folders can be reached |
+| `grimmory_get_library` | One library, its folders and its books per format |
+| `grimmory_find_duplicates` | Possible duplicates in a library, by ISBN, provider ID, title and author, folder or file name |
 
 ### Shelves
 
@@ -305,6 +307,7 @@ At start, the server logs on stderr how many tools it turned off, and which name
 
 | Tool | Description |
 |---|---|
+| `grimmory_list_metadata_providers` | The metadata providers and whether each is on |
 | `grimmory_lookup_isbn` | Look up metadata by ISBN |
 | `grimmory_batch_isbn_lookup` | Look up up to 10 ISBNs |
 | `grimmory_prospective_metadata` | Ask the metadata providers about a book without changing it |

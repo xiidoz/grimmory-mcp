@@ -139,6 +139,15 @@ export const SEARCHABLE_FACET_KEYS = [
   'comic_creator',
 ] as const satisfies readonly (typeof BOOK_FACET_KEYS)[number][];
 
+/**
+ * How grimmory_find_duplicates matches books: the matchBy… fields of model/dto/request/DuplicateDetectionRequest.java,
+ * in the order in which Grimmory tries them.
+ */
+export const DUPLICATE_MATCHES = ['isbn', 'external_id', 'title_author', 'directory', 'filename'] as const;
+
+/** The matches Grimmory's web app starts with. */
+export const DEFAULT_DUPLICATE_MATCHES = ['isbn', 'external_id', 'title_author'] as const satisfies readonly (typeof DUPLICATE_MATCHES)[number][];
+
 /** service/browse/AuthorSortRegistry.java, without `id`. */
 export const AUTHOR_SORT_KEYS = [
   'name',

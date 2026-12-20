@@ -17,12 +17,14 @@ import type {
   BookReview,
   BrowsePage,
   Distribution,
+  DuplicateGroup,
   FacetGroupsResponse,
   FacetLink,
   Library,
   MagicShelf,
   MagicShelfGroup,
   MagicShelfRule,
+  MetadataProviderStatus,
   NotebookEntry,
   PagedModel,
   Shelf,
@@ -171,6 +173,24 @@ function books(n: number): string {
 function relations(link: { rel: string | string[] }): string[] {
   return Array.isArray(link.rel) ? link.rel : [link.rel];
 }
+
+/** Grimmory's match reasons of duplicates, in words. */
+const DUPLICATE_REASONS: Record<string, string> = {
+  ISBN: 'the same ISBN',
+  EXTERNAL_ID: 'the same provider ID',
+  TITLE_AUTHOR: 'the same title and an author in common',
+  DIRECTORY: 'the same folder',
+  FILENAME: 'the same file name',
+};
+
+/** The matches of grimmory_find_duplicates, in words. */
+const DUPLICATE_MATCH_WORDS: Record<string, string> = {
+  isbn: 'ISBN',
+  external_id: 'provider ID',
+  title_author: 'title with an author',
+  directory: 'folder',
+  filename: 'file name',
+};
 
 const RULE_OPERATORS: Record<string, string> = {
   equals: 'is',
@@ -528,15 +548,108 @@ export class ResponseFormatter {
 
   // -- libraries and shelves -------------------------------------------------
 
-  formatLibrary(library: Library, format: ResponseFormat): FormattedResponse {
-    return this.format(library, format, { markdown: (lib) => this.libraryToMarkdown(lib) });
+  /** A library, with its books per format when Grimmory gave them. */
+  formatLibrary(library: Library, format: ResponseFormat, booksPerFormat?: Record<string, number>): FormattedResponse {
+    const counts = booksPerFormat && Object.entries(booksPerFormat).sort(([a, x], [b, y]) => y - x || a.localeCompare(b));
+    const data = counts ? { ...library, booksPerFormat: Object.fromEntries(counts) } : library;
+    return this.format(data, format, {
+      markdown: () =>
+        lines(
+          this.libraryToMarkdown(library),
+          counts &&
+            line(
+              'Books per format',
+              counts.length > 0
+                ? `${counts.map(([type, n]) => `${type} ${n}`).join(', ')} (a book with files in several formats counts in each)`
+                : 'none',
+            ),
+        ),
+    });
   }
 
-  formatLibraryList(libraries: Library[], format: ResponseFormat): FormattedResponse {
+  /** The libraries, with whether their folders can be reached when Grimmory said so. */
+  formatLibraryList(libraries: Library[], format: ResponseFormat, health?: Record<string, boolean>): FormattedResponse {
+    const reachable = (lib: Library) => (health && lib.id !== undefined ? health[String(lib.id)] : undefined);
     return this.list(libraries, format, {
       title: 'Libraries',
-      markdown: (lib) => `- **${lib.name ?? 'Unnamed'}** (ID ${lib.id})${lib.paths?.length ? ` · ${lib.paths.length} folder(s)` : ''}`,
+      json: (lib) => {
+        const foldersReachable = reachable(lib);
+        return foldersReachable === undefined ? lib : { ...lib, foldersReachable };
+      },
+      markdown: (lib) => {
+        const foldersReachable = reachable(lib);
+        return (
+          `- **${lib.name ?? 'Unnamed'}** (ID ${lib.id})${lib.paths?.length ? ` · ${lib.paths.length} folder(s)` : ''}` +
+          (foldersReachable === undefined ? '' : foldersReachable ? ' · folders reachable' : ' · a folder cannot be reached')
+        );
+      },
       empty: 'No libraries are visible to this account.',
+      ...(health
+        ? {
+            note:
+              'Grimmory checks every 30 seconds whether the folders of each library exist and can be read; a ' +
+              'library added since has no answer yet.',
+          }
+        : {}),
+    });
+  }
+
+  /** Books by ID in the order asked, with the IDs that Grimmory did not give. */
+  formatBooksById(found: Book[], missing: number[], format: ResponseFormat): FormattedResponse {
+    return this.list(found, format, {
+      title: 'Books',
+      json: summariseBook,
+      markdown: (book) => this.bookLine(book),
+      empty: 'None of these books exists or is visible to this account.',
+      ...(missing.length > 0
+        ? { note: `Not found, or not visible to this account: IDs ${missing.join(', ')}.`, fields: { missing } }
+        : {}),
+    });
+  }
+
+  /** Grimmory's metadata providers and whether each is on: those that are on first, then by name. */
+  formatMetadataProviders(providers: MetadataProviderStatus[], format: ResponseFormat): FormattedResponse {
+    const sorted = [...providers].sort(
+      (a, b) => Number(b.enabled === true) - Number(a.enabled === true) || (a.name ?? '').localeCompare(b.name ?? ''),
+    );
+    return this.list(sorted, format, {
+      title: 'Metadata providers',
+      json: (provider) => ({ name: provider.name, enabled: provider.enabled === true }),
+      markdown: (provider) => `- ${provider.name ?? 'Unnamed'}: ${provider.enabled ? 'on' : 'off'}`,
+      empty: 'Grimmory names no metadata providers.',
+    });
+  }
+
+  /** Possible duplicates in a library, group by group, with the book Grimmory suggests keeping. */
+  formatDuplicates(
+    groups: DuplicateGroup[],
+    format: ResponseFormat,
+    { libraryId, libraryName, matches }: { libraryId: number; libraryName: string; matches: readonly string[] },
+  ): FormattedResponse {
+    const reason = (group: DuplicateGroup) => DUPLICATE_REASONS[group.matchReason ?? ''] ?? group.matchReason ?? 'a match';
+    return this.list(groups, format, {
+      title: `Possible duplicates in "${libraryName}"`,
+      json: (group) => ({
+        match: group.matchReason,
+        suggestedTargetBookId: group.suggestedTargetBookId,
+        books: (group.books ?? []).map((book) => ({ ...summariseBook(book), file: fileLabel(book.primaryFile) })),
+      }),
+      markdown: (group) =>
+        lines(
+          `### ${books(group.books?.length ?? 0)} with ${reason(group)}`,
+          ...(group.books ?? []).map((book) => {
+            const file = fileLabel(book.primaryFile);
+            return `${this.bookLine(book)}${file ? ` · ${file}` : ''}${book.id === group.suggestedTargetBookId ? ' · suggested to keep' : ''}`;
+          }),
+          '',
+        ),
+      empty: 'No possible duplicates with these matches.',
+      note:
+        `Matched by ${andList(matches.map((match) => DUPLICATE_MATCH_WORDS[match] ?? match))}, in this order: a book is in one ` +
+        'group at most, that of the first match that finds it. Grimmory suggests keeping the book with the preferred ' +
+        "format, then the most files, the best metadata match and a path that fits the library's naming pattern. " +
+        'Nothing was changed.',
+      fields: { libraryId, matches },
     });
   }
 

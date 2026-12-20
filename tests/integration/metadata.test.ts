@@ -3,6 +3,7 @@
 // ============================================================================
 
 import { afterAll, describe, expect, it } from "vitest";
+import { METADATA_PROVIDERS } from "../../src/enums.js";
 import { accounts, bookId, changeSetting, readManifest, storedMetadata, type ManifestBook, type ProgressUpdate } from "./helpers.js";
 
 const as = accounts();
@@ -176,5 +177,16 @@ describe("grimmory_prospective_metadata", () => {
     } finally {
       await restore();
     }
+  });
+});
+
+describe("grimmory_list_metadata_providers", () => {
+  it("names every provider Grimmory has, and whether each is on, to any account", async () => {
+    const result = await as.call("reader", "grimmory_list_metadata_providers");
+
+    expect(result.isError, result.text).toBe(false);
+    const providers = result.json<{ content: { name: string; enabled: boolean }[] }>().content;
+    expect(providers.map((provider) => provider.name).sort()).toEqual([...METADATA_PROVIDERS].sort());
+    for (const provider of providers) expect(typeof provider.enabled, provider.name).toBe("boolean");
   });
 });

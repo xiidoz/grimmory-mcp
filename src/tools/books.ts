@@ -5,11 +5,12 @@
 import type { GrimmoryClient } from '../services/grimmory-client.js';
 import { apiPath } from '../services/grimmory-client.js';
 import type { ResponseFormatter, SeriesReport } from '../services/response-formatter.js';
+import { MAX_IDS_READ } from '../constants.js';
 import { SEARCHABLE_FACET_KEYS } from '../enums.js';
-import { GetBookInputSchema, GetSeriesInputSchema, ListBooksInputSchema, ListFacetsInputSchema } from '../schemas/index.js';
+import { GetBookInputSchema, GetBooksInputSchema, GetSeriesInputSchema, ListBooksInputSchema, ListFacetsInputSchema } from '../schemas/index.js';
 import type { Book, BrowsePage, FacetGroupsResponse } from '../types.js';
 import { andList } from '../utils.js';
-import { facetParam, failure, READ_ONLY, type ToolServer } from './common.js';
+import { asArray, facetParam, failure, READ_ONLY, type ToolServer } from './common.js';
 
 /** Grimmory's sort parameter: the key, with `-` in front for descending. */
 export function sortParam(sort: string, dir: 'asc' | 'desc'): string {
@@ -139,6 +140,27 @@ export function registerBookTools(server: ToolServer, client: GrimmoryClient, fo
         ...(paged ? { page: { number: args.page, size: args.size } } : {}),
         ...(selection ? { selection } : {}),
       });
+    },
+  );
+
+  // -- grimmory_get_books ----------------------------------------------------
+
+  server.registerTool(
+    'grimmory_get_books',
+    {
+      description:
+        `Get up to ${MAX_IDS_READ} books by ID in one request, in the order given, as grimmory_list_books summarises ` +
+        'them, and name the IDs that do not exist or that this account cannot see. grimmory_get_book reads one book in full.',
+      inputSchema: GetBooksInputSchema,
+      annotations: READ_ONLY,
+    },
+    async (args, ctx) => {
+      const result = await client.get<Book[]>('books/batch', { ids: args.bookIds }, { signal: ctx.mcpReq.signal });
+      if (!result.success) return failure(formatter, result);
+      const found = asArray(result.data);
+      const returned = new Set(found.map((book) => book.id));
+      const missing = args.bookIds.filter((id) => !returned.has(id));
+      return formatter.formatBooksById(found, missing, args.response_format);
     },
   );
 

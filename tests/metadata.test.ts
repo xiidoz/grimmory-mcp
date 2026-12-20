@@ -12,7 +12,7 @@ import {
   type Harness,
   type ListJson,
 } from "./helpers/fake-grimmory.js";
-import { createBook, createBrowsePage, createLibrary } from "./helpers/factories.js";
+import { createBook, createBrowsePage, createLibrary, createMetadataProviders } from "./helpers/factories.js";
 import { CLEAR_FLAGS, LOCK_FIELDS } from "../src/enums.js";
 import { BULK_EDIT_FIELDS, EditableMetadataSchema } from "../src/schemas/index.js";
 import { convertsToCbz } from "../src/tools/common.js";
@@ -65,6 +65,22 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await h.close();
+});
+
+describe("grimmory_list_metadata_providers", () => {
+  it("lists the providers and whether each is on", async () => {
+    const providers = createMetadataProviders();
+    h.fake.on("GET", "/api/v1/metadata/providers", providers);
+
+    const body = (await h.call("grimmory_list_metadata_providers", {})).json<{ content: { name: string; enabled: boolean }[] }>();
+    const markdown = await h.call("grimmory_list_metadata_providers", { response_format: "markdown" });
+
+    const on = providers.filter((provider) => provider.enabled).map((provider) => provider.name!).sort();
+    const off = providers.filter((provider) => !provider.enabled).map((provider) => provider.name!).sort();
+    expect(on.length).toBeGreaterThan(0);
+    expect(body.content).toEqual([...on.map((name) => ({ name, enabled: true })), ...off.map((name) => ({ name, enabled: false }))]);
+    expect(markdown.text).toContain(`# Metadata providers\n\n- ${on[0]}: on\n`);
+  });
 });
 
 describe("ISBN lookups", () => {

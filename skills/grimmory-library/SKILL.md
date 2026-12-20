@@ -10,10 +10,14 @@ description: Use for interacting with Grimmory book libraries. Trigger on: libra
 ### Library Management
 - **grimmory_list_libraries** - List all libraries
   - No paging: returns every library this account can see
-  - Returns library IDs, names and folders
+  - Returns library IDs, names and folders, and whether the folders can be reached, as Grimmory checks every 30 seconds
 - **grimmory_get_library** - Get library details
   - Requires libraryId
-  - Returns name, folders, allowed formats and settings
+  - Returns name, folders, allowed formats, settings and the books per format; a book with files in several formats counts in each
+- **grimmory_find_duplicates** - Find possible duplicates in a library (needs Manage Library)
+  - Requires libraryId; matches picks how: "isbn", "external_id", "title_author", "directory", "filename" (default the first three, as Grimmory's web app)
+  - Returns groups of books, each with the match that found it and the book Grimmory suggests keeping; a book is in one group at most, that of the first match that finds it
+  - Changes nothing: show the groups and let the user decide what to do with them
 
 ### Shelf Management
 - **grimmory_list_shelves** - List your shelves and other users' public shelves
@@ -47,6 +51,9 @@ description: Use for interacting with Grimmory book libraries. Trigger on: libra
 - **grimmory_get_book** - Get book details
   - Requires bookId
   - Returns: metadata (title, subtitle, description, authors, series, genres, tags and more), files, reading status, progress, personal rating (1-10) and shelves
+- **grimmory_get_books** - Get up to 100 books by ID in one request
+  - Returns each as grimmory_list_books summarises it, in the order given, and names the IDs that do not exist or that this account cannot see
+  - Use it for a known set of IDs, such as those of a series or a duplicate group, rather than one grimmory_get_book call each
 
 ## Common Use Cases
 
@@ -65,6 +72,7 @@ description: Use for interacting with Grimmory book libraries. Trigger on: libra
 "Which unread fantasy books do I have?"
 "Which genres do I have the most books in?"
 "Which Discworld books am I missing?"
+"Do I have any books twice in my main library?"
 "What is on my magic shelf 'Short reads'?"
 ```
 

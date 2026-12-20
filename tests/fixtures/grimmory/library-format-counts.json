@@ -1,0 +1,12 @@
+{
+  "account": "admin",
+  "method": "GET",
+  "path": "libraries/{library:Reading}/format-counts",
+  "status": 200,
+  "answer": {
+    "PDF": 1,
+    "EPUB": 10,
+    "CBX": 1,
+    "AUDIOBOOK": 1
+  }
+}

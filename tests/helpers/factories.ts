@@ -11,10 +11,12 @@ import type {
   BookNote,
   BookReview,
   BrowsePage,
+  DuplicateGroup,
   FacetGroupsResponse,
   FacetLink,
   Library,
   MagicShelf,
+  MetadataProviderStatus,
   NotebookEntry,
   PagedModel,
   Shelf,
@@ -115,6 +117,26 @@ export function createPagedModel<T>(content: T[], page: Partial<PagedModel<T>["p
 /** The library Reading. */
 export function createLibrary(overrides: Partial<Library> = {}): Library {
   return { ...pick(recordedAnswer<Library[]>("libraries"), "name", "Reading"), ...overrides };
+}
+
+/** Whether the folders of each library can be reached, by library ID. */
+export function createLibraryHealth(): Record<string, boolean> {
+  return recordedAnswer<Record<string, boolean>>("libraries-health");
+}
+
+/** The books of the library Reading per format. */
+export function createFormatCounts(): Record<string, number> {
+  return recordedAnswer<Record<string, number>>("library-format-counts");
+}
+
+/** Grimmory's metadata providers, as a fresh instance has them. */
+export function createMetadataProviders(): MetadataProviderStatus[] {
+  return recordedAnswer<MetadataProviderStatus[]>("metadata-providers");
+}
+
+/** The possible duplicates in the library Workbench: its three Little Nemo files. */
+export function createDuplicateGroups(): DuplicateGroup[] {
+  return recordedAnswer<DuplicateGroup[]>("books-duplicates");
 }
 
 /** The reader's Favorites. */

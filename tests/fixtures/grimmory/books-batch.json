@@ -1,0 +1,137 @@
+{
+  "account": "reader",
+  "method": "GET",
+  "path": "books/batch",
+  "query": {
+    "ids": [
+      "1",
+      "2",
+      "3",
+      "4"
+    ]
+  },
+  "status": 200,
+  "answer": [
+    {
+      "addedOn": "2026-01-01T00:00:00Z",
+      "epubProgress": {
+        "cfi": null,
+        "href": null,
+        "contentSourceProgressPercent": null,
+        "percentage": 40,
+        "ttsPositionCfi": null
+      },
+      "id": 1,
+      "isPhysical": false,
+      "lastReadTime": "2026-01-01T00:00:00Z",
+      "libraryId": 1,
+      "libraryName": "Reading",
+      "metadata": {
+        "bookId": 1,
+        "title": "The Hound of the Baskervilles",
+        "publisher": "Standard Ebooks",
+        "publishedDate": "2017-12-26",
+        "seriesName": "Sherlock Holmes",
+        "seriesNumber": 5,
+        "language": "en-GB",
+        "coverUpdatedOn": "2026-01-01T00:00:00Z",
+        "authors": [
+          "Arthur Conan Doyle"
+        ],
+        "categories": [
+          "Blessing and cursing--Fiction",
+          "Dartmoor (England)--Fiction",
+          "Detective and mystery stories",
+          "Dogs--Fiction",
+          "Holmes, Sherlock (Fictitious character)--Fiction",
+          "Private investigators--England--Fiction"
+        ],
+        "allMetadataLocked": false
+      },
+      "metadataMatchScore": 63.4409,
+      "primaryFile": {
+        "addedOn": "2026-01-01T00:00:00Z",
+        "book": true,
+        "bookId": 1,
+        "bookType": "EPUB",
+        "extension": "epub",
+        "fileName": "The Hound of the Baskervilles.epub",
+        "filePath": "/books/Reading/The Hound of the Baskervilles.epub",
+        "fileSizeKb": 426,
+        "fileSubPath": "",
+        "folderBased": false,
+        "id": 1
+      },
+      "readStatus": "READING",
+      "shelves": [
+        {
+          "id": 1,
+          "name": "Sherlock Holmes",
+          "icon": "search",
+          "iconType": "LUCIDE",
+          "userId": 1,
+          "publicShelf": true,
+          "bookCount": 3
+        }
+      ]
+    },
+    {
+      "addedOn": "2026-01-01T00:00:00Z",
+      "dateFinished": "2026-01-01T00:00:00Z",
+      "id": 2,
+      "isPhysical": false,
+      "libraryId": 1,
+      "libraryName": "Reading",
+      "metadata": {
+        "bookId": 2,
+        "title": "Pride and Prejudice",
+        "publisher": "Standard Ebooks",
+        "publishedDate": "2014-05-25",
+        "seriesName": "The BBC’s 100 Greatest British Novels (2015)",
+        "seriesNumber": 11,
+        "language": "en-GB",
+        "coverUpdatedOn": "2026-01-01T00:00:00Z",
+        "authors": [
+          "Jane Austen"
+        ],
+        "categories": [
+          "Courtship--Fiction",
+          "Domestic fiction",
+          "England--Fiction",
+          "Love stories",
+          "Sisters--Fiction",
+          "Social classes--Fiction",
+          "Young women--Fiction"
+        ],
+        "allMetadataLocked": false
+      },
+      "metadataMatchScore": 63.4409,
+      "personalRating": 9,
+      "primaryFile": {
+        "addedOn": "2026-01-01T00:00:00Z",
+        "book": true,
+        "bookId": 2,
+        "bookType": "EPUB",
+        "extension": "epub",
+        "fileName": "Pride and Prejudice.epub",
+        "filePath": "/books/Reading/Pride and Prejudice.epub",
+        "fileSizeKb": 794,
+        "fileSubPath": "",
+        "folderBased": false,
+        "id": 2
+      },
+      "readStatus": "READ",
+      "shelves": [
+        {
+          "id": 2,
+          "name": "Favorites",
+          "icon": "heart",
+          "iconType": "LUCIDE",
+          "userId": 2,
+          "publicShelf": false,
+          "bookCount": 1
+        }
+      ]
+    }
+  ]
+}

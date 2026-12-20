@@ -153,6 +153,22 @@
           "tools": ["grimmory_list_shelves", "grimmory_get_shelf_books"]
         }
       ]
+    },
+    {
+      "id": 11,
+      "prompt": "Do I have any books twice in library 2?",
+      "expected_output": "Call grimmory_find_duplicates with libraryId 2 and show the groups it finds",
+      "files": [],
+      "assertions": [
+        {
+          "name": "finds_duplicates",
+          "description": "Should look for duplicates in library 2",
+          "type": "parameter_check",
+          "tool_name": "grimmory_find_duplicates",
+          "parameter": "libraryId",
+          "equals": 2
+        }
+      ]
     }
   ]
 }

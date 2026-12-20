@@ -163,6 +163,26 @@
           "tool_name": "grimmory_list_metadata_providers"
         }
       ]
+    },
+    {
+      "id": 11,
+      "prompt": "Fetch metadata for all books of library 2 and show me what would change before anything is applied",
+      "expected_output": "Call grimmory_start_metadata_fetch with libraryId 2, then grimmory_get_metadata_fetch with the job ID to show the proposals; apply nothing without the user's go",
+      "files": [],
+      "assertions": [
+        {
+          "name": "starts_fetch",
+          "description": "Should start a fetch job for the library",
+          "type": "tool_call",
+          "tool_name": "grimmory_start_metadata_fetch"
+        },
+        {
+          "name": "shows_proposals",
+          "description": "Should read the job's proposals",
+          "type": "tool_call",
+          "tool_name": "grimmory_get_metadata_fetch"
+        }
+      ]
     }
   ]
 }

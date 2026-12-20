@@ -543,6 +543,10 @@ export interface FormatWriteSettings {
 export interface AppSettingsSubset {
   /** The default naming pattern, for libraries without one of their own. */
   uploadPattern?: string | null;
+  /** The fetch settings of the libraries without their own. */
+  defaultMetadataRefreshOptions?: MetadataRefreshOptions | null;
+  /** The fetch settings of the libraries that have their own. */
+  libraryMetadataRefreshOptions?: MetadataRefreshOptions[] | null;
   metadataPersistenceSettings?: {
     moveFilesToLibraryPattern?: boolean;
     saveToOriginalFile?: {
@@ -561,4 +565,53 @@ export interface AppSettingsSubset {
     autoDownloadEnabled?: boolean;
     providers?: Array<{ provider?: string; enabled?: boolean; maxReviews?: number }> | null;
   } | null;
+}
+
+// ---------------------------------------------------------------------------
+// Metadata fetch jobs
+// ---------------------------------------------------------------------------
+
+/** Up to four providers for one field, tried in order (model/dto/request/MetadataRefreshOptions.java). */
+export type FieldProviders = Partial<Record<'p1' | 'p2' | 'p3' | 'p4', MetadataProvider | null>>;
+
+/** How Grimmory fetches metadata for a library's books: providers per field, which fields, and whether to review. */
+export interface MetadataRefreshOptions {
+  libraryId?: number | null;
+  reviewBeforeApply?: boolean | null;
+  fieldOptions?: Record<string, FieldProviders | null> | null;
+  [key: string]: unknown;
+}
+
+export type MetadataFetchJobStatus = 'IN_PROGRESS' | 'COMPLETED' | 'ERROR' | 'CANCELLED';
+
+/** What a fetch job found for one book, kept for review (model/dto/FetchedProposal.java). */
+export interface MetadataProposal {
+  proposalId?: number;
+  taskId?: string;
+  bookId?: number;
+  fetchedAt?: string | null;
+  status?: 'FETCHED' | 'ACCEPTED' | 'REJECTED';
+  metadataJson?: BookMetadata | null;
+}
+
+/** A fetch job with its proposals not yet reviewed (model/dto/MetadataFetchTask.java). */
+export interface MetadataFetchJob {
+  id?: string;
+  status?: MetadataFetchJobStatus;
+  completed?: number;
+  totalBooks?: number;
+  startedAt?: string | null;
+  completedAt?: string | null;
+  /** The ID of the user who started it. */
+  initiatedBy?: number | null;
+  proposals?: MetadataProposal[] | null;
+}
+
+/** A finished fetch job with proposals left, as GET /api/metadata/tasks/active lists it. */
+export interface MetadataFetchSummary {
+  taskId?: string;
+  completed?: number;
+  total?: number;
+  message?: string;
+  status?: string;
 }

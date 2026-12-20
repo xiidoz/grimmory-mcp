@@ -75,7 +75,7 @@ import {
 } from './path-check.js';
 import { coverWriteNote } from './covers.js';
 
-const FILE_NOTE =
+export const FILE_NOTE =
   "Depending on Grimmory's settings, the change is also written into the book file and its sidecar file. " +
   `${AUTO_MOVE_NOTE} The answer lists every file that moved. Refused for .cbr and .cb7 comics while "Write ` +
   'Metadata to CBX" is on: Grimmory would convert the file and could replace another file.';
@@ -118,7 +118,7 @@ const LOCK_NOTE =
   'locked fields; unlock them first with grimmory_toggle_field_locks if the change is wanted.';
 
 /** Grimmory's "replace missing" fills a field that has no value: none, text without letters, or an empty list. */
-function isEmptyValue(value: unknown): boolean {
+export function isEmptyValue(value: unknown): boolean {
   if (value === undefined || value === null) return true;
   if (typeof value === 'string') return value.trim() === '';
   return Array.isArray(value) && value.length === 0;

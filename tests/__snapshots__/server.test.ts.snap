@@ -200,6 +200,12 @@ exports[`annotations > keeps the annotations stable 1`] = `
     true,
     false,
   ],
+  "grimmory_list_facets": [
+    true,
+    false,
+    true,
+    false,
+  ],
   "grimmory_list_libraries": [
     true,
     false,

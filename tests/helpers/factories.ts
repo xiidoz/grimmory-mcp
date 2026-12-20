@@ -11,6 +11,8 @@ import type {
   BookNote,
   BookReview,
   BrowsePage,
+  FacetGroupsResponse,
+  FacetLink,
   Library,
   NotebookEntry,
   PagedModel,
@@ -53,6 +55,41 @@ export function createBrowsePage<T>(content: T[], page: Partial<BrowsePage<T>["p
       totalElements,
       totalPages: page.totalPages ?? Math.ceil(totalElements / size),
     },
+  };
+}
+
+/** The facets of the book list, as Grimmory answers GET books/facets to the reader. */
+export function createFacets(): FacetGroupsResponse {
+  return recordedAnswer<FacetGroupsResponse>("books-facets");
+}
+
+/**
+ * The values of one facet, as Grimmory answers GET books/facets/{facet}: each value with its number of books, a value
+ * the request selected with "self" among its relations. `range` adds the templated link of a number facet; `next`
+ * the link to the next page.
+ */
+export function createFacetValues(
+  key: string,
+  values: { value: string; books: number; selected?: boolean }[],
+  options: { range?: { min: number; max: number }; next?: boolean } = {},
+): FacetGroupsResponse {
+  const recorded = recordedAnswer<FacetGroupsResponse>("books-facet-series");
+  const group = recorded.facets[0]!;
+  const sample = group.links[0]!;
+  const links: FacetLink[] = values.map(({ value, books, selected }) => ({
+    ...sample,
+    rel: selected ? ["self", "facet"] : "facet",
+    title: value,
+    value,
+    properties: { numberOfItems: books },
+  }));
+  if (options.range) {
+    links.unshift({ rel: "facet", href: sample.href, type: sample.type, templated: true, title: key, properties: options.range });
+  }
+  const self = recorded.links?.[0] ?? { rel: "self", href: "/api/v1/books/facets/series" };
+  return {
+    links: [self, ...(options.next ? [{ ...self, rel: "next" }] : [])],
+    facets: [{ metadata: { ...group.metadata, key, title: key === group.metadata.key ? group.metadata.title : key }, links }],
   };
 }
 

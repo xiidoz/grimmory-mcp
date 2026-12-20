@@ -1,0 +1,70 @@
+{
+  "account": "reader",
+  "method": "GET",
+  "path": "books/facets/series",
+  "query": {
+    "page": "0",
+    "size": "100"
+  },
+  "status": 200,
+  "answer": {
+    "links": [
+      {
+        "rel": "self",
+        "href": "/api/v1/books/facets/series?page=0&size=100",
+        "type": "application/json"
+      }
+    ],
+    "facets": [
+      {
+        "metadata": {
+          "rel": "facet",
+          "key": "series",
+          "title": "Series"
+        },
+        "links": [
+          {
+            "rel": "facet",
+            "href": "/api/v1/books/page?facet=series%3ASherlock+Holmes",
+            "type": "application/json",
+            "title": "Sherlock Holmes",
+            "value": "Sherlock Holmes",
+            "properties": {
+              "numberOfItems": 3
+            }
+          },
+          {
+            "rel": "facet",
+            "href": "/api/v1/books/page?facet=series%3AEncyclop%C3%A6dia+Britannica%E2%80%99s+Great+Books+of+the+Western+World",
+            "type": "application/json",
+            "title": "Encyclopædia Britannica’s Great Books of the Western World",
+            "value": "Encyclopædia Britannica’s Great Books of the Western World",
+            "properties": {
+              "numberOfItems": 2
+            }
+          },
+          {
+            "rel": "facet",
+            "href": "/api/v1/books/page?facet=series%3ALittle+Nemo+in+Slumberland",
+            "type": "application/json",
+            "title": "Little Nemo in Slumberland",
+            "value": "Little Nemo in Slumberland",
+            "properties": {
+              "numberOfItems": 1
+            }
+          },
+          {
+            "rel": "facet",
+            "href": "/api/v1/books/page?facet=series%3AThe+BBC%E2%80%99s+100+Greatest+British+Novels+%282015%29",
+            "type": "application/json",
+            "title": "The BBC’s 100 Greatest British Novels (2015)",
+            "value": "The BBC’s 100 Greatest British Novels (2015)",
+            "properties": {
+              "numberOfItems": 1
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -94,6 +94,37 @@
           "equals": 10
         }
       ]
+    },
+    {
+      "id": 7,
+      "prompt": "Which genres do I have the most books in?",
+      "expected_output": "Call grimmory_list_facets with facet 'genre', which gives each genre with its number of books",
+      "files": [],
+      "assertions": [
+        {
+          "name": "lists_genre_values",
+          "description": "Should list the values of the genre facet instead of paging through all books",
+          "type": "tool_call",
+          "tool_name": "grimmory_list_facets",
+          "expected_params": {"facet": "genre"}
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "prompt": "Which of my Jane Austen books haven't I read yet?",
+      "expected_output": "Call grimmory_list_books with facets such as ['author:Jane Austen', '-read_status:READ']",
+      "files": [],
+      "assertions": [
+        {
+          "name": "selects_by_facets",
+          "description": "Should select the books by the author facet",
+          "type": "parameter_check",
+          "tool_name": "grimmory_list_books",
+          "parameter": "facets",
+          "contains": "author:Jane Austen"
+        }
+      ]
     }
   ]
 }

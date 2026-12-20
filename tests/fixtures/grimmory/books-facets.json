@@ -1,0 +1,725 @@
+{
+  "account": "reader",
+  "method": "GET",
+  "path": "books/facets",
+  "status": 200,
+  "answer": {
+    "links": [
+      {
+        "rel": "self",
+        "href": "/api/v1/books/facets",
+        "type": "application/json"
+      }
+    ],
+    "facets": [
+      {
+        "metadata": {
+          "rel": "sort",
+          "key": "sort",
+          "title": "Sort"
+        },
+        "links": [
+          {
+            "rel": "sort",
+            "href": "/api/v1/books/page?sort=addedOn",
+            "type": "application/json",
+            "title": "addedOn ascending",
+            "value": "addedOn"
+          },
+          {
+            "rel": "sort",
+            "href": "/api/v1/books/page?sort=-addedOn",
+            "type": "application/json",
+            "title": "addedOn descending",
+            "value": "-addedOn"
+          },
+          {
+            "rel": "sort",
+            "href": "/api/v1/books/page?sort=title",
+            "type": "application/json",
+            "title": "title ascending",
+            "value": "title"
+          },
+          {
+            "rel": "sort",
+            "href": "/api/v1/books/page?sort=-title",
+            "type": "application/json",
+            "title": "title descending",
+            "value": "-title"
+          },
+          {
+            "rel": "sort",
+            "href": "/api/v1/books/page?sort=subtitle",
+            "type": "application/json",
+            "title": "subtitle ascending",
+            "value": "subtitle"
+          },
+          {
+            "rel": "sort",
+            "href": "/api/v1/books/page?sort=-subtitle",
+            "type": "application/json",
+            "title": "subtitle descending",
+            "value": "-subtitle"
+          },
+          {
+            "rel": "sort",
+            "href": "/api/v1/books/page?sort=seriesName",
+            "type": "application/json",
+            "title": "seriesName ascending",
+            "value": "seriesName"
+          },
+          {
+            "rel": "sort",
+            "href": "/api/v1/books/page?sort=-seriesName",
+            "type": "application/json",
+            "title": "seriesName descending",
+            "value": "-seriesName"
+          },
+          {
+            "rel": "sort",
+            "href": "/api/v1/books/page?sort=seriesNumber",
+            "type": "application/json",
+            "title": "seriesNumber ascending",
+            "value": "seriesNumber"
+          },
+          {
+            "rel": "sort",
+            "href": "/api/v1/books/page?sort=-seriesNumber",
+            "type": "application/json",
+            "title": "seriesNumber descending",
+            "value": "-seriesNumber"
+          },
+          {
+            "rel": "sort",
+            "href": "/api/v1/books/page?sort=publisher",
+            "type": "application/json",
+            "title": "publisher ascending",
+            "value": "publisher"
+          },
+          {
+            "rel": "sort",
+            "href": "/api/v1/books/page?sort=-publisher",
+            "type": "application/json",
+            "title": "publisher descending",
+            "value": "-publisher"
+          },
+          {
+            "rel": "sort",
+            "href": "/api/v1/books/page?sort=publishedDate",
+            "type": "application/json",
+            "title": "publishedDate ascending",
+            "value": "publishedDate"
+          },
+          {
+            "rel": "sort",
+            "href": "/api/v1/books/page?sort=-publishedDate",
+            "type": "application/json",
+            "title": "publishedDate descending",
+            "value": "-publishedDate"
+          },
+          {
+            "rel": "sort",
+            "href": "/api/v1/books/page?sort=amazonRating",
+            "type": "application/json",
+            "title": "amazonRating ascending",
+            "value": "amazonRating"
+          },
+          {
+            "rel": "sort",
+            "href": "/api/v1/books/page?sort=-amazonRating",
+            "type": "application/json",
+            "title": "amazonRating descending",
+            "value": "-amazonRating"
+          },
+          {
+            "rel": "sort",
+            "href": "/api/v1/books/page?sort=amazonReviewCount",
+            "type": "application/json",
+            "title": "amazonReviewCount ascending",
+            "value": "amazonReviewCount"
+          },
+          {
+            "rel": "sort",
+            "href": "/api/v1/books/page?sort=-amazonReviewCount",
+            "type": "application/json",
+            "title": "amazonReviewCount descending",
+            "value": "-amazonReviewCount"
+          },
+          {
+            "rel": "sort",
+            "href": "/api/v1/books/page?sort=goodreadsRating",
+            "type": "application/json",
+            "title": "goodreadsRating ascending",
+            "value": "goodreadsRating"
+          },
+          {
+            "rel": "sort",
+            "href": "/api/v1/books/page?sort=-goodreadsRating",
+            "type": "application/json",
+            "title": "goodreadsRating descending",
+            "value": "-goodreadsRating"
+          },
+          {
+            "rel": "sort",
+            "href": "/api/v1/books/page?sort=goodreadsReviewCount",
+            "type": "application/json",
+            "title": "goodreadsReviewCount ascending",
+            "value": "goodreadsReviewCount"
+          },
+          {
+            "rel": "sort",
+            "href": "/api/v1/books/page?sort=-goodreadsReviewCount",
+            "type": "application/json",
+            "title": "goodreadsReviewCount descending",
+            "value": "-goodreadsReviewCount"
+          },
+          {
+            "rel": "sort",
+            "href": "/api/v1/books/page?sort=hardcoverRating",
+            "type": "application/json",
+            "title": "hardcoverRating ascending",
+            "value": "hardcoverRating"
+          },
+          {
+            "rel": "sort",
+            "href": "/api/v1/books/page?sort=-hardcoverRating",
+            "type": "application/json",
+            "title": "hardcoverRating descending",
+            "value": "-hardcoverRating"
+          },
+          {
+            "rel": "sort",
+            "href": "/api/v1/books/page?sort=hardcoverReviewCount",
+            "type": "application/json",
+            "title": "hardcoverReviewCount ascending",
+            "value": "hardcoverReviewCount"
+          },
+          {
+            "rel": "sort",
+            "href": "/api/v1/books/page?sort=-hardcoverReviewCount",
+            "type": "application/json",
+            "title": "hardcoverReviewCount descending",
+            "value": "-hardcoverReviewCount"
+          },
+          {
+            "rel": "sort",
+            "href": "/api/v1/books/page?sort=ranobedbRating",
+            "type": "application/json",
+            "title": "ranobedbRating ascending",
+            "value": "ranobedbRating"
+          },
+          {
+            "rel": "sort",
+            "href": "/api/v1/books/page?sort=-ranobedbRating",
+            "type": "application/json",
+            "title": "ranobedbRating descending",
+            "value": "-ranobedbRating"
+          },
+          {
+            "rel": "sort",
+            "href": "/api/v1/books/page?sort=lubimyczytacRating",
+            "type": "application/json",
+            "title": "lubimyczytacRating ascending",
+            "value": "lubimyczytacRating"
+          },
+          {
+            "rel": "sort",
+            "href": "/api/v1/books/page?sort=-lubimyczytacRating",
+            "type": "application/json",
+            "title": "lubimyczytacRating descending",
+            "value": "-lubimyczytacRating"
+          },
+          {
+            "rel": "sort",
+            "href": "/api/v1/books/page?sort=audibleRating",
+            "type": "application/json",
+            "title": "audibleRating ascending",
+            "value": "audibleRating"
+          },
+          {
+            "rel": "sort",
+            "href": "/api/v1/books/page?sort=-audibleRating",
+            "type": "application/json",
+            "title": "audibleRating descending",
+            "value": "-audibleRating"
+          },
+          {
+            "rel": "sort",
+            "href": "/api/v1/books/page?sort=audibleReviewCount",
+            "type": "application/json",
+            "title": "audibleReviewCount ascending",
+            "value": "audibleReviewCount"
+          },
+          {
+            "rel": "sort",
+            "href": "/api/v1/books/page?sort=-audibleReviewCount",
+            "type": "application/json",
+            "title": "audibleReviewCount descending",
+            "value": "-audibleReviewCount"
+          },
+          {
+            "rel": "sort",
+            "href": "/api/v1/books/page?sort=applebooksRating",
+            "type": "application/json",
+            "title": "applebooksRating ascending",
+            "value": "applebooksRating"
+          },
+          {
+            "rel": "sort",
+            "href": "/api/v1/books/page?sort=-applebooksRating",
+            "type": "application/json",
+            "title": "applebooksRating descending",
+            "value": "-applebooksRating"
+          },
+          {
+            "rel": "sort",
+            "href": "/api/v1/books/page?sort=applebooksReviewCount",
+            "type": "application/json",
+            "title": "applebooksReviewCount ascending",
+            "value": "applebooksReviewCount"
+          },
+          {
+            "rel": "sort",
+            "href": "/api/v1/books/page?sort=-applebooksReviewCount",
+            "type": "application/json",
+            "title": "applebooksReviewCount descending",
+            "value": "-applebooksReviewCount"
+          },
+          {
+            "rel": "sort",
+            "href": "/api/v1/books/page?sort=narrator",
+            "type": "application/json",
+            "title": "narrator ascending",
+            "value": "narrator"
+          },
+          {
+            "rel": "sort",
+            "href": "/api/v1/books/page?sort=-narrator",
+            "type": "application/json",
+            "title": "narrator descending",
+            "value": "-narrator"
+          },
+          {
+            "rel": "sort",
+            "href": "/api/v1/books/page?sort=pageCount",
+            "type": "application/json",
+            "title": "pageCount ascending",
+            "value": "pageCount"
+          },
+          {
+            "rel": "sort",
+            "href": "/api/v1/books/page?sort=-pageCount",
+            "type": "application/json",
+            "title": "pageCount descending",
+            "value": "-pageCount"
+          },
+          {
+            "rel": "sort",
+            "href": "/api/v1/books/page?sort=language",
+            "type": "application/json",
+            "title": "language ascending",
+            "value": "language"
+          },
+          {
+            "rel": "sort",
+            "href": "/api/v1/books/page?sort=-language",
+            "type": "application/json",
+            "title": "language descending",
+            "value": "-language"
+          },
+          {
+            "rel": "sort",
+            "href": "/api/v1/books/page?sort=personalRating",
+            "type": "application/json",
+            "title": "personalRating ascending",
+            "value": "personalRating"
+          },
+          {
+            "rel": "sort",
+            "href": "/api/v1/books/page?sort=-personalRating",
+            "type": "application/json",
+            "title": "personalRating descending",
+            "value": "-personalRating"
+          },
+          {
+            "rel": "sort",
+            "href": "/api/v1/books/page?sort=lastReadTime",
+            "type": "application/json",
+            "title": "lastReadTime ascending",
+            "value": "lastReadTime"
+          },
+          {
+            "rel": "sort",
+            "href": "/api/v1/books/page?sort=-lastReadTime",
+            "type": "application/json",
+            "title": "lastReadTime descending",
+            "value": "-lastReadTime"
+          },
+          {
+            "rel": "sort",
+            "href": "/api/v1/books/page?sort=readStatus",
+            "type": "application/json",
+            "title": "readStatus ascending",
+            "value": "readStatus"
+          },
+          {
+            "rel": "sort",
+            "href": "/api/v1/books/page?sort=-readStatus",
+            "type": "application/json",
+            "title": "readStatus descending",
+            "value": "-readStatus"
+          },
+          {
+            "rel": "sort",
+            "href": "/api/v1/books/page?sort=dateFinished",
+            "type": "application/json",
+            "title": "dateFinished ascending",
+            "value": "dateFinished"
+          },
+          {
+            "rel": "sort",
+            "href": "/api/v1/books/page?sort=-dateFinished",
+            "type": "application/json",
+            "title": "dateFinished descending",
+            "value": "-dateFinished"
+          },
+          {
+            "rel": "sort",
+            "href": "/api/v1/books/page?sort=authorName",
+            "type": "application/json",
+            "title": "authorName ascending",
+            "value": "authorName"
+          },
+          {
+            "rel": "sort",
+            "href": "/api/v1/books/page?sort=-authorName",
+            "type": "application/json",
+            "title": "authorName descending",
+            "value": "-authorName"
+          },
+          {
+            "rel": "sort",
+            "href": "/api/v1/books/page?sort=authorSortName",
+            "type": "application/json",
+            "title": "authorSortName ascending",
+            "value": "authorSortName"
+          },
+          {
+            "rel": "sort",
+            "href": "/api/v1/books/page?sort=-authorSortName",
+            "type": "application/json",
+            "title": "authorSortName descending",
+            "value": "-authorSortName"
+          },
+          {
+            "rel": "sort",
+            "href": "/api/v1/books/page?sort=readingProgress",
+            "type": "application/json",
+            "title": "readingProgress ascending",
+            "value": "readingProgress"
+          },
+          {
+            "rel": "sort",
+            "href": "/api/v1/books/page?sort=-readingProgress",
+            "type": "application/json",
+            "title": "readingProgress descending",
+            "value": "-readingProgress"
+          },
+          {
+            "rel": "sort",
+            "href": "/api/v1/books/page?sort=random",
+            "type": "application/json",
+            "title": "random ascending",
+            "value": "random"
+          },
+          {
+            "rel": "sort",
+            "href": "/api/v1/books/page?sort=-random",
+            "type": "application/json",
+            "title": "random descending",
+            "value": "-random"
+          }
+        ]
+      },
+      {
+        "metadata": {
+          "rel": "facet",
+          "key": "author",
+          "title": "Authors",
+          "hasItems": true
+        },
+        "links": []
+      },
+      {
+        "metadata": {
+          "rel": "facet",
+          "key": "genre",
+          "title": "Genre",
+          "hasItems": true
+        },
+        "links": []
+      },
+      {
+        "metadata": {
+          "rel": "facet",
+          "key": "tag",
+          "title": "Tags",
+          "hasItems": false
+        },
+        "links": []
+      },
+      {
+        "metadata": {
+          "rel": "facet",
+          "key": "mood",
+          "title": "Moods",
+          "hasItems": false
+        },
+        "links": []
+      },
+      {
+        "metadata": {
+          "rel": "facet",
+          "key": "series",
+          "title": "Series",
+          "hasItems": true
+        },
+        "links": []
+      },
+      {
+        "metadata": {
+          "rel": "facet",
+          "key": "publisher",
+          "title": "Publisher",
+          "hasItems": true
+        },
+        "links": []
+      },
+      {
+        "metadata": {
+          "rel": "facet",
+          "key": "language",
+          "title": "Language",
+          "hasItems": true
+        },
+        "links": []
+      },
+      {
+        "metadata": {
+          "rel": "facet",
+          "key": "narrator",
+          "title": "Narrator",
+          "hasItems": false
+        },
+        "links": []
+      },
+      {
+        "metadata": {
+          "rel": "facet",
+          "key": "file_type",
+          "title": "File Type",
+          "hasItems": true
+        },
+        "links": []
+      },
+      {
+        "metadata": {
+          "rel": "facet",
+          "key": "content_rating",
+          "title": "Content Rating",
+          "hasItems": false
+        },
+        "links": []
+      },
+      {
+        "metadata": {
+          "rel": "facet",
+          "key": "amazon_rating",
+          "title": "Amazon Rating",
+          "hasItems": false
+        },
+        "links": []
+      },
+      {
+        "metadata": {
+          "rel": "facet",
+          "key": "goodreads_rating",
+          "title": "Goodreads Rating",
+          "hasItems": false
+        },
+        "links": []
+      },
+      {
+        "metadata": {
+          "rel": "facet",
+          "key": "hardcover_rating",
+          "title": "Hardcover Rating",
+          "hasItems": false
+        },
+        "links": []
+      },
+      {
+        "metadata": {
+          "rel": "facet",
+          "key": "ranobedb_rating",
+          "title": "RanobeDB Rating",
+          "hasItems": false
+        },
+        "links": []
+      },
+      {
+        "metadata": {
+          "rel": "facet",
+          "key": "lubimyczytac_rating",
+          "title": "Lubimyczytac Rating",
+          "hasItems": false
+        },
+        "links": []
+      },
+      {
+        "metadata": {
+          "rel": "facet",
+          "key": "audible_rating",
+          "title": "Audible Rating",
+          "hasItems": false
+        },
+        "links": []
+      },
+      {
+        "metadata": {
+          "rel": "facet",
+          "key": "applebooks_rating",
+          "title": "Apple Books Rating",
+          "hasItems": false
+        },
+        "links": []
+      },
+      {
+        "metadata": {
+          "rel": "facet",
+          "key": "age_rating",
+          "title": "Age Rating",
+          "hasItems": false
+        },
+        "links": []
+      },
+      {
+        "metadata": {
+          "rel": "facet",
+          "key": "page_count",
+          "title": "Page Count",
+          "hasItems": true
+        },
+        "links": []
+      },
+      {
+        "metadata": {
+          "rel": "facet",
+          "key": "match_score",
+          "title": "Match Score",
+          "hasItems": true
+        },
+        "links": []
+      },
+      {
+        "metadata": {
+          "rel": "facet",
+          "key": "published_year",
+          "title": "Published Year",
+          "hasItems": true
+        },
+        "links": []
+      },
+      {
+        "metadata": {
+          "rel": "facet",
+          "key": "library",
+          "title": "Library",
+          "hasItems": true
+        },
+        "links": []
+      },
+      {
+        "metadata": {
+          "rel": "facet",
+          "key": "shelf",
+          "title": "Shelf",
+          "hasItems": true
+        },
+        "links": []
+      },
+      {
+        "metadata": {
+          "rel": "facet",
+          "key": "shelf_status",
+          "title": "Shelf Status",
+          "hasItems": true
+        },
+        "links": []
+      },
+      {
+        "metadata": {
+          "rel": "facet",
+          "key": "read_status",
+          "title": "Read Status",
+          "hasItems": true
+        },
+        "links": []
+      },
+      {
+        "metadata": {
+          "rel": "facet",
+          "key": "personal_rating",
+          "title": "Personal Rating",
+          "hasItems": true
+        },
+        "links": []
+      },
+      {
+        "metadata": {
+          "rel": "facet",
+          "key": "file_size",
+          "title": "File Size",
+          "hasItems": true
+        },
+        "links": []
+      },
+      {
+        "metadata": {
+          "rel": "facet",
+          "key": "comic_character",
+          "title": "Comic Characters",
+          "hasItems": false
+        },
+        "links": []
+      },
+      {
+        "metadata": {
+          "rel": "facet",
+          "key": "comic_team",
+          "title": "Comic Teams",
+          "hasItems": false
+        },
+        "links": []
+      },
+      {
+        "metadata": {
+          "rel": "facet",
+          "key": "comic_location",
+          "title": "Comic Locations",
+          "hasItems": false
+        },
+        "links": []
+      },
+      {
+        "metadata": {
+          "rel": "facet",
+          "key": "comic_creator",
+          "title": "Comic Creators",
+          "hasItems": true
+        },
+        "links": []
+      }
+    ]
+  }
+}

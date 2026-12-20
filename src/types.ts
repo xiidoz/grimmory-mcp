@@ -56,6 +56,32 @@ export interface BrowseLink {
   type?: string;
 }
 
+/** model/dto/browse/FacetGroupsResponse.java: the facets of the book list, or the values of one. */
+export interface FacetGroupsResponse {
+  links?: BrowseLink[];
+  facets: FacetGroup[];
+}
+
+export interface FacetGroup {
+  /** `rel` is "facet", or "sort" for the group that lists the sort keys. */
+  metadata: { rel: string; key: string; title: string; hasItems?: boolean };
+  links: FacetLink[];
+}
+
+/**
+ * One value with its number of books. A number facet starts with a templated link, without a value, that gives the
+ * lowest and highest value. A value that the request selected has "self" among its relations.
+ */
+export interface FacetLink {
+  rel: string | string[];
+  href: string;
+  type?: string;
+  templated?: boolean;
+  title?: string;
+  value?: string;
+  properties?: { numberOfItems?: number; min?: number; max?: number };
+}
+
 /** Spring Data PagedModel (config/WebMvcConfig.java): GET /notebook. */
 export interface PagedModel<T> {
   content: T[];

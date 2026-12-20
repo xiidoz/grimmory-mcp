@@ -135,7 +135,7 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
   const booksWithValues = async (type: MergeMetadataType, values: readonly string[], signal: AbortSignal, progress: Progress) => {
     const ids = new Set<number>();
     for (const value of values) {
-      const facet = facetParam(`${FACET_KEY[type]}:${value}`);
+      const facet = facetParam([`${FACET_KEY[type]}:${value}`]);
       for (let page = 0; ; page++) {
         // Sending `sort` makes Grimmory page in a defined order.
         const list = await client.get<BrowsePage<Book>>('books/page', { page, size: PAGE_SIZE, sort: 'addedOn', facet }, { signal });

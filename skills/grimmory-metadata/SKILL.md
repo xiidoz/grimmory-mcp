@@ -1,5 +1,5 @@
 ---
-description: ALWAYS use this skill when the user mentions ISBN, book metadata, covers, catalog management, field locking, sidecar files, ComicInfo, bulk edits, or metadata enrichment. Triggers on: ISBN lookup, update book metadata, change a cover, lock fields, export/import sidecars, batch operations, consolidate metadata, preview matches, delete metadata fields.
+description: ALWAYS use this skill when the user mentions ISBN, book metadata, covers, catalog management, field locking, sidecar files, ComicInfo, bulk edits, or metadata enrichment. Triggers on: ISBN lookup, update book metadata, fetch metadata for many books, review fetched metadata, change a cover, lock fields, export/import sidecars, batch operations, consolidate metadata, preview matches, delete metadata fields.
 ---
 
 # Grimmory Metadata Management
@@ -10,7 +10,7 @@ Book metadata operations - from individual ISBN lookups to bulk management and s
 
 In Grimmory v3.6.0 a lock stops only Grimmory's own automatic updates, not edits. grimmory_update_book_metadata and grimmory_bulk_edit_metadata refuse locked fields anyway; unlock a field only when the user asks for the change.
 
-While Grimmory's setting "Auto-Move Files on Metadata Update" is on, grimmory_update_book_metadata, grimmory_bulk_edit_metadata, grimmory_consolidate_metadata, grimmory_delete_metadata_values, grimmory_import_sidecar and grimmory_bulk_import_sidecar make Grimmory move and rename the book files to the library's naming pattern. Tell the user which files moved: grimmory_update_book_metadata, grimmory_bulk_edit_metadata and grimmory_import_sidecar list them, grimmory_consolidate_metadata lists those of the books the account can see, and grimmory_delete_metadata_values and grimmory_bulk_import_sidecar only say that files moved. Grimmory v3.6.0 replaces a file already at the new path, so two books that lead to the same path end up as one file; pass on any warning that books now share a file. These tools refuse a change that would move a file onto another book's file: pass the refusal on, with the paths it names, and suggest metadata that leads to different paths. When they answer with a preview because a new path differs from another file only in case or accent encoding, or because the paths could not be checked, show the user the preview and its note, and send the token only once the user agrees. Before a change to the title, subtitle, authors, series, publisher, language, ISBN or published date of books whose files may move, grimmory_preview_file_moves shows where their files would go and which books of the call would end up at one path; show the user any such path before going ahead. When a book has lost its file, or before the user turns auto-move on or changes a naming pattern, grimmory_find_path_collisions lists the books of a library that already point at one file and those whose files would meet at their next metadata change, with the values of the pattern they share; suggest telling those books apart, for example by year or edition. While "Write Metadata to CBX" is on, Grimmory rebuilds a .cbr or .cb7 comic as a .cbz file when it writes metadata into it, replacing any file of that name, so these tools then refuse when a book they change is a .cbr or .cb7 comic, and grimmory_bulk_import_sidecar refuses libraries that hold one; a .cbz comic is rewritten in place. A preview of grimmory_consolidate_metadata or grimmory_delete_metadata_values may note that comics in libraries the account cannot see were not checked: pass that note on before sending the token. Make a refused change in Grimmory itself, or turn the setting off first.
+While Grimmory's setting "Auto-Move Files on Metadata Update" is on, grimmory_update_book_metadata, grimmory_bulk_edit_metadata, grimmory_review_metadata_fetch, grimmory_consolidate_metadata, grimmory_delete_metadata_values, grimmory_import_sidecar and grimmory_bulk_import_sidecar make Grimmory move and rename the book files to the library's naming pattern. Tell the user which files moved: grimmory_update_book_metadata, grimmory_bulk_edit_metadata, grimmory_review_metadata_fetch and grimmory_import_sidecar list them, grimmory_consolidate_metadata lists those of the books the account can see, and grimmory_delete_metadata_values and grimmory_bulk_import_sidecar only say that files moved. Grimmory v3.6.0 replaces a file already at the new path, so two books that lead to the same path end up as one file; pass on any warning that books now share a file. These tools refuse a change that would move a file onto another book's file: pass the refusal on, with the paths it names, and suggest metadata that leads to different paths. When they answer with a preview because a new path differs from another file only in case or accent encoding, or because the paths could not be checked, show the user the preview and its note, and send the token only once the user agrees. Before a change to the title, subtitle, authors, series, publisher, language, ISBN or published date of books whose files may move, grimmory_preview_file_moves shows where their files would go and which books of the call would end up at one path; show the user any such path before going ahead. When a book has lost its file, or before the user turns auto-move on or changes a naming pattern, grimmory_find_path_collisions lists the books of a library that already point at one file and those whose files would meet at their next metadata change, with the values of the pattern they share; suggest telling those books apart, for example by year or edition. While "Write Metadata to CBX" is on, Grimmory rebuilds a .cbr or .cb7 comic as a .cbz file when it writes metadata into it, replacing any file of that name, so these tools then refuse when a book they change is a .cbr or .cb7 comic, and grimmory_bulk_import_sidecar refuses libraries that hold one; a .cbz comic is rewritten in place. A preview of grimmory_consolidate_metadata or grimmory_delete_metadata_values may note that comics in libraries the account cannot see were not checked: pass that note on before sending the token. Make a refused change in Grimmory itself, or turn the setting off first.
 
 - **grimmory_list_metadata_providers** - The metadata providers, such as Amazon, Google or Open Library, and whether each is on
   - Any account may read it
@@ -93,6 +93,26 @@ While Grimmory's setting "Auto-Move Files on Metadata Update" is on, grimmory_up
   - Needs Bulk Regenerate Cover; Grimmory works in the background and skips locked covers
   - With more than 10 books, or a library, answers with a preview first: show it to the user and send the token only once they agree
 
+- **grimmory_start_metadata_fetch** - Ask the metadata providers about up to 500 books of one library, or a whole library, in the background
+  - Needs Access Task Manager; more than one book, or a library, also Bulk Auto Fetch Metadata, and Bulk Custom Fetch Metadata when the library's fetch settings apply results without review
+  - Always asks for review, so it changes no book: the results wait as proposals
+  - Uses the providers and fields of the library's fetch settings, or the default ones; refuses when none of their providers is enabled, and books of several libraries
+  - Grimmory runs one fetch at a time; the answer gives the job ID
+
+- **grimmory_get_metadata_fetch** - A fetch job's progress and its proposals, 20 books a page
+  - For each book, the fields whose fetched value differs from the book's value now, marking locked ones, and a fetched cover
+  - Without jobId, the account's finished jobs that still have proposals; a running or stopped job is read by its ID
+  - Show the user what would change before applying anything
+
+- **grimmory_review_metadata_fetch** - Apply or reject proposals of a finished fetch job (DESTRUCTIVE)
+  - accept: up to 50 proposals, each with `fields` (default: every field that differs and is not locked) and `onlyEmpty`; reject: proposal IDs
+  - Refuses locked fields named in `fields`; leaves locked fields out otherwise
+  - Checks every book first (comics, file moves); a refusal changes nothing. Then it updates one book at a time and says what it applied
+  - With more than 10 books to change, answers with a preview first: show it to the user and send the token only once they agree
+
+- **grimmory_cancel_metadata_fetch** - Stop a running fetch job
+  - The books done keep their proposals for review
+
 - **grimmory_get_sidecar** - Get sidecar metadata file content
 
 - **grimmory_get_sidecar_status** - Check sidecar file sync status: IN_SYNC, OUTDATED, MISSING, CONFLICT or NOT_APPLICABLE
@@ -122,6 +142,12 @@ Get metadata for these 5 ISBNs: [list]
 Update book 123's title to 'Corrected Title'
 Change the publisher for book 456 to 'Penguin'
 Update metadata for multiple books: set publisher to 'Vintage'
+```
+
+**Fetching for many books:**
+```
+Fetch metadata for the books of library 2 and show me what would change
+Apply the fetched publishers, but only where the book has none
 ```
 
 **Field Locking:**

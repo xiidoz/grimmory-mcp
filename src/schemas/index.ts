@@ -795,6 +795,94 @@ export const RegenerateCoversInputSchema = z
     path: ['bookIds'],
   });
 
+// ---------------------------------------------------------------------------
+// Metadata fetch jobs
+// ---------------------------------------------------------------------------
+
+const jobIdField = z
+  .string(requiredError('jobId is required: the ID grimmory_start_metadata_fetch gave'))
+  .regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i, {
+    error: 'jobId must be the ID of a fetch job, such as 3f2a8c1e-7b4d-4e9a-9c1f-2d6b5e8a0f13',
+  })
+  .describe('ID of the fetch job, as grimmory_start_metadata_fetch gave it');
+
+export const StartMetadataFetchInputSchema = z
+  .object({
+    bookIds: idArraySchema('bookIds', MAX_IDS_BACKGROUND)
+      .optional()
+      .describe(`IDs of books of one library, at most ${MAX_IDS_BACKGROUND}; give this or libraryId`),
+    libraryId: idSchema('libraryId').optional().describe('ID of a library, for all its books; give this or bookIds'),
+    response_format: ResponseFormatSchema,
+  })
+  .strict()
+  .refine((args) => (args.bookIds === undefined) !== (args.libraryId === undefined), {
+    error: 'Give bookIds or libraryId: exactly one of them',
+    path: ['bookIds'],
+  });
+
+export const GetMetadataFetchInputSchema = z
+  .object({
+    jobId: jobIdField.optional().describe("ID of the fetch job; without it, lists this account's finished jobs with proposals left"),
+    page: pageField,
+    response_format: ResponseFormatSchema,
+  })
+  .strict();
+
+/** What a proposal can change: the fields grimmory_update_book_metadata sets, and the cover. */
+export const PROPOSAL_FIELDS = [...(Object.keys(EditableMetadataSchema.shape) as (keyof typeof EditableMetadataSchema.shape)[]), 'cover'] as const;
+
+/** At most this many proposals are applied in one call: each is a metadata update of its own. */
+export const MAX_PROPOSALS_ACCEPTED = 50;
+
+const acceptedProposal = z
+  .object({
+    proposalId: idSchema('proposalId').describe('ID of the proposal, as grimmory_get_metadata_fetch lists it'),
+    fields: z
+      .array(z.enum(PROPOSAL_FIELDS, enumMessage('Each entry of fields', PROPOSAL_FIELDS)))
+      .min(1, { error: 'fields needs at least one field; leave it out for every field the proposal changes' })
+      .max(PROPOSAL_FIELDS.length)
+      .optional()
+      .describe('Fields to apply, such as ["title", "authors", "cover"]. Default: every field the proposal changes that is not locked'),
+    onlyEmpty: z
+      .boolean(typeError('onlyEmpty must be true or false'))
+      .default(false)
+      .describe('true applies only fields that are empty in the book now; the cover then only when named in fields'),
+  })
+  .strict();
+
+export const ReviewMetadataFetchInputSchema = z
+  .object({
+    jobId: jobIdField,
+    accept: z
+      .array(acceptedProposal, typeError('accept must be a list of proposals'))
+      .min(1, { error: 'accept needs at least one proposal' })
+      .max(MAX_PROPOSALS_ACCEPTED, {
+        error: `accept takes at most ${MAX_PROPOSALS_ACCEPTED} proposals per call; split them into several calls`,
+      })
+      .optional()
+      .describe(`Proposals to apply, at most ${MAX_PROPOSALS_ACCEPTED}`),
+    reject: idArraySchema('reject', MAX_IDS_BACKGROUND)
+      .optional()
+      .describe('IDs of proposals to reject; nothing of them is applied'),
+    response_format: ResponseFormatSchema,
+    confirm: confirmField,
+  })
+  .strict()
+  .refine((args) => args.accept !== undefined || args.reject !== undefined, {
+    error: 'Give accept, reject or both',
+    path: ['accept'],
+  })
+  .refine(
+    (args) => !args.accept?.some((entry) => args.reject?.includes(entry.proposalId)),
+    { error: 'A proposal cannot be both accepted and rejected', path: ['reject'] },
+  )
+  .refine(
+    (args) => new Set(args.accept?.map((entry) => entry.proposalId)).size === (args.accept?.length ?? 0),
+    { error: 'Each proposal may appear in accept only once', path: ['accept'] },
+  );
+
+export const CancelMetadataFetchInputSchema = z.object({ jobId: jobIdField }).strict();
+
 /** Fields bulk_edit_metadata can set or clear. */
 export const BULK_EDIT_FIELDS = [
   'authors',

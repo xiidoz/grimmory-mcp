@@ -32,6 +32,12 @@ exports[`annotations > keeps the annotations stable 1`] = `
     true,
     false,
   ],
+  "grimmory_cancel_metadata_fetch": [
+    false,
+    false,
+    true,
+    false,
+  ],
   "grimmory_consolidate_metadata": [
     false,
     true,
@@ -141,6 +147,12 @@ exports[`annotations > keeps the annotations stable 1`] = `
     false,
   ],
   "grimmory_get_lock_fields": [
+    true,
+    false,
+    true,
+    false,
+  ],
+  "grimmory_get_metadata_fetch": [
     true,
     false,
     true,
@@ -302,6 +314,12 @@ exports[`annotations > keeps the annotations stable 1`] = `
     true,
     false,
   ],
+  "grimmory_review_metadata_fetch": [
+    false,
+    true,
+    true,
+    true,
+  ],
   "grimmory_search_author_metadata": [
     true,
     false,
@@ -324,6 +342,12 @@ exports[`annotations > keeps the annotations stable 1`] = `
     false,
     true,
     true,
+    true,
+  ],
+  "grimmory_start_metadata_fetch": [
+    false,
+    false,
+    false,
     true,
   ],
   "grimmory_toggle_all_locks": [

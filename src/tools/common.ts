@@ -228,9 +228,11 @@ export async function readBooks(
   bookIds: readonly number[],
   signal: AbortSignal,
   progress?: Progress,
+  options: { withDescription?: boolean } = {},
 ): Promise<{ books: Book[]; missing: number[]; failed: Extract<ApiResponse<Book>, { success: false }> | undefined }> {
+  const query = options.withDescription ? { withDescription: true } : undefined;
   const reads = await mapWithLimit(bookIds, 5, async (id) => {
-    const read = await client.get<Book>(apiPath`books/${id}`, undefined, { signal });
+    const read = await client.get<Book>(apiPath`books/${id}`, query, { signal });
     progress?.step(`Read ${read.success ? `"${bookTitle({ ...read.data, id })}"` : `book ${id}`}`);
     return read;
   });

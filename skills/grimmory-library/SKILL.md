@@ -21,8 +21,9 @@ description: Use for interacting with Grimmory book libraries. Trigger on: libra
   - Returns shelf IDs, names and book counts
   - Shelves belong to an account, not to a library
   - Also the place for shelf details: there is no separate tool for one shelf
+  - Lists apart the magic shelves, your own and the public ones: each holds the books that match its rules, such as "pageCount less than 10", and has an ID of its own
 - **grimmory_get_shelf_books** - Get books in a shelf
-  - Requires shelfId
+  - Requires shelfId, or magicShelfId for a magic shelf
   - Pagination and sorting support
   - Lists only books in libraries this account can see, so a shared shelf may show fewer books than its count
 
@@ -39,6 +40,10 @@ description: Use for interacting with Grimmory book libraries. Trigger on: libra
   - Without facet: which facets the books have values for
   - With facet: its values with their numbers of books, such as every genre, author, series or read status; valueSearch finds values of the name facets by text
   - The values of library and shelf are IDs; read_status and personal_rating are the account's own
+- **grimmory_get_series** - The books of a series in the order of their numbers
+  - Requires the series name, in any case; libraryId keeps to one library
+  - Returns the total that the series' first book gives, the numbers missing up to the total or the highest number, and the numbers that several books share, such as two formats of one volume
+  - Books without a number come last
 - **grimmory_get_book** - Get book details
   - Requires bookId
   - Returns: metadata (title, subtitle, description, authors, series, genres, tags and more), files, reading status, progress, personal rating (1-10) and shelves
@@ -59,6 +64,8 @@ description: Use for interacting with Grimmory book libraries. Trigger on: libra
 "Show me books I've added recently"
 "Which unread fantasy books do I have?"
 "Which genres do I have the most books in?"
+"Which Discworld books am I missing?"
+"What is on my magic shelf 'Short reads'?"
 ```
 
 ### Book Details
@@ -78,7 +85,7 @@ Use markdown for conversational responses.
 
 ## Pagination Best Practices
 
-- Paged tools: grimmory_list_books and grimmory_get_shelf_books, and grimmory_list_facets for the values of the name facets such as author or genre. grimmory_list_libraries and grimmory_list_shelves return everything at once
+- Paged tools: grimmory_list_books and grimmory_get_shelf_books, and grimmory_list_facets for the values of the name facets such as author or genre. grimmory_list_libraries, grimmory_list_shelves and grimmory_get_series return everything at once
 - Default page size: 20, max: 100
 - Page numbers start at 0
 - Check if more results exist: `hasNext` in JSON, the page line in markdown
@@ -86,6 +93,6 @@ Use markdown for conversational responses.
 
 ## Working with IDs
 
-- Book, library, and shelf IDs are positive whole numbers, such as 42 (never UUIDs)
+- Book, library, and shelf IDs are positive whole numbers, such as 42 (never UUIDs); a magic shelf's ID is of its own, apart from the shelves'
 - Obtain IDs from list operations
 - When users mention books by name, search first then use the ID

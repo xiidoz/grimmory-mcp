@@ -59,6 +59,25 @@ describe("ResponseFormatter", () => {
     expect(markdown).not.toContain("null");
   });
 
+  it("cuts a long series' book list short at the limit, and keeps its numbers", () => {
+    const small = new ResponseFormatter(1500);
+    const series = Array.from({ length: 30 }, (_, i) => {
+      const book = createListBook({ id: i + 1 });
+      return { ...book, metadata: { ...book.metadata, seriesName: "Long", seriesNumber: i + 2 } };
+    });
+    const report = { series: "Long", books: series, missing: [1], shared: [] };
+
+    const json = JSON.parse(text(small.formatSeries(report, "json"))) as { bookCount: number; missing: number[]; books: unknown[]; omitted: number };
+    expect(json).toMatchObject({ bookCount: 30, missing: [1] });
+    expect(json.books.length).toBeGreaterThan(0);
+    expect(json.books.length + json.omitted).toBe(30);
+
+    const markdown = text(small.formatSeries(report, "markdown"));
+    expect(markdown.length).toBeLessThanOrEqual(1500);
+    expect(markdown).toContain("Missing numbers: 1");
+    expect(markdown).toMatch(/… \d+ more not shown \(output limit\)\.$/);
+  });
+
   it("strips HTML from descriptions in markdown", () => {
     const markdown = text(formatter.formatBook(createBook(), "markdown"));
     expect(markdown).toContain("Pride and Prejudice may today be one of Jane Austen’s most enduring novels");

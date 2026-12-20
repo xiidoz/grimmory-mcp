@@ -125,6 +125,34 @@
           "contains": "author:Jane Austen"
         }
       ]
+    },
+    {
+      "id": 9,
+      "prompt": "Which books of the Sherlock Holmes series am I missing?",
+      "expected_output": "Call grimmory_get_series with series 'Sherlock Holmes' and name its missing numbers",
+      "files": [],
+      "assertions": [
+        {
+          "name": "calls_get_series",
+          "description": "Should call grimmory_get_series",
+          "type": "tool_call",
+          "tool_name": "grimmory_get_series"
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "prompt": "What is on my magic shelf 'Short reads'?",
+      "expected_output": "Call grimmory_list_shelves to find the magic shelf's ID, then grimmory_get_shelf_books with magicShelfId",
+      "files": [],
+      "assertions": [
+        {
+          "name": "lists_magic_shelf",
+          "description": "Should find the magic shelf's ID before getting its books",
+          "type": "sequence",
+          "tools": ["grimmory_list_shelves", "grimmory_get_shelf_books"]
+        }
+      ]
     }
   ]
 }

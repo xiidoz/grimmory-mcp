@@ -228,6 +228,14 @@ export const ListFacetsInputSchema = z
     path: ['valueSearch'],
   });
 
+export const GetSeriesInputSchema = z
+  .object({
+    series: nonEmptyText('series', 500).describe('Name of the series, in any case; grimmory_list_facets with facet "series" names them'),
+    libraryId: idSchema('libraryId').optional().describe('Only books of this library'),
+    response_format: ResponseFormatSchema,
+  })
+  .strict();
+
 export const GetBookInputSchema = z
   .object({
     bookId: idSchema('bookId').describe('ID of the book'),
@@ -258,7 +266,8 @@ export const ListShelvesInputSchema = z.object({ response_format: ResponseFormat
 
 export const GetShelfBooksInputSchema = z
   .object({
-    shelfId: idSchema('shelfId').describe('ID of the shelf'),
+    shelfId: idSchema('shelfId').optional().describe('ID of the shelf; give this or magicShelfId'),
+    magicShelfId: idSchema('magicShelfId').optional().describe('ID of the magic shelf, as grimmory_list_shelves names it; give this or shelfId'),
     response_format: ResponseFormatSchema,
     page: pageField,
     size: sizeField,
@@ -268,7 +277,11 @@ export const GetShelfBooksInputSchema = z
       .describe('Sort key (default "title")'),
     dir: directionField,
   })
-  .strict();
+  .strict()
+  .refine((args) => (args.shelfId === undefined) !== (args.magicShelfId === undefined), {
+    error: 'Give shelfId or magicShelfId: exactly one of them',
+    path: ['shelfId'],
+  });
 
 // ---------------------------------------------------------------------------
 // Authors

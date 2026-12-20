@@ -21,7 +21,7 @@ export interface Recording {
   account: string;
   method: string;
   /**
-   * The path below /api/v1/. `{book:<file>}`, `{author:<name>}`, `{library:<name>}` and `{shelf:<name>}` stand for
+   * The path below /api/v1/, or the whole path of a route outside it, such as /api/magic-shelves. `{book:<file>}`, `{author:<name>}`, `{library:<name>}` and `{shelf:<name>}` stand for
    * the IDs that the seed made or found, such as `books/{book:Reading/Pride and Prejudice.epub}`.
    */
   path: string;

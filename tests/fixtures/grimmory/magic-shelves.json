@@ -1,0 +1,24 @@
+{
+  "account": "reader",
+  "method": "GET",
+  "path": "/api/magic-shelves",
+  "status": 200,
+  "answer": [
+    {
+      "filterJson": "{\"name\": \"\", \"type\": \"group\", \"join\": \"and\", \"rules\": [{\"field\": \"pageCount\", \"operator\": \"less_than\", \"value\": 10}]}",
+      "icon": "sparkles",
+      "iconType": "LUCIDE",
+      "id": 1,
+      "isPublic": false,
+      "name": "Short reads"
+    },
+    {
+      "filterJson": "{\"name\": \"\", \"type\": \"group\", \"join\": \"and\", \"rules\": [{\"field\": \"categories\", \"operator\": \"includes_any\", \"value\": [\"Detective and mystery stories\"]}, {\"name\": \"\", \"type\": \"group\", \"join\": \"or\", \"rules\": [{\"field\": \"language\", \"operator\": \"equals\", \"value\": \"en-GB\"}, {\"field\": \"language\", \"operator\": \"equals\", \"value\": \"en-US\"}]}]}",
+      "icon": "sparkles",
+      "iconType": "LUCIDE",
+      "id": 2,
+      "isPublic": true,
+      "name": "Detective stories"
+    }
+  ]
+}

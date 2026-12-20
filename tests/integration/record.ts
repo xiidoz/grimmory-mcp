@@ -25,7 +25,7 @@ export interface Exchange {
   /** The user name the server was signed in as. */
   account: string | undefined;
   method: string;
-  /** The path below /api/v1/, such as "books/12". */
+  /** The path below /api/v1/, such as "books/12", or the whole path of a route outside it, such as "/api/magic-shelves". */
   path: string;
   query: Record<string, string | string[]>;
   body?: unknown;
@@ -93,8 +93,8 @@ export default async function setup(project: TestProject): Promise<() => Promise
       response.writeHead(answer.status, contentType ? { "content-type": contentType } : {});
       response.end(bytes);
 
-      if (!url.pathname.startsWith(API)) return;
-      const path = url.pathname.slice(API.length);
+      if (!url.pathname.startsWith("/api/")) return;
+      const path = url.pathname.startsWith(API) ? url.pathname.slice(API.length) : url.pathname;
       const sent = parse(body.toString("utf8"), request.headers["content-type"] ?? null);
       const answered = parse(bytes.toString("utf8"), contentType);
       const bearer = headers.authorization?.replace(/^Bearer /, "");

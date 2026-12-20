@@ -86,6 +86,12 @@ exports[`annotations > keeps the annotations stable 1`] = `
     true,
     false,
   ],
+  "grimmory_find_path_collisions": [
+    true,
+    false,
+    true,
+    false,
+  ],
   "grimmory_get_author": [
     true,
     false,

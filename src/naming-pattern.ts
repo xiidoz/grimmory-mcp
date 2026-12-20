@@ -164,16 +164,10 @@ function applyModifier(placeholder: Placeholder, value: string, modifier: Modifi
 const PLACEHOLDER = /\{([^}:]+)(?::([^}]+))?\}/g;
 const BLOCK = /<([^<>]*)>/g;
 
-/**
- * Where a file of a book lands under a naming pattern, inside the library folder.
- *
- * @param pattern The library's naming pattern, as effectivePattern gives it.
- * @param metadata The book's metadata after the change.
- * @param fileName The file's current name, for `{currentFilename}` and the extension.
- */
-export function resolvePattern(pattern: string, metadata: PatternMetadata, fileName: string): Resolution {
+/** The value of each placeholder for a file with this name, of a book with this metadata, before any modifier. */
+function placeholderValues(metadata: PatternMetadata, fileName: string): Record<Placeholder, string> {
   const year = /^(\d+)-/.exec(metadata.publishedDate ?? '')?.[1];
-  const values: Record<Placeholder, string> = {
+  return {
     title: cutToBytes(clean(metadata.title), VALUE_BYTES),
     subtitle: cutToBytes(clean(metadata.subtitle), VALUE_BYTES),
     authors: joinAuthors(metadata.authors),
@@ -186,8 +180,31 @@ export function resolvePattern(pattern: string, metadata: PatternMetadata, fileN
     currentFilename: fileName,
     extension: extensionOf(fileName),
   };
+}
 
-  const full = /[/\\]$/.test(pattern) ? `${pattern}{currentFilename}` : pattern;
+/** A pattern that ends in a slash keeps the file's name in that folder. */
+const completePattern = (pattern: string) => (/[/\\]$/.test(pattern) ? `${pattern}{currentFilename}` : pattern);
+
+/**
+ * The placeholders a pattern uses that this server knows, each once and in order, with the value each takes for a
+ * file with this name, of a book with this metadata, before any modifier.
+ */
+export function patternValues(pattern: string, metadata: PatternMetadata, fileName: string): { placeholder: string; value: string }[] {
+  const values = placeholderValues(metadata, fileName);
+  const names = [...completePattern(pattern).matchAll(PLACEHOLDER)].map(([, name]) => name as Placeholder);
+  return [...new Set(names.filter((name) => PLACEHOLDERS.includes(name)))].map((name) => ({ placeholder: name, value: values[name] }));
+}
+
+/**
+ * Where a file of a book lands under a naming pattern, inside the library folder.
+ *
+ * @param pattern The library's naming pattern, as effectivePattern gives it.
+ * @param metadata The book's metadata after the change.
+ * @param fileName The file's current name, for `{currentFilename}` and the extension.
+ */
+export function resolvePattern(pattern: string, metadata: PatternMetadata, fileName: string): Resolution {
+  const values = placeholderValues(metadata, fileName);
+  const full = completePattern(pattern);
 
   const unknown = new Set<string>();
   for (const [, name, modifier] of full.matchAll(PLACEHOLDER)) {

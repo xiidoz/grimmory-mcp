@@ -4,11 +4,12 @@
 //
 // With auto-move on and plain naming patterns, each write is asked for a change whose new path is the file of another
 // book, or the new path of another book of the same change. The writes must refuse, or answer with a preview, and
-// Grimmory must change nothing. Afterwards the test gives the library its pattern back and turns auto-move off again.
+// Grimmory must change nothing. grimmory_find_path_collisions must find the same books. Afterwards the test gives the library its pattern back and turns auto-move off again.
 // No change here is confirmed: the library copy can sit on a volume that treats names differing in case as one.
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { libraryPath } from "../../../src/naming-pattern.js";
+import type { PathCollisionReport } from "../../../src/services/response-formatter.js";
 import type { Book, Library } from "../../../src/types.js";
 import { accounts, asAdmin, bookId, changeSetting, readSeed } from "../helpers.js";
 
@@ -152,6 +153,26 @@ describe("sidecar imports that would move a file onto another book's", () => {
     } finally {
       await restoreSidecars();
     }
+    expect(await state()).toEqual(before);
+  });
+});
+
+describe("grimmory_find_path_collisions", () => {
+  it("lists the books of a library whose files would meet, with the values of the pattern they share", async () => {
+    await setPattern("{authors}");
+
+    const result = await as.call("reader", "grimmory_find_path_collisions", { libraryId: library });
+
+    expect(result.isError, result.text).toBe(false);
+    const report = result.json<PathCollisionReport>();
+    expect(report.autoMove).toBe(true);
+    expect(report.shared).toEqual([]);
+    expect(report.collisions).toEqual([
+      expect.objectContaining({ path: "Arthur Conan Doyle.epub", exact: true, sharedValues: { authors: "Arthur Conan Doyle" } }),
+    ]);
+    expect(report.collisions[0]!.files.map((file) => file.bookId).sort((a, b) => a - b)).toEqual(
+      BOOKS.map(bookId).sort((a, b) => a - b),
+    );
     expect(await state()).toEqual(before);
   });
 });

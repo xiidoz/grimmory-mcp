@@ -12,6 +12,7 @@ import {
   effectivePattern,
   libraryPath,
   pathsInCommon,
+  patternValues,
   planBookMoves,
   resolvePattern,
   type PatternMetadata,
@@ -49,6 +50,26 @@ describe("resolvePattern", () => {
     const result = resolvePattern(pattern, { title: "T", authors: ["Ann Bee"] }, "Base.pdf");
     expect(result.ok).toBe(false);
     expect(!result.ok && result.reason).toContain(part);
+  });
+});
+
+describe("patternValues", () => {
+  it("names each known placeholder once, in order, with its value before modifiers", () => {
+    const metadata: PatternMetadata = { title: "Emma: A Novel", authors: ["Jane Austen"], publishedDate: "1815-12-23" };
+
+    expect(patternValues("{authors:sort}/<{series}/>{title} ({year}) {title}", metadata, "emma.epub")).toEqual([
+      { placeholder: "authors", value: "Jane Austen" },
+      { placeholder: "series", value: "" },
+      { placeholder: "title", value: "Emma A Novel" },
+      { placeholder: "year", value: "1815" },
+    ]);
+  });
+
+  it("counts the file name of a pattern that ends in a slash, and leaves out unknown placeholders", () => {
+    expect(patternValues("{shelf}/{authors}/", { authors: ["Jane Austen"] }, "emma.epub")).toEqual([
+      { placeholder: "authors", value: "Jane Austen" },
+      { placeholder: "currentFilename", value: "emma.epub" },
+    ]);
   });
 });
 

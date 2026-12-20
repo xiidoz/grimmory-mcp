@@ -3,6 +3,7 @@
 // ============================================================================
 
 import { afterEach, describe, expect, it } from "vitest";
+import type { PathCollisionReport } from "../../src/services/response-formatter.js";
 import { connectAs, readManifest, readSeed, type Connection } from "./helpers.js";
 
 interface LibraryJson {
@@ -70,5 +71,19 @@ describe("grimmory_get_library", () => {
 
     expect(result.isError).toBe(true);
     expect(result.text).toMatch(/is not assigned to this account/);
+  });
+});
+
+describe("grimmory_find_path_collisions", () => {
+  it("goes through only the libraries the account can see, and finds no paths in common in the test set", async () => {
+    connection = await connectAs("outsider");
+
+    const result = await connection.call("grimmory_find_path_collisions");
+
+    expect(result.isError, result.text).toBe(false);
+    const report = result.json<PathCollisionReport>();
+    expect(report.libraries.map((library) => library.libraryId)).toEqual([readSeed().libraries.Workbench.id]);
+    expect(report.books).toBe(readManifest().books.filter((book) => book.file.startsWith("Workbench/")).length);
+    expect(report).toMatchObject({ shared: [], collisions: [], unpredicted: [] });
   });
 });

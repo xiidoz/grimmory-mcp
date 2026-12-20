@@ -8,6 +8,7 @@ import { createAuthorDetails, createBook, createBrowsePage, createLibrary } from
 import { ResponseFormatter } from "../src/services/response-formatter.js";
 import {
   checkPaths,
+  findPathCollisions,
   foldName,
   metadataAfter,
   metadataAfterManaged,
@@ -175,6 +176,93 @@ describe("checkPaths", () => {
       kind: "unchecked",
       reason: expect.stringContaining("Grimmory's libraries could not be read") as string,
     });
+  });
+});
+
+describe("findPathCollisions", () => {
+  const byTitle = () => "{title}";
+
+  it("finds files of several books that would move to one path, with the values they share", () => {
+    const books = [bookAt(1, "a/Emma.epub", "Emma"), bookAt(2, "b/Emma.epub", "Emma"), bookAt(3, "Persuasion.epub", "Persuasion")];
+
+    expect(findPathCollisions(books, byTitle)).toEqual({
+      shared: [],
+      collisions: [
+        {
+          libraryId: 1,
+          path: "Emma.epub",
+          exact: true,
+          files: [
+            { bookId: 1, title: "Emma", from: "a/Emma.epub", to: "Emma.epub" },
+            { bookId: 2, title: "Emma", from: "b/Emma.epub", to: "Emma.epub" },
+          ],
+          sharedValues: { title: "Emma" },
+        },
+      ],
+      unpredicted: [],
+    });
+  });
+
+  it("finds a file that would move onto another book's file, in a book format or not", () => {
+    const pdf = fileAt(1, "Emma.pdf", 11);
+    const books = [
+      bookAt(1, "Emma.epub", "Emma", { alternativeFormats: [pdf] }),
+      bookAt(2, "old/Emma.pdf", "Emma"),
+      bookAt(3, "Persuasion.epub", "Persuasion", { supplementaryFiles: [fileAt(3, "notes.txt", 31)] }),
+      bookAt(4, "x/Sanditon.epub", "Sanditon", { supplementaryFiles: [fileAt(4, "x/notes.txt", 41)] }),
+    ];
+
+    const { collisions } = findPathCollisions(books, byTitle);
+
+    expect(collisions.map((meeting) => [meeting.path, meeting.files.map((file) => file.bookId), meeting.sharedValues])).toEqual([
+      ["Emma.pdf", [1, 2], { title: "Emma" }],
+      ["notes.txt", [3, 4], {}],
+    ]);
+  });
+
+  it("lists books that point at one file now apart from files that would move", () => {
+    const books = [bookAt(1, "Emma.epub", "Emma"), bookAt(2, "Emma.epub", "Emma")];
+
+    const found = findPathCollisions(books, byTitle);
+
+    expect(found.collisions).toEqual([]);
+    expect(found.shared).toEqual([
+      expect.objectContaining({
+        path: "Emma.epub",
+        exact: true,
+        files: [
+          { bookId: 1, title: "Emma", from: "Emma.epub", to: "Emma.epub" },
+          { bookId: 2, title: "Emma", from: "Emma.epub", to: "Emma.epub" },
+        ],
+        sharedValues: { title: "Emma" },
+      }),
+    ]);
+  });
+
+  it("marks paths that differ only in case or accent encoding, and keeps library folders apart", () => {
+    const elsewhere = { ...fileAt(3, "Emma.epub"), filePath: "/books/Elsewhere/Emma.epub" };
+    const books = [
+      bookAt(1, "P\u00e8re Goriot.epub", "P\u00e8re Goriot"),
+      bookAt(2, "x.epub", "Pe\u0300re goriot"),
+      bookAt(3, "Emma.epub", "Emma", { primaryFile: elsewhere }),
+      bookAt(4, "y.epub", "Emma"),
+    ];
+
+    const { collisions } = findPathCollisions(books, byTitle);
+
+    expect(collisions).toEqual([
+      expect.objectContaining({ path: "P\u00e8re Goriot.epub", exact: false, sharedValues: { title: "P\u00e8re Goriot" } }),
+    ]);
+  });
+
+  it("lists books whose paths it cannot work out, and still counts their files", () => {
+    const folder = { ...fileAt(1, "Emma.epub"), folderBased: true };
+    const books = [bookAt(1, "Emma.epub", "Emma", { primaryFile: folder }), bookAt(2, "x.epub", "Emma")];
+
+    const found = findPathCollisions(books, byTitle);
+
+    expect(found.unpredicted).toEqual([{ bookId: 1, reason: expect.stringContaining("kept as a folder") as string }]);
+    expect(found.collisions.map((meeting) => meeting.files.map((file) => file.bookId))).toEqual([[1, 2]]);
   });
 });
 

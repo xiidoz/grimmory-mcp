@@ -32,6 +32,9 @@ services:
       TZ: UTC
       # Dex's address is a loopback one, which Grimmory refuses to fetch from unless this is on.
       OIDC_ALLOW_UNSAFE_HOSTS: "true"
+      # Grimmory downloads images, such as a cover from a URL, only from public addresses. The tests' images come
+      # from Dex on a loopback address, so the blocked ranges are replaced with one that nothing uses (TEST-NET-1).
+      APP_OUTBOUND_RESTRICTEDRANGES_0: 192.0.2.0/24
       API_DOCS_ENABLED: "true"
       # For the sign-in by a proxy: Grimmory signs in the account that the Remote-User header names.
       REMOTE_AUTH_ENABLED: "true"

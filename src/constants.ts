@@ -40,6 +40,8 @@ export const MAX_IDS_READ = 100;
 export const MAX_IDS_WRITE = 50;
 /** Writes that make Grimmory call outside services or move files */
 export const MAX_IDS_EXTERNAL_WRITE = 25;
+/** Writes that Grimmory works through in the background, sent in one request: the most its books/batch reads */
+export const MAX_IDS_BACKGROUND = 500;
 /** Loops the MCP server runs itself, one request per item */
 export const MAX_ITEMS_LOOP = 10;
 /** Facets of one book search */

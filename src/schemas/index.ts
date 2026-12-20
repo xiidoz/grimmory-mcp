@@ -12,6 +12,7 @@ import { z } from 'zod';
 import {
   DEFAULT_PAGE_SIZE,
   MAX_FACETS,
+  MAX_IDS_BACKGROUND,
   MAX_IDS_EXTERNAL_WRITE,
   MAX_IDS_READ,
   MAX_IDS_WRITE,
@@ -118,6 +119,13 @@ const directionField = z
 function enumMessage(field: string, values: readonly string[]): { error: string } {
   return { error: `${field} must be one of: ${values.join(', ')}` };
 }
+
+/** The address of an image that Grimmory downloads. */
+const imageUrl = z
+  .string(requiredError('url is required'))
+  .max(2000, { error: 'url must be at most 2000 characters' })
+  .url({ error: 'url must be a full http or https address' })
+  .refine((value) => /^https?:\/\//i.test(value), { error: 'url must start with http:// or https://' });
 
 const searchField = (what: string) =>
   z
@@ -425,12 +433,7 @@ export const SetAuthorPhotoUrlInputSchema = z
   .object({
     authorId: idSchema('authorId').describe('ID of the author'),
     response_format: ResponseFormatSchema,
-    url: z
-      .string(requiredError('url is required'))
-      .max(2000, { error: 'url must be at most 2000 characters' })
-      .url({ error: 'url must be a full http or https address' })
-      .refine((value) => /^https?:\/\//i.test(value), { error: 'url must start with http:// or https://' })
-      .describe('Address of the image, for example from grimmory_search_author_photos'),
+    url: imageUrl.describe('Address of the image, for example from grimmory_search_author_photos'),
   })
   .strict();
 
@@ -675,6 +678,59 @@ export const UpdateBookMetadataInputSchema = z
 export const GetFileMetadataInputSchema = GetBookInputSchema;
 
 export const GetComicInfoInputSchema = GetBookInputSchema;
+
+// ---------------------------------------------------------------------------
+// Covers
+// ---------------------------------------------------------------------------
+
+export const COVER_SOURCES = ['url', 'file', 'generated'] as const;
+
+export const SetCoverInputSchema = z
+  .object({
+    bookId: idSchema('bookId').describe('ID of the book'),
+    response_format: ResponseFormatSchema,
+    source: z
+      .enum(COVER_SOURCES, enumMessage('source', COVER_SOURCES))
+      .describe(
+        'Where the cover comes from: "url", an image Grimmory downloads from url; "file", the cover inside the ' +
+          'book\'s file; "generated", an image Grimmory makes from the title and authors',
+      ),
+    url: imageUrl
+      .optional()
+      .describe('Address of the image, only with source "url": for example the thumbnailUrl of a result of grimmory_prospective_metadata'),
+    audiobook: z
+      .boolean(typeError('audiobook must be true or false'))
+      .optional()
+      .describe(
+        'true sets the audiobook cover, which a book with audio files has besides its book cover. Default: the ' +
+          'audiobook cover for a book with only audio files, the book cover otherwise',
+      ),
+  })
+  .strict()
+  .refine((args) => (args.source === 'url') === (args.url !== undefined), {
+    error: 'Give url with source "url", and only then',
+    path: ['url'],
+  });
+
+export const REGENERATE_COVER_SOURCES = ['file', 'generated'] as const;
+
+export const RegenerateCoversInputSchema = z
+  .object({
+    bookIds: idArraySchema('bookIds', MAX_IDS_BACKGROUND)
+      .optional()
+      .describe(`IDs of the books, at most ${MAX_IDS_BACKGROUND}; give this or libraryId`),
+    libraryId: idSchema('libraryId').optional().describe('ID of a library, for all its books; give this or bookIds'),
+    source: z
+      .enum(REGENERATE_COVER_SOURCES, enumMessage('source', REGENERATE_COVER_SOURCES))
+      .describe('Where the covers come from: "file", the cover inside each book\'s file; "generated", images Grimmory makes from the titles and authors'),
+    response_format: ResponseFormatSchema,
+    confirm: confirmField,
+  })
+  .strict()
+  .refine((args) => (args.bookIds === undefined) !== (args.libraryId === undefined), {
+    error: 'Give bookIds or libraryId: exactly one of them',
+    path: ['bookIds'],
+  });
 
 /** Fields bulk_edit_metadata can set or clear. */
 export const BULK_EDIT_FIELDS = [

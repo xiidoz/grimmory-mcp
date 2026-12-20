@@ -296,6 +296,12 @@ exports[`annotations > keeps the annotations stable 1`] = `
     false,
     true,
   ],
+  "grimmory_regenerate_covers": [
+    false,
+    true,
+    true,
+    false,
+  ],
   "grimmory_search_author_metadata": [
     true,
     false,
@@ -309,6 +315,12 @@ exports[`annotations > keeps the annotations stable 1`] = `
     true,
   ],
   "grimmory_set_author_photo_url": [
+    false,
+    true,
+    true,
+    true,
+  ],
+  "grimmory_set_cover": [
     false,
     true,
     true,

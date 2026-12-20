@@ -1,5 +1,5 @@
 ---
-description: ALWAYS use this skill when the user mentions ISBN, book metadata, catalog management, field locking, sidecar files, ComicInfo, bulk edits, or metadata enrichment. Triggers on: ISBN lookup, update book metadata, lock fields, export/import sidecars, batch operations, consolidate metadata, preview matches, delete metadata fields.
+description: ALWAYS use this skill when the user mentions ISBN, book metadata, covers, catalog management, field locking, sidecar files, ComicInfo, bulk edits, or metadata enrichment. Triggers on: ISBN lookup, update book metadata, change a cover, lock fields, export/import sidecars, batch operations, consolidate metadata, preview matches, delete metadata fields.
 ---
 
 # Grimmory Metadata Management
@@ -80,6 +80,15 @@ While Grimmory's setting "Auto-Move Files on Metadata Update" is on, grimmory_up
 - **grimmory_prospective_metadata** - Ask metadata providers what they know about a book, without changing it
   - Optional providers, isbn, title and author to search with
   - Without isbn, title or author, searches by the book's own title, first author and ISBN
+
+- **grimmory_set_cover** - Replace one book's cover: from a URL such as the thumbnailUrl of a provider result, from the cover inside the book's file, or generated from the title and authors
+  - A book with audio files also has an audiobook cover; `audiobook: true` sets it, and it is the default for a book with only audio files
+  - Refuses a locked cover
+  - Depending on Grimmory's settings, a cover from a URL or a generated one is also written into the book's EPUB, PDF or audio file, replacing the cover inside it; never into comics. Tell the user which file, as the answer says
+
+- **grimmory_regenerate_covers** - Replace the covers of up to 500 books, or of a library's books, from their files or generated
+  - Needs Bulk Regenerate Cover; Grimmory works in the background and skips locked covers
+  - With more than 10 books, or a library, answers with a preview first: show it to the user and send the token only once they agree
 
 - **grimmory_get_sidecar** - Get sidecar metadata file content
 

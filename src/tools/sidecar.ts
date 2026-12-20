@@ -29,6 +29,7 @@ import {
   countBooks,
   failure,
   fileMoves,
+  listBooks,
   movesNote,
   PREVIEW_MOVES_NOTE,
   Progress,
@@ -331,8 +332,9 @@ export function registerSidecarTools(server: ToolServer, client: GrimmoryClient,
       description:
         'Read the sidecar file of every book in a library into Grimmory, replacing their metadata. Runs as one long ' +
         'job in Grimmory, which goes on even if this call is cancelled. Depending on its settings, Grimmory then ' +
-        `writes the metadata into the book files. ${AUTO_MOVE_NOTE} Refused for a library with comics while "Write ` +
-        `Metadata to CBX" is on: Grimmory would convert files and could replace other files. ${PATH_CHECK_NOTE} ` +
+        `writes the metadata into the book files. ${AUTO_MOVE_NOTE} Refused for a library with .cbr or .cb7 comics ` +
+        `while "Write Metadata to CBX" is on: Grimmory would rebuild them as .cbz files and could replace other ` +
+        `files. ${PATH_CHECK_NOTE} ` +
         `To check, it reads every sidecar file of the library first. ${CONFIRM_NOTE} The preview says when ${PATH_RISK}. ` +
         RETRY_NOTE,
       inputSchema: BulkImportSidecarInputSchema,
@@ -344,12 +346,10 @@ export function registerSidecarTools(server: ToolServer, client: GrimmoryClient,
       if (confirm.refusal) return confirm.refusal;
       const library = await checkLibrary(args.libraryId, ctx.mcpReq.signal);
       if (!library.ok) return library.response;
-      // The counts do not tell .cbz files from .cbr and .cb7 ones, so any comic counts.
-      const counts = await client.get<Record<string, number>>(apiPath`libraries/${args.libraryId}/format-counts`, undefined, {
-        signal: ctx.mcpReq.signal,
-      });
-      const comics = !counts.success || (counts.data?.CBX ?? 0) > 0;
-      const files = await checkFileSettings(client, ctx.mcpReq.signal, comics ? 'any' : []);
+      // Grimmory writes into the book file of each book with a sidecar file; with "Write Metadata to CBX" on, the
+      // library's comics are checked, and the account sees all of the library's books.
+      const comics = () => listBooks(client, [`library:${args.libraryId}`, 'file_type:CBX'], ctx.mcpReq.signal);
+      const files = await checkFileSettings(client, ctx.mcpReq.signal, comics);
       if (!files.ok) return formatter.formatError(files.refusal);
       const paths = files.autoMove
         ? await checkLibraryImport(args.libraryId, files, ctx.mcpReq.signal, new Progress(ctx))

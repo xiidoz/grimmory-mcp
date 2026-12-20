@@ -35,6 +35,15 @@ export function createBook(overrides: Partial<Book> = {}): Book {
   return { ...recordedAnswer<Book>("book"), ...overrides };
 }
 
+/** A comic book with this ID, stored in a file with this extension, such as cbz. */
+export function createComic(id: number, extension: string): Book {
+  const book = createBook({ id });
+  return {
+    ...book,
+    primaryFile: { ...book.primaryFile, bookId: id, fileName: `Little Nemo ${id}.${extension}`, bookType: "CBX", extension },
+  };
+}
+
 /** Northanger Abbey, as list endpoints return a book: with fewer fields than createBook. */
 export function createListBook(overrides: Partial<Book> = {}): Book {
   const books = recordedAnswer<BrowsePage<Book>>("books-page").content;

@@ -12,7 +12,9 @@ import {
   type Harness,
   type ListJson,
 } from "./helpers/fake-grimmory.js";
-import { createBook, createBrowsePage, createLibrary, createMetadataProviders } from "./helpers/factories.js";
+import { confirmToken } from "./helpers/confirm-token.js";
+import { createBook, createBrowsePage, createComic as comic, createLibrary, createMetadataProviders } from "./helpers/factories.js";
+import { recordedAnswer } from "./helpers/recorded.js";
 import { CLEAR_FLAGS, LOCK_FIELDS } from "../src/enums.js";
 import { BULK_EDIT_FIELDS, EditableMetadataSchema } from "../src/schemas/index.js";
 import { convertsToCbz } from "../src/tools/common.js";
@@ -25,15 +27,6 @@ let h: Harness;
 function settings(autoMove: boolean, writeCbx = false) {
   return {
     metadataPersistenceSettings: { moveFilesToLibraryPattern: autoMove, saveToOriginalFile: { cbx: { enabled: writeCbx } } },
-  };
-}
-
-/** A comic book stored in a file with this extension. */
-function comic(id: number, extension: string): Book {
-  const book = createBook({ id });
-  return {
-    ...book,
-    primaryFile: { ...book.primaryFile, fileName: `Little Nemo ${id}.${extension}`, bookType: "CBX", extension },
   };
 }
 
@@ -448,8 +441,11 @@ describe("library-wide metadata tools", () => {
     expect(h.fake.apiRequests).toHaveLength(0);
   });
 
-  it("grimmory_consolidate_metadata lists the files it moved while auto-move is on", async () => {
-    h.fake.on("GET", "/api/v1/settings", settings(true));
+  it.each([
+    ["", false],
+    [", and reads the books once while Grimmory also writes into comics", true],
+  ])("grimmory_consolidate_metadata lists the files it moved while auto-move is on%s", async (_what, writeCbx) => {
+    h.fake.on("GET", "/api/v1/settings", settings(true, writeCbx));
     h.fake.on("GET", "/api/v1/libraries", [createLibrary()]);
     h.fake.on("GET", "/api/v1/books/page", {
       content: [createBook({ id: 3 })],
@@ -624,17 +620,76 @@ describe('"Write Metadata to CBX"', () => {
     expect(h.fake.find("PUT", "/api/v1/books/bulk-edit-metadata")).toBeUndefined();
   });
 
-  it.each([
-    ["grimmory_consolidate_metadata", { metadataType: "tags", targetValue: "Classic", valuesToMerge: ["classics"] }, "consolidate"],
+  const MANAGED = [
+    ["grimmory_consolidate_metadata", { metadataType: "tags", targetValue: "Comics", valuesToMerge: ["Comic Strip"] }, "consolidate"],
     ["grimmory_delete_metadata_values", { metadataType: "tags", valuesToDelete: ["Comic Strip"] }, "delete"],
-  ])("%s refuses while Grimmory writes into comics, whatever the books", async (tool, args, route) => {
+  ] as const;
+  /** Grimmory writing into comics, and these books with the value "Comic Strip". */
+  function withValue(books: Book[]) {
     h.fake.on("GET", "/api/v1/settings", settings(false, true));
+    h.fake.on("GET", "/api/v1/books/page", createBrowsePage(books));
+    h.fake.on("GET", /^\/api\/v1\/books\/\d+$/, (request) =>
+      json(books.find((book) => book.id === Number(request.path.split("/").pop()))),
+    );
+    h.fake.on("POST", /^\/api\/v1\/books\/metadata\/manage\//, () => empty(204));
+  }
+  const UNSEEN = "Comics in libraries this account cannot see were not checked";
+
+  it.each(MANAGED)("%s goes ahead while Grimmory writes into comics, when no book with the values is a .cbr or .cb7", async (tool, args, route) => {
+    withValue([createBook({ id: 1 }), comic(2, "cbz")]);
+
+    const preview = await h.call(tool, args);
+    expect(preview.isError, preview.text).toBe(false);
+    // An admin sees every library, so every book was checked.
+    expect(preview.text).not.toContain(UNSEEN);
+    const result = await h.call(tool, { ...args, confirm: confirmToken(preview) });
+
+    expect(result.isError, result.text).toBe(false);
+    expect(h.fake.find("POST", `/api/v1/books/metadata/manage/${route}`)).toBeDefined();
+    const listed = h.fake.apiRequests.filter((request) => request.path === "/api/v1/books/page" && request.query.get("sort") === "addedOn");
+    expect(listed[0]!.query.getAll("facet")).toEqual(["tag:Comic Strip", "tag:Comic Strip"]);
+  });
+
+  it.each(MANAGED)("%s refuses a .cbr or .cb7 comic among the books with the values", async (tool, args, route) => {
+    withValue([createBook({ id: 1 }), comic(2, "cbz"), comic(3, "cb7")]);
 
     const result = await h.call(tool, args);
 
     expect(result.isError).toBe(true);
-    expect(result.text).toContain('"Write Metadata to CBX"');
+    expect(result.text).toContain('"Write Metadata to CBX" in the Metadata Persistence settings is on, and book 3 is a .cbr or .cb7 comic');
     expect(h.fake.find("POST", `/api/v1/books/metadata/manage/${route}`)).toBeUndefined();
+  });
+
+  it.each(MANAGED)("%s notes for an account that is not an admin that comics in libraries it cannot see were not checked", async (tool, args) => {
+    const editor = recordedAnswer<{ permissions: Record<string, boolean> }>("user-editor");
+    h.fake.on("GET", "/api/v1/users/me", { ...editor, permissions: { ...editor.permissions, canBulkEditMetadata: true } });
+    withValue([comic(2, "cbz")]);
+
+    const preview = await h.call(tool, args);
+
+    expect(preview.isError, preview.text).toBe(false);
+    expect(preview.text).toContain(UNSEEN);
+  });
+
+  it.each(MANAGED)("%s refuses while Grimmory writes into comics, when the books with the values cannot be read", async (tool, args, route) => {
+    withValue([createBook({ id: 1 })]);
+    h.fake.on("GET", "/api/v1/books/1", apiError(500, "An unexpected error occurred."));
+
+    const result = await h.call(tool, args);
+
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain("could not be listed and read");
+    expect(h.fake.find("POST", `/api/v1/books/metadata/manage/${route}`)).toBeUndefined();
+  });
+
+  it.each(MANAGED)("%s does not read the books while Grimmory writes neither into comics nor moves files", async (tool, args) => {
+    withValue([comic(3, "cb7")]);
+    h.fake.on("GET", "/api/v1/settings", settings(false, false));
+
+    const preview = await h.call(tool, args);
+
+    expect(preview.isError, preview.text).toBe(false);
+    expect(h.fake.find("GET", "/api/v1/books/3")).toBeUndefined();
   });
 });
 

@@ -27,8 +27,10 @@ let url = "";
 // ---------------------------------------------------------------------------
 // HTTP
 
+/** A path below /api/v1/, or a whole path such as /api/magic-shelves for Grimmory's routes outside it. */
 async function request<T>(method: string, path: string, token: string | undefined, body?: unknown): Promise<T> {
-  const response = await fetch(`${url}/api/v1/${path}`, {
+  const route = path.startsWith("/") ? path : `/api/v1/${path}`;
+  const response = await fetch(`${url}${route}`, {
     method,
     headers: {
       Accept: "application/json",
@@ -39,7 +41,7 @@ async function request<T>(method: string, path: string, token: string | undefine
     signal: AbortSignal.timeout(30_000),
   });
   const text = await response.text();
-  if (!response.ok) throw new Error(`${method} /api/v1/${path}: HTTP ${response.status} ${text.slice(0, 500)}`);
+  if (!response.ok) throw new Error(`${method} ${route}: HTTP ${response.status} ${text.slice(0, 500)}`);
   return (text ? JSON.parse(text) : undefined) as T;
 }
 
@@ -275,6 +277,50 @@ export const PUBLIC_SHELF = {
   name: "Sherlock Holmes",
   books: ["The Sign of the Four.epub", "The Hound of the Baskervilles.epub", "The Valley of Fear.epub"],
 };
+/**
+ * Magic shelves, whose books are those that match their rules: one of the reader's own, one that the librarian makes
+ * public, and one that the admin keeps. `books` are the files of the Reading library that match.
+ */
+export const MAGIC_SHELVES = [
+  {
+    account: "reader",
+    name: "Short reads",
+    isPublic: false,
+    rules: { name: "", type: "group", join: "and", rules: [{ field: "pageCount", operator: "less_than", value: 10 }] },
+    books: ["The Art of War.pdf", "Little Nemo in Slumberland 001.cbz"],
+  },
+  {
+    account: "librarian",
+    name: "Detective stories",
+    isPublic: true,
+    rules: {
+      name: "",
+      type: "group",
+      join: "and",
+      rules: [
+        { field: "categories", operator: "includes_any", value: ["Detective and mystery stories"] },
+        {
+          name: "",
+          type: "group",
+          join: "or",
+          rules: [
+            { field: "language", operator: "equals", value: "en-GB" },
+            { field: "language", operator: "equals", value: "en-US" },
+          ],
+        },
+      ],
+    },
+    books: ["The Sign of the Four.epub", "The Hound of the Baskervilles.epub", "The Valley of Fear.epub"],
+  },
+  {
+    account: "admin",
+    name: "War poetry",
+    isPublic: false,
+    rules: { name: "", type: "group", join: "and", rules: [{ field: "categories", operator: "includes_any", value: ["War poetry"] }] },
+    books: ["Poetry - Wilfred Owen.epub"],
+  },
+] as const;
+
 /** Two, so that the write tests can delete one and then all. */
 export const REVIEWS = {
   file: "The Hound of the Baskervilles.epub",
@@ -365,6 +411,19 @@ async function createReadingState(
     await applyReading(await signIn(accounts[role].username, accounts[role].password), books, reading);
   }
 
+  const magicShelves: Record<string, number> = {};
+  for (const { account, name, isPublic, rules } of MAGIC_SHELVES) {
+    const owner = account === "admin" ? token : await signIn(accounts[account].username, accounts[account].password);
+    const shelf = await request<{ id: number }>("POST", "/api/magic-shelves", owner, {
+      name,
+      icon: "sparkles",
+      iconType: "LUCIDE",
+      filterJson: JSON.stringify(rules),
+      isPublic,
+    });
+    magicShelves[name] = shelf.id;
+  }
+
   // Similar books come from a task that the seed disabled on its schedule; it runs once here.
   await request("POST", "tasks/start", token, {
     taskType: "UPDATE_BOOK_RECOMMENDATIONS",
@@ -377,7 +436,7 @@ async function createReadingState(
     if (Date.now() > deadline) throw new Error("Grimmory computed no similar books.");
     await sleep(1_000);
   }
-  return { shelves: { [PUBLIC_SHELF.name]: shelf.id } };
+  return { shelves: { [PUBLIC_SHELF.name]: shelf.id }, magicShelves };
 }
 
 /**
@@ -467,7 +526,7 @@ async function main() {
   }
   step(`created the accounts ${Object.keys(accounts).join(", ")}`);
 
-  const { shelves } = await createReadingState(token, accounts);
+  const { shelves, magicShelves } = await createReadingState(token, accounts);
   step("created the shelves, reading state, notes, highlights, reviews and similar books the tests expect");
 
   const sso = await turnOnSso(token, libraries);
@@ -489,7 +548,7 @@ async function main() {
 
   writeFileSync(
     seedFile,
-    `${JSON.stringify({ url, version: health.version, accounts, roles: ROLES, libraries, books, authors, shelves, sso }, null, 2)}\n`,
+    `${JSON.stringify({ url, version: health.version, accounts, roles: ROLES, libraries, books, authors, shelves, magicShelves, sso }, null, 2)}\n`,
   );
   step(`wrote ${seedFile}`);
 }

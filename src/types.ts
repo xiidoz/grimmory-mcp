@@ -144,6 +144,35 @@ export interface Shelf {
   bookCount?: number;
 }
 
+/** model/dto/MagicShelf.java: a shelf whose books are those that match its rules. */
+export interface MagicShelf {
+  id?: number;
+  name?: string;
+  icon?: string;
+  iconType?: 'LUCIDE' | 'CUSTOM_SVG';
+  /** The rules as JSON text: a MagicShelfGroup. */
+  filterJson?: string;
+  isPublic?: boolean;
+}
+
+/** model/dto/GroupRule.java: rules joined by "and" or "or"; an entry is a rule or another group. */
+export interface MagicShelfGroup {
+  name?: string;
+  type: 'group';
+  join?: 'and' | 'or';
+  rules?: (MagicShelfRule | MagicShelfGroup)[];
+}
+
+/** model/dto/Rule.java. `field` and `operator` are those of RuleField.java and RuleOperator.java. */
+export interface MagicShelfRule {
+  type?: string;
+  field?: string;
+  operator?: string;
+  value?: unknown;
+  valueStart?: unknown;
+  valueEnd?: unknown;
+}
+
 // ---------------------------------------------------------------------------
 // Books
 // ---------------------------------------------------------------------------

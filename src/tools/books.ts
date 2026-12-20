@@ -4,9 +4,9 @@
 
 import type { GrimmoryClient } from '../services/grimmory-client.js';
 import { apiPath } from '../services/grimmory-client.js';
-import type { ResponseFormatter } from '../services/response-formatter.js';
+import type { ResponseFormatter, SeriesReport } from '../services/response-formatter.js';
 import { SEARCHABLE_FACET_KEYS } from '../enums.js';
-import { GetBookInputSchema, ListBooksInputSchema, ListFacetsInputSchema } from '../schemas/index.js';
+import { GetBookInputSchema, GetSeriesInputSchema, ListBooksInputSchema, ListFacetsInputSchema } from '../schemas/index.js';
 import type { Book, BrowsePage, FacetGroupsResponse } from '../types.js';
 import { andList } from '../utils.js';
 import { facetParam, failure, READ_ONLY, type ToolServer } from './common.js';
@@ -37,6 +37,38 @@ function selectionNote(selection: BookSelection): string | undefined {
     selection.facets?.length ? `the facet${selection.facets.length === 1 ? '' : 's'} ${selection.facets.map((facet) => `"${facet}"`).join(', ')}` : undefined,
   ].filter((part): part is string => part !== undefined);
   return parts.length > 0 ? `For ${andList(parts)}.` : undefined;
+}
+
+/** The most books of one series that grimmory_get_series reads: ten pages of the book list. */
+const SERIES_PAGES = 10;
+const SERIES_PAGE_SIZE = 100;
+/** Whole numbers beyond this are not checked for gaps. */
+const SERIES_GAP_LIMIT = 10_000;
+
+/**
+ * The books of a series in the order of their numbers, the books without a number last, with the numbers missing up
+ * to the total or the highest number and the numbers that several books share.
+ */
+export function orderSeries(books: Book[], total: number | undefined): Pick<SeriesReport, 'books' | 'missing' | 'shared'> {
+  const numberOf = (book: Book) => book.metadata?.seriesNumber ?? undefined;
+  const ordered = [...books].sort((a, b) => {
+    const [x, y] = [numberOf(a), numberOf(b)];
+    if (x === undefined || y === undefined) return x === y ? (a.id ?? 0) - (b.id ?? 0) : x === undefined ? 1 : -1;
+    return x - y || (a.id ?? 0) - (b.id ?? 0);
+  });
+  const byNumber = new Map<number, number[]>();
+  for (const book of ordered) {
+    const number = numberOf(book);
+    if (number !== undefined && book.id !== undefined) byNumber.set(number, [...(byNumber.get(number) ?? []), book.id]);
+  }
+  const highest = Math.max(0, ...byNumber.keys());
+  const last = Math.min(Math.max(total ?? 0, Math.floor(highest)), SERIES_GAP_LIMIT);
+  const missing: number[] = [];
+  for (let number = 1; number <= last; number++) if (!byNumber.has(number)) missing.push(number);
+  const shared = [...byNumber]
+    .filter(([, ids]) => ids.length > 1)
+    .map(([number, bookIds]) => ({ number, bookIds }));
+  return { books: ordered, missing, shared };
 }
 
 /**
@@ -107,6 +139,60 @@ export function registerBookTools(server: ToolServer, client: GrimmoryClient, fo
         ...(paged ? { page: { number: args.page, size: args.size } } : {}),
         ...(selection ? { selection } : {}),
       });
+    },
+  );
+
+  // -- grimmory_get_series ---------------------------------------------------
+
+  server.registerTool(
+    'grimmory_get_series',
+    {
+      description:
+        'Get the books of a series in the order of their numbers, with the series total that its first book ' +
+        'gives, the numbers missing up to the total or the highest number, and the numbers that several books ' +
+        'share, such as two formats of one volume. Takes the series name in any case; grimmory_list_facets with ' +
+        'facet "series" names the series with their numbers of books.',
+      inputSchema: GetSeriesInputSchema,
+      annotations: READ_ONLY,
+    },
+    async (args, ctx) => {
+      const signal = ctx.mcpReq.signal;
+      const facet = facetParam([
+        ...(args.libraryId === undefined ? [] : [`library:${args.libraryId}`]),
+        `series:${args.series}`,
+      ]);
+      const books: Book[] = [];
+      let totalBooks = 0;
+      for (let page = 0; page < SERIES_PAGES; page++) {
+        const result = await client.get<BrowsePage<Book>>(
+          'books/page',
+          { page, size: SERIES_PAGE_SIZE, sort: 'seriesNumber', facet },
+          { signal },
+        );
+        if (!result.success) return failure(formatter, result);
+        books.push(...(result.data.content ?? []));
+        totalBooks = result.data.page?.totalElements ?? books.length;
+        if (page + 1 >= (result.data.page?.totalPages ?? 0)) break;
+      }
+      if (books.length === 0) {
+        return formatter.formatError(
+          `No series "${args.series}" among the books this account can see${args.libraryId === undefined ? '' : ` in library ${args.libraryId}`}. ` +
+            'grimmory_list_facets with facet "series" and valueSearch finds series by part of their name.',
+        );
+      }
+      // The book list leaves out the series total; the full record of the first book gives it.
+      const ordered = orderSeries(books, undefined);
+      const first = ordered.books[0]!;
+      const full = first.id === undefined ? undefined : await client.get<Book>(apiPath`books/${first.id}`, undefined, { signal });
+      const total = full?.success ? (full.data.metadata?.seriesTotal ?? undefined) : undefined;
+      const report: SeriesReport = {
+        series: first.metadata?.seriesName ?? args.series,
+        ...(args.libraryId === undefined ? {} : { libraryId: args.libraryId }),
+        ...(total === undefined ? {} : { total, totalFrom: first.id }),
+        ...orderSeries(books, total),
+        ...(totalBooks > books.length ? { notRead: totalBooks - books.length } : {}),
+      };
+      return formatter.formatSeries(report, args.response_format);
     },
   );
 

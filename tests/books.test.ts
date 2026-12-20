@@ -3,7 +3,8 @@
 // ============================================================================
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { apiError, createHarness, type BookSummary, type Harness, type ListJson } from "./helpers/fake-grimmory.js";
+import { apiError, createHarness, json, type BookSummary, type Harness, type ListJson } from "./helpers/fake-grimmory.js";
+import { orderSeries } from "../src/tools/books.js";
 import { createBook, createBrowsePage, createFacets, createFacetValues, createListBook } from "./helpers/factories.js";
 import type { Book } from "../src/types.js";
 
@@ -209,6 +210,70 @@ describe("grimmory_list_facets", () => {
     expect(result.isError).toBe(true);
     expect(result.text).toContain("valueSearch works only with the facets author, genre,");
     expect(h.fake.apiRequests).toHaveLength(0);
+  });
+});
+
+describe("grimmory_get_series", () => {
+  /** A book of the series, as the book list gives it. */
+  const volume = (id: number, seriesNumber: number | undefined, title = `Volume ${id}`): Book => {
+    const book = createListBook();
+    return { ...book, id, metadata: { ...book.metadata, title, seriesName: "Sherlock Holmes", seriesNumber } };
+  };
+
+  it("orders the books by number, the ones without last, and finds the missing and shared numbers", () => {
+    const series = orderSeries([volume(1, 5), volume(2, 2), volume(3, undefined), volume(4, 2), volume(5, 1.5)], 6);
+
+    expect(series.books.map((book) => book.id)).toEqual([5, 2, 4, 1, 3]);
+    expect(series.missing).toEqual([1, 3, 4, 6]);
+    expect(series.shared).toEqual([{ number: 2, bookIds: [2, 4] }]);
+    expect(orderSeries([volume(1, 3)], undefined).missing).toEqual([1, 2]);
+  });
+
+  it("lists the series by its facet, sorted by number, and reads the total from its first book", async () => {
+    h.fake.on("GET", "/api/v1/books/page", createBrowsePage([volume(13, 5), volume(12, 2, "The Sign of the Four")]));
+    const first = createBook();
+    h.fake.on("GET", "/api/v1/books/12", { ...first, id: 12, metadata: { ...first.metadata, seriesTotal: 7 } });
+
+    const body = (await h.call("grimmory_get_series", { series: "sherlock holmes" })).json<{
+      series: string;
+      bookCount: number;
+      total: number;
+      totalFrom: number;
+      missing: number[];
+      books: { id: number; number: number }[];
+    }>();
+    const markdown = await h.call("grimmory_get_series", { series: "sherlock holmes", libraryId: 2, response_format: "markdown" });
+
+    const [list] = h.fake.apiRequests;
+    expect(list!.query.getAll("facet")).toEqual(["series:sherlock holmes", "series:sherlock holmes"]);
+    expect(Object.fromEntries(list!.query)).toMatchObject({ page: "0", size: "100", sort: "seriesNumber" });
+    expect(h.fake.apiRequests[2]!.query.getAll("facet")).toEqual(["library:2", "series:sherlock holmes"]);
+    expect(body).toMatchObject({ series: "Sherlock Holmes", bookCount: 2, total: 7, totalFrom: 12, missing: [1, 3, 4, 6, 7] });
+    expect(body.books.map((book) => [book.id, book.number])).toEqual([[12, 2], [13, 5]]);
+    expect(markdown.text).toContain("2 books in library 2 · total 7, as book 12 gives it");
+    expect(markdown.text).toContain("Missing numbers: 1, 3, 4, 6, 7");
+    expect(markdown.text).toMatch(/^- 2 · \*\*The Sign of the Four\*\* by .* \(ID 12 · \d{4}\)$/m);
+  });
+
+  it("reads every page of a long series", async () => {
+    h.fake.on("GET", "/api/v1/books/page", (request) =>
+      json(createBrowsePage([volume(Number(request.query.get("page")) + 20, Number(request.query.get("page")) + 1)], { size: 1, totalElements: 2 })),
+    );
+    h.fake.on("GET", "/api/v1/books/20", createBook({ id: 20 }));
+
+    const body = (await h.call("grimmory_get_series", { series: "Sherlock Holmes" })).json<{ books: { id: number }[] }>();
+
+    expect(h.fake.apiRequests.map((request) => request.query.get("page"))).toEqual(["0", "1", null]);
+    expect(body.books.map((book) => book.id)).toEqual([20, 21]);
+  });
+
+  it("says when no book of the account has the series", async () => {
+    h.fake.on("GET", "/api/v1/books/page", createBrowsePage([]));
+
+    const result = await h.call("grimmory_get_series", { series: "Discworld", libraryId: 3 });
+
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain('No series "Discworld" among the books this account can see in library 3.');
   });
 });
 

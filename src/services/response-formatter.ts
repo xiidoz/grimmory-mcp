@@ -20,6 +20,9 @@ import type {
   FacetGroupsResponse,
   FacetLink,
   Library,
+  MagicShelf,
+  MagicShelfGroup,
+  MagicShelfRule,
   NotebookEntry,
   PagedModel,
   Shelf,
@@ -167,6 +170,93 @@ function books(n: number): string {
 
 function relations(link: { rel: string | string[] }): string[] {
   return Array.isArray(link.rel) ? link.rel : [link.rel];
+}
+
+const RULE_OPERATORS: Record<string, string> = {
+  equals: 'is',
+  not_equals: 'is not',
+  greater_than_equal_to: 'at least',
+  less_than_equal_to: 'at most',
+  includes_any: 'includes any of',
+  includes_all: 'includes all of',
+  excludes_all: 'includes none of',
+};
+
+function isRuleGroup(rule: MagicShelfRule | MagicShelfGroup): rule is MagicShelfGroup {
+  return rule.type === 'group' || Array.isArray((rule as MagicShelfGroup).rules);
+}
+
+/** A value of a rule as text, without quotes. */
+function plain(value: unknown): string {
+  if (typeof value === 'string') return value;
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+  return JSON.stringify(value) ?? '';
+}
+
+function ruleValue(value: unknown): string {
+  if (Array.isArray(value)) return value.map(ruleValue).join(', ');
+  return typeof value === 'string' ? `"${value}"` : plain(value);
+}
+
+/** A magic shelf's rules in words, such as 'pageCount less than 10 and (categories includes any of "Poetry")'. */
+export function describeRules(rule: MagicShelfRule | MagicShelfGroup, nested = false): string {
+  if (isRuleGroup(rule)) {
+    const parts = (rule.rules ?? []).map((entry) => describeRules(entry, true));
+    if (parts.length === 0) return 'no rules';
+    const text = parts.join(` ${rule.join ?? 'and'} `);
+    return nested && parts.length > 1 ? `(${text})` : text;
+  }
+  const field = rule.field ?? 'field';
+  switch (rule.operator) {
+    case 'in_between':
+      return `${field} between ${ruleValue(rule.valueStart)} and ${ruleValue(rule.valueEnd)}`;
+    case 'is_empty':
+    case 'is_not_empty':
+      return `${field} ${rule.operator.replace(/_/g, ' ')}`;
+    case 'within_last':
+    case 'older_than':
+      return `${field} ${rule.operator === 'within_last' ? 'within the last' : 'older than'} ${plain(rule.value)} ${plain(rule.valueEnd ?? 'days')}`;
+    case 'this_period':
+      return `${field} this ${plain(rule.value ?? 'year')}`;
+    default:
+      return `${field} ${RULE_OPERATORS[rule.operator ?? ''] ?? (rule.operator ?? '').replace(/_/g, ' ')} ${ruleValue(rule.value)}`;
+  }
+}
+
+/** A magic shelf with its rules, and how many of the account's books it holds. */
+export interface MagicShelfEntry {
+  id?: number;
+  name?: string;
+  isPublic: boolean;
+  bookCount?: number;
+  /** The rules, or their JSON text when it cannot be read. */
+  rules: MagicShelfGroup | string;
+}
+
+export function magicShelfEntry(shelf: MagicShelf, bookCount: number | undefined): MagicShelfEntry {
+  let rules: MagicShelfGroup | string = shelf.filterJson ?? '';
+  try {
+    rules = JSON.parse(shelf.filterJson ?? '') as MagicShelfGroup;
+  } catch {
+    // Kept as text.
+  }
+  return { id: shelf.id, name: shelf.name, isPublic: shelf.isPublic === true, ...(bookCount === undefined ? {} : { bookCount }), rules };
+}
+
+/** The books of a series in the order of their numbers, as grimmory_get_series gives them. */
+export interface SeriesReport {
+  series: string;
+  libraryId?: number;
+  /** The total that the series' first book gives, and that book. */
+  total?: number;
+  totalFrom?: number;
+  books: Book[];
+  /** Whole numbers from 1 to the total, or to the highest number, that no book has. */
+  missing: number[];
+  /** Numbers that several books have. */
+  shared: { number: number; bookIds: number[] }[];
+  /** Books beyond the ones listed, when the series has more than the tool reads. */
+  notRead?: number;
 }
 
 /** One value of a facet, as grimmory_list_facets gives it. */
@@ -450,16 +540,87 @@ export class ResponseFormatter {
     });
   }
 
-  formatShelfList(shelves: Shelf[], format: ResponseFormat): FormattedResponse {
-    return this.list(shelves, format, {
-      title: 'Shelves',
-      markdown: (shelf) =>
-        `- **${shelf.name ?? 'Unnamed'}** (ID ${shelf.id})` +
-        `${shelf.bookCount != null ? ` · ${shelf.bookCount} book(s)` : ''}` +
-        `${shelf.publicShelf ? ' · public' : ''}`,
-      empty: 'No shelves.',
+  /** The shelves, and apart from them the magic shelves, whose IDs are of their own. */
+  formatShelfList(shelves: Shelf[], magicShelves: MagicShelfEntry[], format: ResponseFormat): FormattedResponse {
+    return this.format({ content: shelves, magicShelves }, format, {
+      markdown: () =>
+        lines(
+          '# Shelves',
+          '',
+          ...(shelves.length > 0
+            ? shelves.map(
+                (shelf) =>
+                  `- **${shelf.name ?? 'Unnamed'}** (ID ${shelf.id})` +
+                  `${shelf.bookCount != null ? ` · ${books(shelf.bookCount)}` : ''}` +
+                  `${shelf.publicShelf ? ' · public' : ''}`,
+              )
+            : ['No shelves.']),
+          '',
+          '## Magic shelves',
+          '',
+          magicShelves.length > 0
+            ? 'Their books are those that match their rules; grimmory_get_shelf_books lists them by magicShelfId.\n'
+            : 'No magic shelves.',
+          ...magicShelves.map(
+            (shelf) =>
+              `- **${shelf.name ?? 'Unnamed'}** (magic shelf ID ${shelf.id})` +
+              `${shelf.bookCount != null ? ` · ${books(shelf.bookCount)}` : ''}` +
+              `${shelf.isPublic ? ' · public' : ''}` +
+              ` · rules: ${typeof shelf.rules === 'string' ? shelf.rules : describeRules(shelf.rules)}`,
+          ),
+        ),
     });
   }
+
+  /**
+   * The books of a series in the order of their numbers, with the total, the missing and the shared numbers. Past the
+   * output limit the book list is cut short, never the numbers.
+   */
+  formatSeries(report: SeriesReport, format: ResponseFormat): FormattedResponse {
+    const total = report.books.length;
+    const bookCount = total + (report.notRead ?? 0);
+    if (format === 'json') {
+      const items = report.books.map((book) => {
+        const item = summariseBook(book);
+        delete item.series;
+        return { number: book.metadata?.seriesNumber, ...item };
+      });
+      const build = (count: number) =>
+        JSON.stringify({
+          series: report.series,
+          ...(report.libraryId === undefined ? {} : { libraryId: report.libraryId }),
+          bookCount,
+          ...(report.total === undefined ? {} : { total: report.total, totalFrom: report.totalFrom }),
+          missing: report.missing,
+          shared: report.shared,
+          ...(report.notRead ? { notRead: report.notRead } : {}),
+          books: items.slice(0, count),
+          ...(count < total
+            ? { omitted: total - count, omittedNote: 'Output limit reached: the books after these are left out; the numbers above count them.' }
+            : {}),
+        });
+      return { content: [{ type: 'text', text: fitItems(total, build, this.limit) }] };
+    }
+    const header = lines(
+      `# ${report.series}`,
+      '',
+      `${books(bookCount)}${report.libraryId === undefined ? '' : ` in library ${report.libraryId}`} · ` +
+        (report.total === undefined ? 'no total given' : `total ${report.total}, as book ${report.totalFrom} gives it`),
+      report.missing.length > 0 && `Missing numbers: ${report.missing.join(', ')}`,
+      ...report.shared.map((entry) => `Number ${entry.number} is shared by books ${entry.bookIds.join(', ')}`),
+      report.notRead ? `Listed are the first ${total}; ${report.notRead} more are not read.` : undefined,
+    );
+    const blocks = report.books.map((book) => {
+      const number = book.metadata?.seriesNumber;
+      return `- ${number == null ? 'no number' : number} · ${this.bookLine(book, { series: false }).slice(2)}`;
+    });
+    const build = (count: number) =>
+      [header, blocks.slice(0, count).join('\n'), count < total ? `… ${total - count} more not shown (output limit).` : '']
+        .filter(Boolean)
+        .join('\n\n');
+    return { content: [{ type: 'text', text: fitItems(total, build, this.limit) }] };
+  }
+
 
   // -- authors ---------------------------------------------------------------
 
@@ -657,12 +818,13 @@ export class ResponseFormatter {
 
   // -- markdown renderers ------------------------------------------------------
 
-  private bookLine(book: Book): string {
+  /** A book in one line; `series: false` leaves out its series, where the list is of one series. */
+  private bookLine(book: Book, { series: withSeries = true } = {}): string {
     const m = book.metadata;
     const parts = [`- **${bookTitle(book)}**`];
     if (m?.authors?.length) parts.push(`by ${m.authors.join(', ')}`);
     const facts = [`ID ${book.id}`];
-    const series = seriesLabel(m);
+    const series = withSeries ? seriesLabel(m) : undefined;
     if (series) facts.push(series);
     if (m?.publishedDate) facts.push(m.publishedDate.slice(0, 4));
     if (book.readStatus && book.readStatus !== 'UNSET') facts.push(book.readStatus);

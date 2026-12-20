@@ -14,6 +14,7 @@ import type {
   FacetGroupsResponse,
   FacetLink,
   Library,
+  MagicShelf,
   NotebookEntry,
   PagedModel,
   Shelf,
@@ -119,6 +120,11 @@ export function createLibrary(overrides: Partial<Library> = {}): Library {
 /** The reader's Favorites. */
 export function createShelf(overrides: Partial<Shelf> = {}): Shelf {
   return { ...pick(recordedAnswer<Shelf[]>("shelves"), "name", "Favorites"), ...overrides };
+}
+
+/** The magic shelves the reader sees: "Short reads" of its own and the librarian's public "Detective stories". */
+export function createMagicShelves(): MagicShelf[] {
+  return recordedAnswer<MagicShelf[]>("magic-shelves");
 }
 
 /** Jane Austen, with no description: the seed matches no author. */

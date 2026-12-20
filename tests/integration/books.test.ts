@@ -5,7 +5,7 @@
 import { afterAll, describe, expect, it } from "vitest";
 import { READING } from "../../integration/seed.js";
 import { BOOK_FACET_KEYS } from "../../src/enums.js";
-import { accounts, bookId, readManifest, storedMetadata, type AccountName } from "./helpers.js";
+import { accounts, bookId, readManifest, readSeed, storedMetadata, type AccountName } from "./helpers.js";
 
 interface BookListJson {
   content: {
@@ -207,5 +207,70 @@ describe("grimmory_list_facets", () => {
     const pageCount = await listFacets<FacetValuesJson>("reader", { facet: "page_count" });
 
     expect(pageCount.range).toEqual({ min: Math.min(...pages), max: Math.max(...pages) });
+  });
+});
+
+describe("grimmory_get_series", () => {
+  interface SeriesJson {
+    series: string;
+    bookCount: number;
+    total?: number;
+    missing: number[];
+    shared: { number: number; bookIds: number[] }[];
+    books: { id: number; number?: number; title: string }[];
+  }
+
+  async function getSeries(account: AccountName, args: Record<string, unknown>) {
+    const result = await as.call(account, "grimmory_get_series", args);
+    expect(result.isError, result.text).toBe(false);
+    return result.json<SeriesJson>();
+  }
+
+  it("lists a series in the order of its numbers, with the numbers missing up to the highest", async () => {
+    const ordered = [...holmes()].sort((a, b) => Number(a.metadata.seriesNumber) - Number(b.metadata.seriesNumber));
+    const numbers = new Set(ordered.map((book) => Number(book.metadata.seriesNumber)));
+    const highest = Math.max(...numbers);
+
+    const series = await getSeries("reader", { series: "sherlock holmes" });
+
+    expect(series).toMatchObject({ series: "Sherlock Holmes", bookCount: ordered.length, shared: [] });
+    expect(series.total).toBeUndefined();
+    expect(series.books.map((book) => [book.id, book.number])).toEqual(
+      ordered.map((book) => [bookId(book.file), book.metadata.seriesNumber]),
+    );
+    expect(series.missing).toEqual(Array.from({ length: highest }, (_, i) => i + 1).filter((n) => !numbers.has(n)));
+  });
+
+  it("names the numbers that several books share, in one library", async () => {
+    const nemo = readManifest().books.filter(
+      (book) => book.file.startsWith("Workbench/") && book.metadata.seriesName === "Little Nemo in Slumberland",
+    );
+
+    const series = await getSeries("librarian", {
+      series: "Little Nemo in Slumberland",
+      libraryId: readSeed().libraries.Workbench.id,
+    });
+
+    expect(series.missing).toEqual([]);
+    expect(series.shared).toEqual([{ number: 1, bookIds: nemo.map((book) => bookId(book.file)).sort((a, b) => a - b) }]);
+  });
+
+  it("lists the books without a number last", async () => {
+    const name = "Encyclopædia Britannica’s Great Books of the Western World";
+    const books = reading().filter((book) => book.metadata.seriesName === name);
+
+    const series = await getSeries("reader", { series: name });
+    const result = await as.call("reader", "grimmory_get_series", { series: name, response_format: "markdown" });
+
+    expect(series.books.map((book) => book.number)).toEqual(books.map(() => undefined));
+    expect(series.missing).toEqual([]);
+    expect(result.text).toContain("- no number · **");
+  });
+
+  it("says when no book of the account has the series", async () => {
+    const result = await as.call("outsider", "grimmory_get_series", { series: "Sherlock Holmes" });
+
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain('No series "Sherlock Holmes" among the books this account can see.');
   });
 });

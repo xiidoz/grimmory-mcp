@@ -2,14 +2,15 @@
   "account": "reader",
   "method": "GET",
   "path": "metadata/providers",
+  "sortBy": "name",
   "status": 200,
   "answer": [
     {
-      "name": "AppleBooks",
+      "name": "Amazon",
       "enabled": false
     },
     {
-      "name": "GoodReads",
+      "name": "AppleBooks",
       "enabled": false
     },
     {
@@ -17,11 +18,7 @@
       "enabled": false
     },
     {
-      "name": "OpenLibrary",
-      "enabled": true
-    },
-    {
-      "name": "Google",
+      "name": "Comicvine",
       "enabled": false
     },
     {
@@ -29,11 +26,11 @@
       "enabled": false
     },
     {
-      "name": "Lubimyczytac",
+      "name": "GoodReads",
       "enabled": false
     },
     {
-      "name": "Amazon",
+      "name": "Google",
       "enabled": false
     },
     {
@@ -41,8 +38,12 @@
       "enabled": false
     },
     {
-      "name": "Comicvine",
+      "name": "Lubimyczytac",
       "enabled": false
+    },
+    {
+      "name": "OpenLibrary",
+      "enabled": true
     },
     {
       "name": "Ranobedb",

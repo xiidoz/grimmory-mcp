@@ -2,6 +2,7 @@
   "account": "librarian",
   "method": "POST",
   "path": "books/duplicates",
+  "sortBy": "books[].primaryFile.fileName",
   "body": {
     "libraryId": 1,
     "matchByIsbn": true,

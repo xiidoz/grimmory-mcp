@@ -4,8 +4,8 @@
  * Grimmory sends; every integration run checks that Grimmory still answers the same
  * (tests/integration/recorded.test.ts).
  *
- * The recordings hold no values that change from run to run: the IDs of each field are numbered from 1 in the order
- * they appear, times are 2026-01-01T00:00:00, tokens, cursors and passwords are placeholders, and the lists that
+ * The recordings hold no values that change from run to run: the IDs of each field, also those that a query sends, are
+ * numbered from 1 in the order they appear, times are 2026-01-01T00:00:00, tokens, cursors and passwords are placeholders, and the lists that
  * Grimmory keeps in sets, such as categories, are sorted.
  */
 
@@ -27,7 +27,8 @@ export interface Recording {
   path: string;
   /**
    * For an answer that is a list, or a page of one, in an order that Grimmory does not fix: the field the recording
-   * sorts its items by, such as reviewerName or primaryFile.fileName.
+   * sorts its items by, such as reviewerName or primaryFile.fileName. For a list in each item, its name, [] and the
+   * field, such as books[].primaryFile.fileName.
    */
   sortBy?: string;
   query?: Record<string, string | string[]>;

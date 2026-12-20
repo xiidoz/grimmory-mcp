@@ -8,8 +8,8 @@
 // answers something else. It runs after all other integration tests (see vitest.integration.config.ts).
 //
 // `npm run test:integration -- -u` writes this run's exchanges into the recordings instead. To record a new one,
-// add a file with only account, method and path, and run with -u; add sortBy if Grimmory sends the list it answers
-// in no fixed order. Each run also writes what it recorded to integration/.run/recorded/.
+// add a file with only account, method and path, and run with -u; add sortBy if Grimmory sends the list it answers,
+// or a list in each of its items, in no fixed order. Each run also writes what it recorded to integration/.run/recorded/.
 
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -92,6 +92,10 @@ function normalise(exchange: Exchange): Pick<Recording, "query" | "body" | "stat
     }
     const key = field.replace(/\[\]/g, "").split(".").pop() ?? "";
     if (typeof value === "number" && ID_FIELD.test(key)) return number(field, value);
+    // A query sends its IDs as text, such as ids=12.
+    if (typeof value === "string" && field.startsWith("query.") && ID_FIELD.test(key) && /^\d+$/.test(value)) {
+      return String(number(field, Number(value)));
+    }
     if (typeof value === "string") return text(value, field);
     return value;
   };
@@ -103,13 +107,22 @@ function normalise(exchange: Exchange): Pick<Recording, "query" | "body" | "stat
   };
 }
 
-/** The answer with its items, or those of its page, sorted by a field such as primaryFile.fileName. */
+/**
+ * The answer with its items, or those of its page, sorted by a field such as primaryFile.fileName; or, for a sortBy
+ * such as books[].primaryFile.fileName, with the list of that name in each item sorted by the field after [].
+ */
 function sorted(answer: unknown, sortBy: string): unknown {
+  const [list, inner] = sortBy.includes("[].") ? sortBy.split("[].") : [undefined, sortBy];
   const field = (item: unknown) =>
-    String(
-      sortBy.split(".").reduce<unknown>((value, key) => (value as Record<string, unknown> | undefined)?.[key], item),
-    );
-  const sort = (items: unknown[]) => [...items].sort((a, b) => field(a).localeCompare(field(b)));
+    String(inner.split(".").reduce<unknown>((value, key) => (value as Record<string, unknown> | undefined)?.[key], item));
+  const byField = (items: unknown[]) => [...items].sort((a, b) => field(a).localeCompare(field(b)));
+  const sort = (items: unknown[]) =>
+    list === undefined
+      ? byField(items)
+      : items.map((item) => {
+          const record = item as Record<string, unknown>;
+          return Array.isArray(record[list]) ? { ...record, [list]: byField(record[list] as unknown[]) } : item;
+        });
   if (Array.isArray(answer)) return sort(answer);
   const page = answer as { content?: unknown };
   if (Array.isArray(page?.content)) return { ...page, content: sort(page.content) };

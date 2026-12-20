@@ -14,11 +14,12 @@ import {
   foldPath,
   libraryPath,
   PATTERN_FIELDS,
+  patternValues,
   planBookMoves,
   type PatternMetadata,
 } from '../naming-pattern.js';
 import type { GrimmoryClient } from '../services/grimmory-client.js';
-import type { FormattedResponse, ResponseFormatter } from '../services/response-formatter.js';
+import { bookTitle, type FormattedResponse, type ResponseFormatter } from '../services/response-formatter.js';
 import type { AuthorDetails, Book, BookFile, BookMetadata, BrowsePage, Library, SidecarMetadata } from '../types.js';
 import { asArray, type Progress, readBooks } from './common.js';
 
@@ -189,6 +190,115 @@ export async function checkPaths(
     }
   }
   return collisions.length > 0 ? { kind: 'collides', collisions } : CLEAR;
+}
+
+// ---------------------------------------------------------------------------
+// Paths that books share, or would share
+// ---------------------------------------------------------------------------
+
+/** A file of a book: where it is, where it would go at the book's next metadata change, and which of the two counts. */
+interface Spot {
+  bookId: number;
+  root: string;
+  from: string;
+  to: string;
+  /** The file's new path; otherwise where it is now. */
+  arrives: boolean;
+}
+
+/** A path that files of several books point at, now or after their next metadata change. */
+export interface PathMeeting {
+  libraryId: number;
+  /** The path inside the library folder, as the first of the files has it. */
+  path: string;
+  /** Equal paths; otherwise they differ only in case or accent encoding. */
+  exact: boolean;
+  /** The files that are there, with where they would go, and the files that would go there. */
+  files: { bookId: number; title: string; from: string; to: string }[];
+  /** The placeholders of the naming pattern that give the books that would end up there the same value, with it. */
+  sharedValues: Record<string, string>;
+}
+
+export interface PathCollisions {
+  /** Paths that files of several books point at now. */
+  shared: PathMeeting[];
+  /** Paths that a file would move to while another book's file is there, or that files of several books would move to. */
+  collisions: PathMeeting[];
+  /** Books whose new paths cannot be worked out. */
+  unpredicted: { bookId: number; reason: string }[];
+}
+
+const spotPlace = (spot: Spot): Place => ({ bookId: spot.bookId, root: spot.root, path: spot.arrives ? spot.to : spot.from, moves: spot.arrives });
+const nameOf = (path: string) => path.slice(path.lastIndexOf('/') + 1);
+
+/**
+ * Find the paths that files of several of these books point at now, and those they would meet at after each book's
+ * next metadata change, with "Auto-Move Files on Metadata Update" on. Books are compared within their library folder,
+ * without regard to case or accent encoding; the books need all their files, as Grimmory's full book list gives them.
+ */
+export function findPathCollisions(books: readonly Book[], patternOf: (book: Book) => string): PathCollisions {
+  const byId = new Map<number, Book>();
+  const spots: Spot[] = [];
+  const unpredicted: PathCollisions['unpredicted'] = [];
+  for (const book of books) {
+    if (book.id === undefined) continue;
+    byId.set(book.id, book);
+    const root = rootOf(book);
+    const plan = planBookMoves(book, changedMetadata(book.metadata), patternOf(book));
+    let files: { from: string; to: string }[];
+    if (plan.ok) files = plan.files;
+    else {
+      unpredicted.push({ bookId: book.id, reason: plan.reason });
+      const all = [book.primaryFile, ...(book.alternativeFormats ?? []), ...(book.supplementaryFiles ?? [])] as (BookFile | undefined)[];
+      files = all.flatMap((file) => {
+        const path = file && libraryPath(file);
+        return path ? [{ from: path, to: path }] : [];
+      });
+    }
+    for (const file of files) {
+      spots.push({ bookId: book.id, root, ...file, arrives: false });
+      if (file.to !== file.from) spots.push({ bookId: book.id, root, ...file, arrives: true });
+    }
+  }
+
+  const groups = new Map<string, Spot[]>();
+  for (const spot of spots) {
+    const key = foldedKey(spotPlace(spot));
+    groups.set(key, [...(groups.get(key) ?? []), spot]);
+  }
+  const meeting = (group: readonly Spot[]): PathMeeting => {
+    const first = spotPlace(group[0]!);
+    // The books that would end up at this path, and the values of the pattern they have in common.
+    const landing = group.filter((spot) => foldPath(spot.to) === foldPath(first.path));
+    const values = landing.map((spot) => {
+      const book = byId.get(spot.bookId)!;
+      return patternValues(patternOf(book), changedMetadata(book.metadata), nameOf(spot.from));
+    });
+    const sharedValues: Record<string, string> = {};
+    for (const { placeholder, value } of values[0] ?? []) {
+      const all = values.map((list) => list.find((entry) => entry.placeholder === placeholder)?.value ?? '');
+      if (value !== '' && all.every((other) => foldPath(other) === foldPath(value))) sharedValues[placeholder] = value;
+    }
+    const files = [...new Map(group.map((spot) => [`${spot.bookId}\u0000${spot.from}`, spot])).values()];
+    return {
+      libraryId: byId.get(first.bookId)!.libraryId!,
+      path: first.path,
+      exact: group.every((spot) => exactKey(spotPlace(spot)) === exactKey(first)),
+      files: files.map(({ bookId, from, to }) => ({ bookId, title: bookTitle(byId.get(bookId)!), from, to })),
+      sharedValues: landing.length > 1 ? sharedValues : {},
+    };
+  };
+
+  const shared: PathMeeting[] = [];
+  const collisions: PathMeeting[] = [];
+  const owners = (group: readonly Spot[]) => new Set(group.map((spot) => spot.bookId)).size;
+  for (const group of groups.values()) {
+    const there = group.filter((spot) => !spot.arrives);
+    if (owners(there) > 1) shared.push(meeting(there));
+    if (group.some((spot) => spot.arrives) && owners(group) > 1) collisions.push(meeting(group));
+  }
+  const order = (a: PathMeeting, b: PathMeeting) => a.libraryId - b.libraryId || a.path.localeCompare(b.path);
+  return { shared: shared.sort(order), collisions: collisions.sort(order), unpredicted };
 }
 
 // ---------------------------------------------------------------------------

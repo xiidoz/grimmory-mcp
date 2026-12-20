@@ -724,6 +724,13 @@ export const PreviewFileMovesInputSchema = z
   })
   .strict();
 
+export const FindPathCollisionsInputSchema = z
+  .object({
+    response_format: ResponseFormatSchema,
+    libraryId: idSchema('libraryId').optional().describe('Only this library; leave it out for every library this account can see'),
+  })
+  .strict();
+
 // ---------------------------------------------------------------------------
 // Sidecar files
 // ---------------------------------------------------------------------------

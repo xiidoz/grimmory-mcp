@@ -23,6 +23,7 @@ import type {
   Shelf,
 } from '../types.js';
 import type { BookMoves, PatternSource } from '../naming-pattern.js';
+import type { PathCollisions, PathMeeting } from '../tools/path-check.js';
 import { andList, fitItems, fitJson, stripHtml, truncateText } from '../utils.js';
 
 // ---------------------------------------------------------------------------
@@ -73,6 +74,15 @@ export interface FilePreview {
   missing: number[];
   /** Paths at which files of more than one of the books would end up. */
   sharedPaths: { path: string; bookIds: number[] }[];
+}
+
+/** What grimmory_find_path_collisions found, with the libraries it went through. */
+export interface PathCollisionReport extends PathCollisions {
+  /** "Auto-Move Files on Metadata Update": on, off, or undefined when Grimmory's answer does not say. */
+  autoMove: boolean | undefined;
+  libraries: { libraryId: number; name?: string; pattern: string; patternSource: PatternSource }[];
+  /** How many books were compared. */
+  books: number;
 }
 
 const PATTERN_SOURCES: Record<PatternSource, string> = {
@@ -479,6 +489,56 @@ export class ResponseFormatter {
         return lines.join('\n');
       },
     });
+  }
+
+  formatPathCollisions(report: PathCollisionReport, format: ResponseFormat): FormattedResponse {
+    const setting = '"Auto-Move Files on Metadata Update"';
+    const move =
+      report.autoMove === true
+        ? `${setting} is on: Grimmory moves a book's files at each metadata change.`
+        : report.autoMove === false
+          ? `${setting} is off: Grimmory moves no files now. The second list shows where files would meet with it on.`
+          : `Grimmory's answer does not say whether ${setting} is on.`;
+    const where = (meeting: PathMeeting) =>
+      `\`${meeting.path}\` in library ${meeting.libraryId}${meeting.exact ? '' : ', or at paths that differ from it only in case or accent encoding'}`;
+    const values = (meeting: PathMeeting) => {
+      const entries = Object.entries(meeting.sharedValues).map(([placeholder, value]) => `{${placeholder}} "${value}"`);
+      return entries.length > 0 ? `The naming pattern gives these books the same ${andList(entries)}.` : undefined;
+    };
+    const file = (entry: PathMeeting['files'][number]) =>
+      `- book ${entry.bookId} "${entry.title}": ${entry.from === entry.to ? `\`${entry.from}\` stays` : `\`${entry.from}\` → \`${entry.to}\``}`;
+    const markdown = () => {
+      const out = [
+        '# Path collisions',
+        '',
+        `Compared ${report.books} books in ${andList(report.libraries.map((library) => `library ${library.libraryId}${library.name ? ` (${library.name})` : ''}, pattern \`${library.pattern}\` (${PATTERN_SOURCES[library.patternSource]})`))}. ${move}`,
+      ];
+      out.push('', '## Books that point at one file now');
+      if (report.shared.length === 0) out.push('None.');
+      else {
+        out.push(
+          'When Grimmory v3.6.0 moved these files, one book\'s file replaced another\'s at the same path, so a file may be gone.',
+        );
+        for (const meeting of report.shared) out.push('', `### ${where(meeting)}`, ...meeting.files.map(file));
+      }
+      out.push('', '## Files that would meet at their next metadata change');
+      if (report.collisions.length === 0) out.push('None.');
+      else {
+        out.push(
+          'Grimmory v3.6.0 would replace the file already at such a path. Tell the books apart in metadata the ' +
+            'pattern uses, such as an edition in the title, or use a pattern that tells them apart, such as one with {year}.',
+        );
+        for (const meeting of report.collisions) {
+          const note = values(meeting);
+          out.push('', `### ${where(meeting)}`, ...(note ? [note] : []), ...meeting.files.map(file));
+        }
+      }
+      if (report.unpredicted.length > 0) {
+        out.push('', '## Not predicted', ...report.unpredicted.map((book) => `- book ${book.bookId}: ${book.reason}`));
+      }
+      return out.join('\n');
+    };
+    return this.format(report, format, { markdown });
   }
 
   // -- sidecar files -----------------------------------------------------------

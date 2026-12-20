@@ -33,9 +33,11 @@ import {
   NOTEBOOK_ENTRY_TYPES,
   READ_STATUSES,
   SEARCHABLE_FACET_KEYS,
+  SINCE_GRIMMORY_3_7,
   SPLIT_METADATA_TYPES,
 } from '../enums.js';
 import { PATTERN_FIELDS } from '../naming-pattern.js';
+import { andList } from '../utils.js';
 
 // ---------------------------------------------------------------------------
 // Building blocks
@@ -168,6 +170,10 @@ const isbnField = z
 
 const FACET_EXAMPLES = 'such as "author:Jane Austen", "+genre:Fantasy" or "-read_status:READ"';
 
+/** Names the book list's keys that Grimmory has only since v3.7.0, for a description. */
+const sinceNote = (keys: readonly string[]) =>
+  `${andList(keys.map((key) => `"${key}"`))} ${keys.length === 1 ? 'needs' : 'need'} Grimmory v3.7.0 or later`;
+
 /** One facet of Grimmory's book list: key:value, with + in front to require the value or - to exclude it. */
 const facetEntry = z
   .string(typeError(`Each facet must be text ${FACET_EXAMPLES}`))
@@ -189,8 +195,14 @@ const facetsField = z
     'Facets the books must match, each "key:value". Of several values of one key a book needs one, of different keys ' +
       'all; "+key:value" requires the value as well, "-key:value" leaves out the books that have it. Number facets ' +
       '(page_count, published_year, file_size in KB, match_score and the ratings) take a number or a range such as ' +
-      '"100..300", "100..*" or "100..<300". grimmory_list_facets names the facets and their values.',
+      '"100..300", "100..*" or "100..<300"; ' +
+      `${sinceNote(SINCE_GRIMMORY_3_7.facets)}. grimmory_list_facets names the facets and their values.`,
   );
+
+const bookSortField = z
+  .enum(BOOK_SORT_KEYS, enumMessage('sort', BOOK_SORT_KEYS))
+  .default('title')
+  .describe(`Sort key (default "title"); ${sinceNote(SINCE_GRIMMORY_3_7.sorts)}`);
 
 /** The selection of books that both the book list and its facets take. */
 const bookSelection = {
@@ -204,10 +216,7 @@ export const ListBooksInputSchema = z
     response_format: ResponseFormatSchema,
     page: pageField,
     size: sizeField,
-    sort: z
-      .enum(BOOK_SORT_KEYS, enumMessage('sort', BOOK_SORT_KEYS))
-      .default('title')
-      .describe('Sort key (default "title")'),
+    sort: bookSortField,
     dir: directionField,
     ...bookSelection,
     collapseSeries: z
@@ -223,7 +232,10 @@ export const ListFacetsInputSchema = z
     facet: z
       .enum(BOOK_FACET_KEYS, enumMessage('facet', BOOK_FACET_KEYS))
       .optional()
-      .describe('The facet whose values to list, such as "author", "series" or "read_status"; leave it out to list the facets'),
+      .describe(
+        'The facet whose values to list, such as "author", "series" or "read_status"; leave it out to list the facets. ' +
+          `${sinceNote(SINCE_GRIMMORY_3_7.facets)}.`,
+      ),
     valueSearch: z
       .string(typeError('valueSearch must be text'))
       .trim()
@@ -312,10 +324,7 @@ export const GetShelfBooksInputSchema = z
     response_format: ResponseFormatSchema,
     page: pageField,
     size: sizeField,
-    sort: z
-      .enum(BOOK_SORT_KEYS, enumMessage('sort', BOOK_SORT_KEYS))
-      .default('title')
-      .describe('Sort key (default "title")'),
+    sort: bookSortField,
     dir: directionField,
   })
   .strict()

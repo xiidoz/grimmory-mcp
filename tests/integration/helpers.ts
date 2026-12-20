@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { expect, inject } from "vitest";
+import { TESTED_GRIMMORY_VERSIONS } from "../../src/constants.js";
 import { createGrimmoryServer, GrimmoryClient } from "../../src/lib.js";
 import { confirmToken } from "../helpers/confirm-token.js";
 
@@ -96,6 +97,23 @@ export function readSeed(): Seed {
   if (!path) throw new Error("GRIMMORY_IT_SEED is not set: run the integration tests with `npm run test:integration`.");
   seed = JSON.parse(readFileSync(path, "utf8")) as Seed;
   return seed;
+}
+
+/** Whether the Grimmory under test is this release, such as "3.7.0", or newer. A nightly image counts as newer. */
+export function grimmoryAtLeast(release: string): boolean {
+  const version = /^v(\d+)\.(\d+)\.(\d+)$/.exec(readSeed().version);
+  if (!version) return true;
+  const wanted = release.split(".").map(Number);
+  for (let part = 0; part < 3; part += 1) {
+    const difference = Number(version[part + 1]) - wanted[part]!;
+    if (difference !== 0) return difference > 0;
+  }
+  return true;
+}
+
+/** Whether the Grimmory under test is one of the tested versions older than the one integration/compose.yaml pins. */
+export function olderTestedGrimmory(): boolean {
+  return TESTED_GRIMMORY_VERSIONS.slice(0, -1).some((version) => readSeed().version === `v${version}`);
 }
 
 /** The ID Grimmory gave the book in this file of the test set, such as "Reading/The Raven.epub". */

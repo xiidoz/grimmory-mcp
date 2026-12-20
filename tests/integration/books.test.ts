@@ -4,8 +4,8 @@
 
 import { afterAll, describe, expect, it } from "vitest";
 import { READING } from "../../integration/seed.js";
-import { BOOK_FACET_KEYS } from "../../src/enums.js";
-import { accounts, bookId, readManifest, readSeed, storedMetadata, type AccountName } from "./helpers.js";
+import { BOOK_FACET_KEYS, SINCE_GRIMMORY_3_7 } from "../../src/enums.js";
+import { accounts, bookId, grimmoryAtLeast, readManifest, readSeed, storedMetadata, type AccountName } from "./helpers.js";
 
 interface BookListJson {
   content: {
@@ -136,6 +136,20 @@ describe("grimmory_list_books with facets", () => {
     expect(result.text).toMatch(/Expected a number/);
   });
 
+  it("sorts and selects by the Douban rating since Grimmory v3.7.0, and passes v3.6.0's refusal on", async () => {
+    const sorted = await as.call("reader", "grimmory_list_books", { sort: "doubanRating" });
+    const rated = await as.call("reader", "grimmory_list_books", { facets: ["douban_rating:1..*"] });
+
+    if (grimmoryAtLeast("3.7.0")) {
+      expect(sorted.json<BookListJson>().page.totalElements).toBe(reading().length);
+      // No book of the test set has a Douban rating.
+      expect(rated.json<BookListJson>().page.totalElements).toBe(0);
+    } else {
+      expect(sorted.text).toContain("Unknown sort key: doubanRating");
+      expect(rated.text).toContain("Unknown facet: douban_rating");
+    }
+  });
+
   it("lists each series as one item, its book with the lowest number, with the IDs of its books", async () => {
     const series = new Set(reading().map((book) => book.metadata.seriesName).filter(Boolean));
     const alone = reading().filter((book) => !book.metadata.seriesName).length;
@@ -156,7 +170,10 @@ describe("grimmory_list_facets", () => {
     const all = await listFacets<FacetsJson>("reader");
     const sherlock = await listFacets<FacetsJson>("reader", { search: "Sherlock" });
 
-    expect(all.facets.map((facet) => facet.key).sort()).toEqual([...BOOK_FACET_KEYS].sort());
+    const keys = BOOK_FACET_KEYS.filter(
+      (key) => grimmoryAtLeast("3.7.0") || !(SINCE_GRIMMORY_3_7.facets as readonly string[]).includes(key),
+    );
+    expect(all.facets.map((facet) => facet.key).sort()).toEqual(keys.sort());
     const hasValues = (facets: FacetsJson, key: string) => facets.facets.find((facet) => facet.key === key)?.hasValues;
     expect(hasValues(all, "author")).toBe(true);
     // The reader rated only a book outside the series.

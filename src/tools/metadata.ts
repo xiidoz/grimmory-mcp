@@ -83,7 +83,7 @@ const MANAGE_FILE_NOTE =
   "Depending on Grimmory's settings, the change is also written into the book files, but not into sidecar files: " +
   'export those again with grimmory_bulk_export_sidecar, or a later sidecar import brings the old values back. ' +
   `${AUTO_MOVE_NOTE} While "Write Metadata to CBX" is on, refused when a book with these values is a .cbr or .cb7 ` +
-  'comic: Grimmory v3.6.0 would rebuild its file as a .cbz file, and the change would stop partway. Comics in ' +
+  'comic: Grimmory would rebuild its file as a .cbz file, and the change would stop partway. Comics in ' +
   'libraries this account cannot see are not checked.';
 const MANAGED_CHECK_NOTE = `It checks the books this account can see, and its preview says when ${PATH_RISK}.`;
 /** The facet of Grimmory's book list for each kind of value. */
@@ -190,7 +190,7 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
   };
   const VALUE_ITEMS_NOTE = 'The numbers count the books this account can see.';
   const UNSEEN_COMICS_NOTE =
-    'Comics in libraries this account cannot see were not checked: Grimmory v3.6.0 would rebuild a .cbr or .cb7 ' +
+    'Comics in libraries this account cannot see were not checked: Grimmory would rebuild a .cbr or .cb7 ' +
     'comic among them as a .cbz file of the same name, replacing any file already there, and the change would ' +
     'stop partway.';
   /**

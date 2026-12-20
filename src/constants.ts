@@ -14,8 +14,13 @@ export const MAX_PAGE_SIZE = 100;
 /** Base path for the Grimmory API */
 export const API_BASE_PATH = '/api/v1';
 
-/** The Grimmory version this server was checked against */
-export const TESTED_GRIMMORY_VERSION = '3.6.0';
+/** The Grimmory versions this server is tested with, oldest first; the integration tests pin the newest. */
+export const TESTED_GRIMMORY_VERSIONS = ['3.6.0', '3.7.0'] as const;
+
+/** The tested versions as text, such as "v3.6.0 and v3.7.0". */
+export const TESTED_GRIMMORY = TESTED_GRIMMORY_VERSIONS.map((version) => `v${version}`)
+  .join(', ')
+  .replace(/, (?=[^,]*$)/, ' and ');
 
 /** Default timeout of one ordinary request (GRIMMORY_TIMEOUT_MS) */
 export const DEFAULT_TIMEOUT_MS = 30_000;

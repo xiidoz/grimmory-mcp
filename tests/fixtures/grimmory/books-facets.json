@@ -287,6 +287,34 @@
           },
           {
             "rel": "sort",
+            "href": "/api/v1/books/page?sort=doubanRating",
+            "type": "application/json",
+            "title": "doubanRating ascending",
+            "value": "doubanRating"
+          },
+          {
+            "rel": "sort",
+            "href": "/api/v1/books/page?sort=-doubanRating",
+            "type": "application/json",
+            "title": "doubanRating descending",
+            "value": "-doubanRating"
+          },
+          {
+            "rel": "sort",
+            "href": "/api/v1/books/page?sort=doubanReviewCount",
+            "type": "application/json",
+            "title": "doubanReviewCount ascending",
+            "value": "doubanReviewCount"
+          },
+          {
+            "rel": "sort",
+            "href": "/api/v1/books/page?sort=-doubanReviewCount",
+            "type": "application/json",
+            "title": "doubanReviewCount descending",
+            "value": "-doubanReviewCount"
+          },
+          {
+            "rel": "sort",
             "href": "/api/v1/books/page?sort=narrator",
             "type": "application/json",
             "title": "narrator ascending",
@@ -590,6 +618,15 @@
           "rel": "facet",
           "key": "applebooks_rating",
           "title": "Apple Books Rating",
+          "hasItems": false
+        },
+        "links": []
+      },
+      {
+        "metadata": {
+          "rel": "facet",
+          "key": "douban_rating",
+          "title": "Douban Rating",
           "hasItems": false
         },
         "links": []

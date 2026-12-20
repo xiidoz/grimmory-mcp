@@ -33,4 +33,4 @@ export {
   type ToolSelection,
   type ToolServer,
 } from './tools/common.js';
-export { DISABLE_TOOLS_ENV, READ_ONLY_ENV, TESTED_GRIMMORY_VERSION } from './constants.js';
+export { DISABLE_TOOLS_ENV, READ_ONLY_ENV, TESTED_GRIMMORY_VERSIONS } from './constants.js';

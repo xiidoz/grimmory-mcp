@@ -342,8 +342,8 @@ export function confirmation(
 }
 
 /**
- * The facet parameter of Grimmory's book list, such as ["author:Austen, Jane"]. Spring splits a lone list parameter at
- * its commas, so a single facet is sent twice.
+ * The facet parameter of Grimmory's book list, such as ["author:Austen, Jane"]. Grimmory v3.6.0 splits a lone facet at
+ * its commas, so a single facet is sent twice; v3.7.0 takes it whole, and the second copy changes nothing.
  */
 export function facetParam(facets: readonly string[]): string[] | undefined {
   if (facets.length === 0) return undefined;
@@ -544,7 +544,7 @@ export async function checkFileSettings(
       ok: false,
       refusal:
         `Refused: ${CBX_SETTING} is on, and the books this change writes into could not be listed and read to ` +
-        'check them first. Grimmory v3.6.0 rebuilds a .cbr or .cb7 comic as a .cbz file of the same name when it ' +
+        'check them first. Grimmory rebuilds a .cbr or .cb7 comic as a .cbz file of the same name when it ' +
         'writes metadata into it, replacing any file already there, and deletes the original. Nothing was changed. ' +
         'Call this tool again, or turn the setting off first.',
     };
@@ -556,7 +556,7 @@ export async function checkFileSettings(
     ok: false,
     refusal:
       `Refused: ${CBX_SETTING} is on, and ${which} ${comics.length === 1 ? 'is a .cbr or .cb7 comic' : 'are .cbr or .cb7 comics'}. ` +
-      'Grimmory v3.6.0 would rebuild such a file as a .cbz file of the same name, replacing any file already ' +
+      'Grimmory would rebuild such a file as a .cbz file of the same name, replacing any file already ' +
       'there, and delete the original. Nothing was changed. Make this change in Grimmory itself, or turn the ' +
       'setting off and call this tool again.',
   };
@@ -637,7 +637,7 @@ export function movesNote(
   }
   for (const shared of sharedPaths(after)) {
     lines.push(
-      `Books ${andList(shared.bookIds)} now point at the same file, \`${shared.path}\`: Grimmory v3.6.0 ` +
+      `Books ${andList(shared.bookIds)} now point at the same file, \`${shared.path}\`: Grimmory ` +
         'replaced the file of one with another. Restore the lost file from a backup, and give the books metadata ' +
         'that leads to different paths.',
     );

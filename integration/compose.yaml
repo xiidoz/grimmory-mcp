@@ -19,9 +19,10 @@ services:
       retries: 60
 
   grimmory:
-    # The Grimmory version the tests are written for. GRIMMORY_IT_IMAGE runs them against another one; run.mjs
-    # expects the version Grimmory reports to be the image's tag.
-    image: ${GRIMMORY_IT_IMAGE:-ghcr.io/grimmory-tools/grimmory:v3.6.0@sha256:d410bb532922f0487af68e3d8f120906411d746d4b6b8e0b7e7811783f286f77}
+    # The newest Grimmory version the server is tested with (TESTED_GRIMMORY_VERSIONS in src/constants.ts), whose
+    # answers the recordings hold. GRIMMORY_IT_IMAGE runs the tests against another one, as CI does for the older
+    # tested versions; run.mjs expects the version Grimmory reports to be the image's tag.
+    image: ${GRIMMORY_IT_IMAGE:-ghcr.io/grimmory-tools/grimmory:v3.7.0@sha256:aab055e8fe7ab34d5821b7ab3ad7b2b118f9aa8dfdd7e74764f9ea3aa35cc241}
     depends_on:
       mariadb:
         condition: service_healthy

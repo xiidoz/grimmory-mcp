@@ -81,12 +81,23 @@ jobs:
           push: false
           cache-from: type=gha
 
-  # The tools against a real Grimmory in Docker, as integration/compose.yaml pins it. Linux only: the runners for
-  # Windows run no Linux containers.
+  # The tools against a real Grimmory in Docker: the version integration/compose.yaml pins, and each older version of
+  # TESTED_GRIMMORY_VERSIONS in src/constants.ts, against which the recordings are not compared. Linux only: the
+  # runners for Windows run no Linux containers.
   integration:
-    name: Integration tests
+    name: Integration tests (Grimmory ${{ matrix.grimmory.version }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        grimmory:
+          - version: as pinned
+            image: ''
+          - version: v3.6.0
+            image: ghcr.io/grimmory-tools/grimmory:v3.6.0@sha256:d410bb532922f0487af68e3d8f120906411d746d4b6b8e0b7e7811783f286f77
+    env:
+      GRIMMORY_IT_IMAGE: ${{ matrix.grimmory.image }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -101,7 +112,7 @@ jobs:
         if: ${{ failure() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: integration-run
+          name: integration-run-${{ matrix.grimmory.version == 'as pinned' && 'pinned' || matrix.grimmory.version }}
           path: |
             integration/.run/grimmory.log
             integration/.run/recorded/

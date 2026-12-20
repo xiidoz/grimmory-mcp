@@ -15,7 +15,7 @@ import { PassThrough } from 'node:stream';
 import type { McpServer } from '@modelcontextprotocol/server';
 import { serveStdio, StdioServerTransport, type StdioServerHandle } from '@modelcontextprotocol/server/stdio';
 import { runCommand } from './cli.js';
-import { DISABLE_TOOLS_ENV, ENABLE_TOOLS_ENV, READ_ONLY_ENV, TESTED_GRIMMORY_VERSION } from './constants.js';
+import { DISABLE_TOOLS_ENV, ENABLE_TOOLS_ENV, READ_ONLY_ENV, TESTED_GRIMMORY } from './constants.js';
 import { createGrimmoryServer } from './server.js';
 import { ConfigurationError, GrimmoryClient, readClientConfig, type GrimmoryClientConfig } from './services/grimmory-client.js';
 import { parseReadOnly, parseToolNames } from './tools/common.js';
@@ -122,7 +122,7 @@ async function main() {
     `${active} tools registered` +
       (tools.disabled.length ? `; ${tools.disabled.length} turned off by ${by}` : '') +
       (tools.unpermitted.length ? `; ${tools.unpermitted.length} left out, since the account lacks their permissions` : '') +
-      `. Tested with Grimmory v${TESTED_GRIMMORY_VERSION}.`,
+      `. Tested with Grimmory ${TESTED_GRIMMORY}.`,
   );
 
   let unused: McpServer | undefined = created.server;

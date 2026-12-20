@@ -888,7 +888,7 @@ export class ResponseFormatter {
     for (const shared of preview.sharedPaths) {
       notes.push(
         `Books ${andList(shared.bookIds)} would end up at the same path, \`${shared.path}\`, or at paths that differ only ` +
-          'in case or accent encoding: Grimmory v3.6.0 would replace the file of one with another. Give them metadata ' +
+          'in case or accent encoding: Grimmory would replace the file of one with another. Give them metadata ' +
           'that leads to different paths.',
       );
     }
@@ -934,7 +934,7 @@ export class ResponseFormatter {
       if (report.shared.length === 0) out.push('None.');
       else {
         out.push(
-          'When Grimmory v3.6.0 moved these files, one book\'s file replaced another\'s at the same path, so a file may be gone.',
+          'When Grimmory moved these files, one book\'s file replaced another\'s at the same path, so a file may be gone.',
         );
         for (const meeting of report.shared) out.push('', `### ${where(meeting)}`, ...meeting.files.map(file));
       }
@@ -942,7 +942,7 @@ export class ResponseFormatter {
       if (report.collisions.length === 0) out.push('None.');
       else {
         out.push(
-          'Grimmory v3.6.0 would replace the file already at such a path. Tell the books apart in metadata the ' +
+          'Grimmory would replace the file already at such a path. Tell the books apart in metadata the ' +
             'pattern uses, such as an edition in the title, or use a pattern that tells them apart, such as one with {year}.',
         );
         for (const meeting of report.collisions) {

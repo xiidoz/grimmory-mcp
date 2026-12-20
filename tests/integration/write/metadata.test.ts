@@ -39,6 +39,27 @@ describe("grimmory_update_book_metadata", () => {
     expect(await metadataOf(NOVEL)).toMatchObject({ subtitle: "A Novel", tags: ["gothic"] });
   });
 
+  it("with onlyEmpty, sets only the fields that are empty, and names the others", async () => {
+    const first = await as.call("editor", "grimmory_update_book_metadata", { bookId: bookId(NOVEL), metadata: { goodreadsId: "novel-1" } });
+    expect(first.isError, first.text).toBe(false);
+    const read = async () => (await as.call("admin", "grimmory_get_book", { bookId: bookId(NOVEL) })).json<{ metadata: Record<string, unknown> }>().metadata;
+    const title = (await read()).title;
+
+    const result = await as.call("editor", "grimmory_update_book_metadata", {
+      bookId: bookId(NOVEL),
+      metadata: { title: "Another Title", goodreadsId: "novel-2", googleId: "novel-g" },
+      onlyEmpty: true,
+    });
+
+    expect(result.isError, result.text).toBe(false);
+    expect(result.text).toContain("Left as they were, since they have values: title, goodreadsId.");
+    expect(await read()).toMatchObject({
+      title,
+      goodreadsId: "novel-1",
+      googleId: "novel-g",
+    });
+  });
+
   it("is left out without the Edit Single Metadata permission, which Grimmory requires", async () => {
     await as.expectWithheld("reader", "grimmory_update_book_metadata", {
       bookId: bookId("Reading/Pride and Prejudice.epub"),

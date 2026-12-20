@@ -73,6 +73,7 @@ import {
   pathRefusal,
   pathRiskNote,
 } from './path-check.js';
+import { coverWriteNote } from './covers.js';
 
 const FILE_NOTE =
   "Depending on Grimmory's settings, the change is also written into the book file and its sidecar file. " +
@@ -115,6 +116,13 @@ function andQuoted(values: readonly string[]): string {
 const LOCK_NOTE =
   'Grimmory lets edits change locked fields (its locks only stop its own automatic updates), but this tool refuses ' +
   'locked fields; unlock them first with grimmory_toggle_field_locks if the change is wanted.';
+
+/** Grimmory's "replace missing" fills a field that has no value: none, text without letters, or an empty list. */
+function isEmptyValue(value: unknown): boolean {
+  if (value === undefined || value === null) return true;
+  if (typeof value === 'string') return value.trim() === '';
+  return Array.isArray(value) && value.length === 0;
+}
 
 /** Input names whose lock has another name. */
 const LOCK_NAME: Record<string, string> = { genres: 'categories' };
@@ -293,25 +301,52 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
     'grimmory_update_book_metadata',
     {
       description:
-        'Change metadata fields of one book. Only the fields given change; list fields to empty in clear. ' +
-        `${LOCK_NOTE} ${FILE_NOTE} ${PATH_CHECK_NOTE} ${confirmWhenNote(`When ${PATH_RISK}`)} ${RETRY_NOTE}`,
+        'Change metadata fields of one book, or apply a result of grimmory_prospective_metadata. Only the fields ' +
+        'given change; list fields to empty in clear, or set only the empty ones with onlyEmpty. coverUrl replaces ' +
+        'the cover with an image Grimmory downloads, and refuses a locked cover. ' +
+        `${LOCK_NOTE} ${FILE_NOTE} A new cover is also written into the book's EPUB, PDF or audio file, when ` +
+        `Grimmory writes into that format. ${PATH_CHECK_NOTE} ${confirmWhenNote(`When ${PATH_RISK}`)} ${RETRY_NOTE}`,
       inputSchema: UpdateBookMetadataInputSchema,
       annotations: writeHints({ destructive: true, idempotent: true }),
       permission: 'canEditMetadata',
     },
     async (args, ctx) => {
-      const fields = [...new Set([...Object.keys(args.metadata), ...args.clear])];
-      if (fields.length === 0) {
-        return formatter.formatError('Give at least one field in metadata or one entry in clear.');
+      if (Object.keys(args.metadata).length === 0 && args.clear.length === 0 && args.coverUrl === undefined) {
+        return formatter.formatError('Give at least one field in metadata, one entry in clear, or coverUrl.');
       }
 
-      const current = await client.get<Book>(apiPath`books/${args.bookId}`, undefined, { signal: ctx.mcpReq.signal });
+      const current = await client.get<Book>(apiPath`books/${args.bookId}`, args.onlyEmpty ? { withDescription: true } : undefined, {
+        signal: ctx.mcpReq.signal,
+      });
       if (!current.success) return failure(formatter, current, { notFound: `No book with ID ${args.bookId}` });
-      const locked = lockedFields(current.data?.metadata, fields);
+      const metadata = current.data?.metadata;
+      // With onlyEmpty, Grimmory leaves the fields that have a value as they are.
+      const kept = args.onlyEmpty ? Object.keys(args.metadata).filter((field) => !isEmptyValue(metadata?.[field])) : [];
+      const change = Object.fromEntries(
+        Object.entries(args.metadata).filter(([field]) => !kept.includes(field)),
+      ) as typeof args.metadata;
+      const fields = [...new Set([...Object.keys(change), ...args.clear])];
+      if (fields.length === 0 && args.coverUrl === undefined) {
+        return formatter.formatError(
+          `Each field given already has a value in book ${args.bookId}: ${kept.join(', ')}. With onlyEmpty, those stay ` +
+            'as they are, so nothing was changed.',
+        );
+      }
+      const locked = lockedFields(metadata, fields);
       if (locked.length > 0) {
         return formatter.formatError(
           `These fields of book ${args.bookId} are locked: ${locked.join(', ')}. Nothing was changed. Unlock them with ` +
             'grimmory_toggle_field_locks first, or leave them out.',
+        );
+      }
+      // Grimmory puts the cover of a book whose main file is an audiobook into its audiobook cover.
+      const audiobookCover = current.data?.primaryFile?.bookType === 'AUDIOBOOK';
+      const slot = audiobookCover ? 'audiobook cover' : 'cover';
+      const coverLock = audiobookCover ? 'audiobookCoverLocked' : 'coverLocked';
+      if (args.coverUrl !== undefined && metadata?.[coverLock] === true) {
+        return formatter.formatError(
+          `The ${slot} of book ${args.bookId} is locked (${coverLock}), and Grimmory would replace it anyway. Nothing ` +
+            'was changed. Unlock it with grimmory_toggle_field_locks first, or leave coverUrl out.',
         );
       }
 
@@ -323,7 +358,7 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
         client,
         ctx.mcpReq.signal,
         files,
-        [{ book: before, change: args.metadata, clear: args.clear, mergeAuthors: args.mergeCategories }],
+        [{ book: before, change, clear: args.clear, mergeAuthors: args.mergeCategories }],
         new Progress(ctx, 0),
       );
       const refusal = pathRefusal(formatter, paths);
@@ -333,27 +368,49 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
         const confirm = confirmation(formatter, 'grimmory_update_book_metadata', args);
         if (confirm.refusal) return confirm.refusal;
         if (!confirm.confirmed) {
-          return confirm.preview({ change: `This would change ${andList(fields)} of book ${args.bookId}.`, note: risk });
+          const changed = args.coverUrl === undefined ? fields : [...fields, slot];
+          return confirm.preview({ change: `This would change ${andList(changed)} of book ${args.bookId}.`, note: risk });
         }
       }
 
       const body = {
-        metadata: args.metadata,
+        metadata: args.coverUrl === undefined ? change : { ...change, thumbnailUrl: args.coverUrl },
         // Always an object: Grimmory fails on an explicit null.
         clearFlags: Object.fromEntries(args.clear.map((flag) => [flag, true])),
       };
       const result = await client.put<BookMetadata>(apiPath`books/${args.bookId}/metadata`, body, {
         // The default REPLACE_ALL would empty every field that is left out.
-        params: { replaceMode: 'REPLACE_WHEN_PROVIDED', mergeCategories: args.mergeCategories },
+        params: { replaceMode: args.onlyEmpty ? 'REPLACE_MISSING' : 'REPLACE_WHEN_PROVIDED', mergeCategories: args.mergeCategories },
         signal: ctx.mcpReq.signal,
         timeoutMs: client.config.longTimeoutMs,
       });
       if (!result.success) return failure(formatter, result, { notFound: `No book with ID ${args.bookId}` });
+
+      let moves: string | undefined;
+      if (files.autoMove !== false) {
+        const after = await readBooks(client, [args.bookId], ctx.mcpReq.signal);
+        const unread = after.books.length === 0 ? [args.bookId] : [];
+        moves = movesNote(files.autoMove, fileMoves([before], after.books), after.books, unread);
+      }
+      // Grimmory goes on without the cover when it cannot download the image: only a new date shows that it took it.
+      const dateField = audiobookCover ? 'audiobookCoverUpdatedOn' : 'coverUpdatedOn';
+      const coverDate = result.data?.[dateField];
+      const coverSet = coverDate !== undefined && coverDate !== null && coverDate !== metadata?.[dateField];
+      const coverFailed = `Grimmory could not download an image from coverUrl, so the ${slot} of book ${args.bookId} stayed as it was.`;
+      if (args.coverUrl !== undefined && !coverSet && fields.length === 0) {
+        return formatter.formatError([coverFailed, moves].filter(Boolean).join(' '));
+      }
+      const notes = [
+        kept.length > 0 ? `Left as they were, since they have values: ${kept.join(', ')}.` : undefined,
+        args.coverUrl === undefined
+          ? undefined
+          : coverSet
+            ? `Set the ${slot} from coverUrl. ${coverWriteNote(current.data?.primaryFile, files.fileWrites)}`
+            : coverFailed,
+        moves,
+      ].filter(Boolean);
       const saved = formatter.formatMetadata(result.data, args.response_format, `Metadata of book ${args.bookId}`, 'Saved.');
-      if (files.autoMove === false) return saved;
-      const after = await readBooks(client, [args.bookId], ctx.mcpReq.signal);
-      const unread = after.books.length === 0 ? [args.bookId] : [];
-      return withNote(saved, movesNote(files.autoMove, fileMoves([before], after.books), after.books, unread));
+      return withNote(saved, notes.length > 0 ? notes.join(' ') : undefined);
     },
   );
 
@@ -790,7 +847,9 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
         'Ask metadata providers (Google, Open Library, Amazon, Goodreads and others) what they know about a book, ' +
         "without changing it. With no isbn, title or author given, it searches by the book's own title, first " +
         "author and ISBN, as Grimmory's web app does; given any of them, it searches by those alone. " +
-        'A provider that is disabled or fails returns nothing.',
+        'A provider that is disabled or fails returns nothing. To apply a result, pass its fields to ' +
+        'grimmory_update_book_metadata, its thumbnailUrl ("Cover" in Markdown) as coverUrl; onlyEmpty: true fills ' +
+        'only the fields the book lacks.',
       inputSchema: ProspectiveMetadataInputSchema,
       annotations: READ_ONLY_EXTERNAL,
       permission: 'canEditMetadata',

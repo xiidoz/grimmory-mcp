@@ -375,6 +375,17 @@ describe("the writes that move files", () => {
     expect(h.fake.apiRequests.every((request) => request.method === "GET")).toBe(true);
   });
 
+  it("grimmory_update_book_metadata with onlyEmpty checks only the empty fields", async () => {
+    serve([bookAt(1, "Pride and Prejudice.epub"), emma()]);
+    h.fake.on("PUT", "/api/v1/books/1/metadata", {});
+
+    // The book has a title, so Grimmory keeps it: no file moves onto Emma's.
+    const result = await h.call("grimmory_update_book_metadata", { bookId: 1, metadata: { title: "Emma", subtitle: "A Novel" }, onlyEmpty: true });
+
+    expect(result.isError, result.text).toBe(false);
+    expect(h.fake.find("PUT", "/api/v1/books/1/metadata")!.body).toEqual({ metadata: { subtitle: "A Novel" }, clearFlags: {} });
+  });
+
   it("grimmory_update_book_metadata asks first when a new path differs from another file only in case", async () => {
     serve([bookAt(1, "Pride and Prejudice.epub"), bookAt(2, "emma.epub", "emma")]);
     h.fake.on("PUT", "/api/v1/books/1/metadata", { title: "Emma" });

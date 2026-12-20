@@ -488,7 +488,12 @@ export type FileSettingsCheck =
       uploadPattern: string | null | undefined;
       /** "Write Metadata to CBX" is on, and none of the books the check was given is a .cbr or .cb7 comic. */
       writesComics: boolean;
+      /** Whether Grimmory writes into the files of each format, and up to which size. */
+      fileWrites: FileWriteSettings | undefined;
     };
+
+/** "Save to Original File" of Grimmory's Metadata Persistence settings, per format. */
+export type FileWriteSettings = NonNullable<NonNullable<AppSettingsSubset['metadataPersistenceSettings']>['saveToOriginalFile']>;
 
 /**
  * The books whose files a change writes into, or a function that lists them, which is called only while Grimmory
@@ -527,9 +532,10 @@ export async function checkFileSettings(
   const move = settings?.moveFilesToLibraryPattern;
   const autoMove = typeof move === 'boolean' ? move : undefined;
   const uploadPattern = result.data?.uploadPattern;
+  const fileWrites = settings?.saveToOriginalFile ?? undefined;
 
   // Grimmory treats a missing setting as off.
-  if (settings?.saveToOriginalFile?.cbx?.enabled !== true) return { ok: true, autoMove, uploadPattern, writesComics: false };
+  if (settings?.saveToOriginalFile?.cbx?.enabled !== true) return { ok: true, autoMove, uploadPattern, writesComics: false, fileWrites };
   const listed = typeof books === 'function' ? await books() : books;
   if (!listed) {
     return {
@@ -542,7 +548,7 @@ export async function checkFileSettings(
     };
   }
   const comics = listed.filter(convertsToCbz);
-  if (comics.length === 0) return { ok: true, autoMove, uploadPattern, writesComics: true };
+  if (comics.length === 0) return { ok: true, autoMove, uploadPattern, writesComics: true, fileWrites };
   const which = comics.map((book) => `book ${book.id}`).join(', ');
   return {
     ok: false,

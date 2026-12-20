@@ -10,7 +10,7 @@ import type {
   ToolCallback,
 } from '@modelcontextprotocol/server';
 import { checkToken, CONFIRM_ARGUMENT, issueToken } from '../confirmation.js';
-import { CONFIRM_ABOVE, CONFIRM_TTL_MS, READ_ONLY_ENV } from '../constants.js';
+import { CONFIRM_ABOVE, CONFIRM_TTL_MS, MAX_PAGE_SIZE, READ_ONLY_ENV } from '../constants.js';
 import { allows, PERMISSION_LABELS, type Account, type Permission } from '../permissions.js';
 import {
   apiPath,
@@ -361,6 +361,37 @@ export async function countBooks(client: GrimmoryClient, signal: AbortSignal, fa
   return page.success ? page.data?.page?.totalElements : undefined;
 }
 
+/**
+ * Every book this account can see with these facets of Grimmory's book list, such as "library:3" and "file_type:CBX",
+ * as the list gives them. Undefined when a page cannot be read. `onPage` is called after each page.
+ */
+export async function listBooks(
+  client: GrimmoryClient,
+  facets: readonly string[],
+  signal: AbortSignal,
+  onPage?: () => void,
+): Promise<Book[] | undefined> {
+  const books: Book[] = [];
+  for (let page = 0; ; page++) {
+    // Sending `sort` makes Grimmory page in a defined order.
+    const list = await client.get<BrowsePage<Book>>(
+      'books/page',
+      { page, size: MAX_PAGE_SIZE, sort: 'addedOn', facet: facetParam(facets) },
+      { signal },
+    );
+    if (!list.success) return undefined;
+    onPage?.();
+    books.push(...asArray(list.data?.content));
+    if (page + 1 >= (list.data?.page?.totalPages ?? 1)) return books;
+  }
+}
+
+/** A function that calls `load` the first time and gives its result every time. */
+export function once<T>(load: () => Promise<T>): () => Promise<T> {
+  let result: Promise<T> | undefined;
+  return () => (result ??= load());
+}
+
 /** "1 book", "3 books". */
 export function count(n: number, noun: string): string {
   return `${n} ${noun}${n === 1 ? '' : 's'}`;
@@ -455,7 +486,15 @@ export type FileSettingsCheck =
       autoMove: boolean | undefined;
       /** The default naming pattern, for libraries without one of their own. */
       uploadPattern: string | null | undefined;
+      /** "Write Metadata to CBX" is on, and none of the books the check was given is a .cbr or .cb7 comic. */
+      writesComics: boolean;
     };
+
+/**
+ * The books whose files a change writes into, or a function that lists them, which is called only while Grimmory
+ * writes into comics and gives undefined when they cannot be listed.
+ */
+export type ChangedBooks = readonly Book[] | (() => Promise<readonly Book[] | undefined>);
 
 /**
  * Check Grimmory's file settings before a metadata change that it may write into book files.
@@ -468,12 +507,12 @@ export type FileSettingsCheck =
  * The settings response holds secrets for admins: only these flags are read and nothing of it is returned to the
  * model.
  *
- * @param books The books whose files the change writes into, or 'any' when this server cannot tell which.
+ * @param books The books whose files the change writes into, or a function that lists them.
  */
 export async function checkFileSettings(
   client: GrimmoryClient,
   signal: AbortSignal | undefined,
-  books: readonly Book[] | 'any',
+  books: ChangedBooks,
 ): Promise<FileSettingsCheck> {
   const result = await client.get<AppSettingsSubset>('settings', undefined, { signal });
   if (!result.success) {
@@ -490,19 +529,20 @@ export async function checkFileSettings(
   const uploadPattern = result.data?.uploadPattern;
 
   // Grimmory treats a missing setting as off.
-  if (settings?.saveToOriginalFile?.cbx?.enabled !== true) return { ok: true, autoMove, uploadPattern };
-  if (books === 'any') {
+  if (settings?.saveToOriginalFile?.cbx?.enabled !== true) return { ok: true, autoMove, uploadPattern, writesComics: false };
+  const listed = typeof books === 'function' ? await books() : books;
+  if (!listed) {
     return {
       ok: false,
       refusal:
-        `Refused: ${CBX_SETTING} is on. This change writes into the files of books this server cannot check ` +
-        'first, and Grimmory v3.6.0 rebuilds a .cbr or .cb7 comic as a .cbz file of the same name when it writes ' +
-        'metadata into it, replacing any file already there, and deletes the original. Nothing was changed. Turn ' +
-        'the setting off and call this tool again.',
+        `Refused: ${CBX_SETTING} is on, and the books this change writes into could not be listed and read to ` +
+        'check them first. Grimmory v3.6.0 rebuilds a .cbr or .cb7 comic as a .cbz file of the same name when it ' +
+        'writes metadata into it, replacing any file already there, and deletes the original. Nothing was changed. ' +
+        'Call this tool again, or turn the setting off first.',
     };
   }
-  const comics = books.filter(convertsToCbz);
-  if (comics.length === 0) return { ok: true, autoMove, uploadPattern };
+  const comics = listed.filter(convertsToCbz);
+  if (comics.length === 0) return { ok: true, autoMove, uploadPattern, writesComics: true };
   const which = comics.map((book) => `book ${book.id}`).join(', ');
   return {
     ok: false,

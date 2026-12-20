@@ -28,7 +28,6 @@ import { andList, mapWithLimit } from '../utils.js';
 import type {
   Book,
   BookMetadata,
-  BrowsePage,
   BulkMetadataUpdateRequest,
   DeleteMetadataRequest,
   MergeMetadataRequest,
@@ -46,11 +45,12 @@ import {
   count,
   countBooks,
   cutShortNote,
-  facetParam,
   failure,
   fileMoves,
   isLarge,
+  listBooks,
   movesNote,
+  once,
   PREVIEW_MOVES_NOTE,
   Progress,
   READ_ONLY,
@@ -67,7 +67,6 @@ import {
   checkMetadataChanges,
   type ManagedChange,
   type MoveSettings,
-  PAGE_SIZE,
   PATH_CHECK_NOTE,
   type PathCheck,
   PATH_RISK,
@@ -82,8 +81,9 @@ const FILE_NOTE =
 const MANAGE_FILE_NOTE =
   "Depending on Grimmory's settings, the change is also written into the book files, but not into sidecar files: " +
   'export those again with grimmory_bulk_export_sidecar, or a later sidecar import brings the old values back. ' +
-  `${AUTO_MOVE_NOTE} Refused while "Write Metadata to CBX" is on: in Grimmory v3.6.0 this change fails halfway on ` +
-  '.cbr and .cb7 comics.';
+  `${AUTO_MOVE_NOTE} While "Write Metadata to CBX" is on, refused when a book with these values is a .cbr or .cb7 ` +
+  'comic: Grimmory v3.6.0 would rebuild its file as a .cbz file, and the change would stop partway. Comics in ' +
+  'libraries this account cannot see are not checked.';
 const MANAGED_CHECK_NOTE = `It checks the books this account can see, and its preview says when ${PATH_RISK}.`;
 /** The facet of Grimmory's book list for each kind of value. */
 const FACET_KEY: Record<MergeMetadataType, string> = {
@@ -136,23 +136,32 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
   const booksWithValues = async (type: MergeMetadataType, values: readonly string[], signal: AbortSignal, progress: Progress) => {
     const ids = new Set<number>();
     for (const value of values) {
-      const facet = facetParam([`${FACET_KEY[type]}:${value}`]);
-      for (let page = 0; ; page++) {
-        // Sending `sort` makes Grimmory page in a defined order.
-        const list = await client.get<BrowsePage<Book>>('books/page', { page, size: PAGE_SIZE, sort: 'addedOn', facet }, { signal });
-        if (!list.success) return undefined;
-        progress.step(`Listed the books with "${value}"`);
-        for (const book of asArray(list.data?.content)) if (book.id !== undefined) ids.add(book.id);
-        if (page + 1 >= (list.data?.page?.totalPages ?? 1)) break;
-      }
+      const listed = await listBooks(client, [`${FACET_KEY[type]}:${value}`], signal, () =>
+        progress.step(`Listed the books with "${value}"`),
+      );
+      if (!listed) return undefined;
+      for (const book of listed) if (book.id !== undefined) ids.add(book.id);
     }
     const { books, failed } = await readBooks(client, [...ids], signal, progress);
     return failed ? undefined : books;
   };
+  /**
+   * The books a merge or deletion changes that this account can see, read the first time the comic check or the path
+   * check needs them.
+   */
+  const changedBooks = (type: MergeMetadataType, change: ManagedChange, signal: AbortSignal, progress: Progress) =>
+    once(() => booksWithValues(type, 'delete' in change ? change.delete : change.merge, signal, progress));
   /** The check of a merge or deletion, for the books with the values; refused or with a note for the preview. */
-  const checkManaged = async (type: MergeMetadataType, change: ManagedChange, files: MoveSettings, signal: AbortSignal, progress: Progress) => {
+  const checkManaged = async (
+    type: MergeMetadataType,
+    change: ManagedChange,
+    files: MoveSettings,
+    changed: () => Promise<Book[] | undefined>,
+    signal: AbortSignal,
+    progress: Progress,
+  ) => {
     if (files.autoMove === false) return { books: undefined, paths: { kind: 'clear' } as PathCheck };
-    const books = await booksWithValues(type, 'delete' in change ? change.delete : change.merge, signal, progress);
+    const books = await changed();
     const paths: PathCheck = books
       ? await checkManagedChange(client, signal, files, type, change, books, progress)
       : { kind: 'unchecked', reason: 'the books with these values could not be listed and read' };
@@ -172,9 +181,23 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
     });
   };
   const VALUE_ITEMS_NOTE = 'The numbers count the books this account can see.';
-  /** The note of a merge's or deletion's preview. */
-  const previewNote = (autoMove: boolean | undefined, paths: PathCheck) =>
-    [VALUE_ITEMS_NOTE, autoMove ? `${PREVIEW_MOVES_NOTE} ${SEEN_NOTE}` : undefined, pathRiskNote(paths)].filter(Boolean).join('\n\n');
+  const UNSEEN_COMICS_NOTE =
+    'Comics in libraries this account cannot see were not checked: Grimmory v3.6.0 would rebuild a .cbr or .cb7 ' +
+    'comic among them as a .cbz file of the same name, replacing any file already there, and the change would ' +
+    'stop partway.';
+  /**
+   * The note of a merge's or deletion's preview. An admin sees every library, so the comic check covered every book
+   * the change writes into.
+   */
+  const previewNote = (files: MoveSettings & { writesComics: boolean }, paths: PathCheck) =>
+    [
+      VALUE_ITEMS_NOTE,
+      files.autoMove ? `${PREVIEW_MOVES_NOTE} ${SEEN_NOTE}` : undefined,
+      files.writesComics && client.account?.permissions.includes('admin') !== true ? UNSEEN_COMICS_NOTE : undefined,
+      pathRiskNote(paths),
+    ]
+      .filter(Boolean)
+      .join('\n\n');
   const missingBooks = (missing: readonly number[]) =>
     formatter.formatError(
       `These book IDs do not exist or are not visible to this account: ${missing.join(', ')}. Nothing was changed.`,
@@ -657,13 +680,15 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
       const confirm = confirmation(formatter, 'grimmory_consolidate_metadata', args);
       if (confirm.refusal) return confirm.refusal;
 
-      const files = await checkFileSettings(client, ctx.mcpReq.signal, 'any');
-      if (!files.ok) return formatter.formatError(files.refusal);
-      // With auto-move on, read the books first that the change moves, to check where their files go and to list them
-      // afterwards. How many there are is known only once they are listed, so the progress has no total.
+      // Read the books first that the change writes into: with "Write Metadata to CBX" on, to check for comics; with
+      // auto-move on, to check where their files go and to list them afterwards. How many there are is known only
+      // once they are listed, so the progress has no total.
       const progress = new Progress(ctx);
       const change = { merge: args.valuesToMerge, into: targets };
-      const { books, paths } = await checkManaged(args.metadataType, change, files, ctx.mcpReq.signal, progress);
+      const changed = changedBooks(args.metadataType, change, ctx.mcpReq.signal, progress);
+      const files = await checkFileSettings(client, ctx.mcpReq.signal, changed);
+      if (!files.ok) return formatter.formatError(files.refusal);
+      const { books, paths } = await checkManaged(args.metadataType, change, files, changed, ctx.mcpReq.signal, progress);
       const refusal = pathRefusal(formatter, paths);
       if (refusal) return refusal;
       if (!confirm.confirmed) {
@@ -672,7 +697,7 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
             `This would ${targets.length > 1 ? 'split' : 'merge'} ${andQuoted(args.valuesToMerge)} into ` +
             `${andQuoted(targets)} (${args.metadataType}) on every book in every library, locked fields included.`,
           items: await valueItems(args.metadataType, args.valuesToMerge, ctx.mcpReq.signal),
-          note: previewNote(files.autoMove, paths),
+          note: previewNote(files, paths),
         });
       }
       const listed = books && { books: books.slice(0, MAX_LISTED_BOOKS), total: books.length };
@@ -726,10 +751,12 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
     async (args, ctx) => {
       const confirm = confirmation(formatter, 'grimmory_delete_metadata_values', args);
       if (confirm.refusal) return confirm.refusal;
-      const files = await checkFileSettings(client, ctx.mcpReq.signal, 'any');
-      if (!files.ok) return formatter.formatError(files.refusal);
       const progress = new Progress(ctx);
-      const { paths } = await checkManaged(args.metadataType, { delete: args.valuesToDelete }, files, ctx.mcpReq.signal, progress);
+      const change = { delete: args.valuesToDelete };
+      const changed = changedBooks(args.metadataType, change, ctx.mcpReq.signal, progress);
+      const files = await checkFileSettings(client, ctx.mcpReq.signal, changed);
+      if (!files.ok) return formatter.formatError(files.refusal);
+      const { paths } = await checkManaged(args.metadataType, change, files, changed, ctx.mcpReq.signal, progress);
       const refusal = pathRefusal(formatter, paths);
       if (refusal) return refusal;
       if (!confirm.confirmed) {
@@ -738,7 +765,7 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
             `This would delete ${andQuoted(args.valuesToDelete)} (${args.metadataType}) from every book in every ` +
             'library, locked fields included; this cannot be undone.',
           items: await valueItems(args.metadataType, args.valuesToDelete, ctx.mcpReq.signal),
-          note: previewNote(files.autoMove, paths),
+          note: previewNote(files, paths),
         });
       }
       const body: DeleteMetadataRequest = { metadataType: args.metadataType, valuesToDelete: args.valuesToDelete };

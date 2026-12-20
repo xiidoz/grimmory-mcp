@@ -23,6 +23,7 @@ const sha256 = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex
 const hash = (file: string) => sha256(readFileSync(join(dirname(process.env.GRIMMORY_IT_SEED!), "books", file)));
 // Grimmory dates a cover change in whole seconds, so two changes can share a date: the tests compare the image.
 const cover = async (file: string) => sha256(await downloadAsAdmin(`media/book/${bookId(file)}/cover`));
+const audiobookCover = async (file: string) => sha256(await downloadAsAdmin(`media/book/${bookId(file)}/audiobook-cover`));
 
 let restoreSetting: (() => Promise<void>) | undefined;
 
@@ -153,5 +154,54 @@ describe("grimmory_regenerate_covers", () => {
 
   it("is left out without the Bulk Regenerate Cover permission, which Grimmory requires", async () => {
     await as.expectWithheld("librarian", "grimmory_regenerate_covers", { bookIds: [bookId(CBZ)], source: "file" });
+  });
+});
+
+describe("grimmory_update_book_metadata with coverUrl", () => {
+  it("gives a book whose main file is audio its audiobook cover with the other fields, and writes it into the file", async () => {
+    const before = { hash: hash(MP3), cover: await audiobookCover(MP3) };
+
+    const result = await as.call("editor", "grimmory_update_book_metadata", {
+      bookId: bookId(MP3),
+      metadata: { audibleId: "tell-tale-heart" },
+      coverUrl: IMAGE,
+    });
+
+    expect(result.isError, result.text).toBe(false);
+    expect(result.text).toContain(
+      'Set the audiobook cover from coverUrl. By its Metadata Persistence settings, Grimmory also writes it into "The Tell-Tale Heart.mp3"',
+    );
+    expect(await audiobookCover(MP3)).not.toBe(before.cover);
+    expect(hash(MP3)).not.toBe(before.hash);
+    expect((await read(MP3)).metadata?.audibleId).toBe("tell-tale-heart");
+  });
+
+  it("is an error when Grimmory cannot download the image, which it otherwise passes over in silence", async () => {
+    const before = await audiobookCover(MP3);
+
+    const result = await as.call("editor", "grimmory_update_book_metadata", { bookId: bookId(MP3), coverUrl: "http://127.0.0.1:1/none.png" });
+
+    expect(result.isError).toBe(true);
+    expect(result.text).toBe(
+      `Error: Grimmory could not download an image from coverUrl, so the audiobook cover of book ${bookId(MP3)} stayed as it was.`,
+    );
+    expect(await audiobookCover(MP3)).toBe(before);
+  });
+
+  it("refuses a locked cover, which Grimmory would replace anyway", async () => {
+    const lock = (locked: boolean) =>
+      as.call("editor", "grimmory_toggle_field_locks", { bookIds: [bookId(MP3)], fields: ["audiobookCoverLocked"], locked });
+    expect((await lock(true)).isError).toBe(false);
+    try {
+      const before = await audiobookCover(MP3);
+
+      const result = await as.call("editor", "grimmory_update_book_metadata", { bookId: bookId(MP3), coverUrl: IMAGE });
+
+      expect(result.isError).toBe(true);
+      expect(result.text).toContain(`The audiobook cover of book ${bookId(MP3)} is locked (audiobookCoverLocked)`);
+      expect(await audiobookCover(MP3)).toBe(before);
+    } finally {
+      expect((await lock(false)).isError).toBe(false);
+    }
   });
 });

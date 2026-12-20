@@ -224,6 +224,159 @@ describe("grimmory_update_book_metadata", () => {
   });
 });
 
+describe("grimmory_update_book_metadata applying a provider's result", () => {
+  const COVER = "https://covers.example/pride.jpg";
+  /** Grimmory's settings with EPUB and audio writing on, up to 50 MB. */
+  const writing = {
+    metadataPersistenceSettings: {
+      moveFilesToLibraryPattern: false,
+      saveToOriginalFile: { epub: { enabled: true, maxFileSizeInMb: 50 }, audiobook: { enabled: true, maxFileSizeInMb: 50 } },
+    },
+  };
+  /** What Grimmory answers after it took a new cover: the cover's date is the time of the change. */
+  const withNewCover = (field = "coverUpdatedOn") => ({ ...createBook().metadata, [field]: "2026-12-20T10:00:00.123456Z" });
+  const audiobook = (): Book => {
+    const book = createBook();
+    return { ...book, primaryFile: { ...book.primaryFile, bookType: "AUDIOBOOK", fileName: "Pride and Prejudice.m4b", extension: "m4b" } };
+  };
+
+  it("sends the provider IDs and ratings, with the cover URL as thumbnailUrl, and names the file it writes", async () => {
+    h.fake.on("GET", "/api/v1/settings", writing);
+    h.fake.on("GET", "/api/v1/books/1", createBook());
+    h.fake.on("PUT", "/api/v1/books/1/metadata", withNewCover());
+    const metadata = { goodreadsId: "1885", goodreadsRating: 4.29, goodreadsReviewCount: 4400000, hardcoverBookId: "pride" };
+
+    const result = await h.call("grimmory_update_book_metadata", { bookId: 1, metadata, coverUrl: COVER });
+
+    expect(result.isError, result.text).toBe(false);
+    const put = h.fake.find("PUT", "/api/v1/books/1/metadata")!;
+    expect(put.body).toEqual({ metadata: { ...metadata, thumbnailUrl: COVER }, clearFlags: {} });
+    expect(put.query.get("replaceMode")).toBe("REPLACE_WHEN_PROVIDED");
+    expect(result.text).toContain(
+      'Set the cover from coverUrl. By its Metadata Persistence settings, Grimmory also writes it into "Pride and ' +
+        'Prejudice.epub", replacing the cover inside the file.',
+    );
+  });
+
+  it("sets the cover alone, and says when Grimmory leaves the file as it was", async () => {
+    h.fake.on("GET", "/api/v1/books/1", createBook());
+    h.fake.on("PUT", "/api/v1/books/1/metadata", withNewCover());
+
+    const result = await h.call("grimmory_update_book_metadata", { bookId: 1, coverUrl: COVER });
+
+    expect(result.isError, result.text).toBe(false);
+    expect(h.fake.find("PUT", "/api/v1/books/1/metadata")!.body).toEqual({ metadata: { thumbnailUrl: COVER }, clearFlags: {} });
+    expect(result.text).toContain(
+      "Set the cover from coverUrl. \"Pride and Prejudice.epub\" stays as it was: writing into EPUB files is off in " +
+        "Grimmory's Metadata Persistence settings.",
+    );
+  });
+
+  it("gives a book whose main file is an audiobook its audiobook cover", async () => {
+    h.fake.on("GET", "/api/v1/settings", writing);
+    h.fake.on("GET", "/api/v1/books/1", audiobook());
+    h.fake.on("PUT", "/api/v1/books/1/metadata", withNewCover("audiobookCoverUpdatedOn"));
+
+    const result = await h.call("grimmory_update_book_metadata", { bookId: 1, coverUrl: COVER });
+
+    expect(result.isError, result.text).toBe(false);
+    expect(result.text).toContain('Set the audiobook cover from coverUrl. By its Metadata Persistence settings, Grimmory also writes it into "Pride and Prejudice.m4b"');
+  });
+
+  it("is an error when Grimmory could not download the cover and nothing else was asked", async () => {
+    h.fake.on("GET", "/api/v1/books/1", createBook());
+    // Grimmory goes on without the cover: its date stays as it was.
+    h.fake.on("PUT", "/api/v1/books/1/metadata", createBook().metadata!);
+
+    const result = await h.call("grimmory_update_book_metadata", { bookId: 1, coverUrl: COVER });
+
+    expect(result.isError).toBe(true);
+    expect(result.text).toBe("Error: Grimmory could not download an image from coverUrl, so the cover of book 1 stayed as it was.");
+  });
+
+  it("saves the fields and says that the cover stayed as it was when only the download failed", async () => {
+    h.fake.on("GET", "/api/v1/books/1", createBook());
+    h.fake.on("PUT", "/api/v1/books/1/metadata", createBook().metadata!);
+
+    const result = await h.call("grimmory_update_book_metadata", { bookId: 1, metadata: { googleId: "abc" }, coverUrl: COVER });
+
+    expect(result.isError).toBe(false);
+    expect(result.text).toContain("Grimmory could not download an image from coverUrl, so the cover of book 1 stayed as it was.");
+  });
+
+  it.each([
+    ["coverLocked", createBook(), "The cover of book 1 is locked (coverLocked)"],
+    ["audiobookCoverLocked", audiobook(), "The audiobook cover of book 1 is locked (audiobookCoverLocked)"],
+  ])("refuses a cover URL while %s, which Grimmory would replace anyway", async (lock, book, says) => {
+    h.fake.on("GET", "/api/v1/books/1", { ...book, metadata: { ...book.metadata, [lock]: true } });
+
+    const result = await h.call("grimmory_update_book_metadata", { bookId: 1, metadata: { googleId: "abc" }, coverUrl: COVER });
+
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain(`${says}, and Grimmory would replace it anyway. Nothing was changed.`);
+    expect(h.fake.find("PUT", "/api/v1/books/1/metadata")).toBeUndefined();
+  });
+
+  it("with onlyEmpty, sends only the empty fields as Grimmory's REPLACE_MISSING, and names the others", async () => {
+    // The book has a publisher and genres, but no subtitle, tags or Goodreads ID; its publisher is locked.
+    const book = createBook();
+    h.fake.on("GET", "/api/v1/books/1", { ...book, metadata: { ...book.metadata, publisherLocked: true } });
+    h.fake.on("PUT", "/api/v1/books/1/metadata", createBook().metadata!);
+
+    const result = await h.call("grimmory_update_book_metadata", {
+      bookId: 1,
+      metadata: { subtitle: "A Novel", publisher: "Other", tags: ["classic"], categories: ["Fiction"], goodreadsId: "1885" },
+      onlyEmpty: true,
+    });
+
+    expect(result.isError, result.text).toBe(false);
+    expect(h.fake.find("GET", "/api/v1/books/1")!.query.get("withDescription")).toBe("true");
+    const put = h.fake.find("PUT", "/api/v1/books/1/metadata")!;
+    expect(put.query.get("replaceMode")).toBe("REPLACE_MISSING");
+    expect(put.body).toEqual({ metadata: { subtitle: "A Novel", tags: ["classic"], goodreadsId: "1885" }, clearFlags: {} });
+    expect(result.text).toContain("Left as they were, since they have values: publisher, categories.");
+  });
+
+  it("with onlyEmpty, changes nothing when every field given has a value", async () => {
+    h.fake.on("GET", "/api/v1/books/1", createBook());
+
+    const result = await h.call("grimmory_update_book_metadata", { bookId: 1, metadata: { publisher: "Other" }, onlyEmpty: true });
+
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain("Each field given already has a value in book 1: publisher.");
+    expect(h.fake.find("PUT", "/api/v1/books/1/metadata")).toBeUndefined();
+  });
+
+  it.each([
+    [{ metadata: { subtitle: "A" }, onlyEmpty: true, clear: ["tags"] }, "give one or the other"],
+    [{ metadata: { subtitle: "A" }, onlyEmpty: true, mergeCategories: true }, "mergeCategories does nothing with onlyEmpty"],
+    [{ coverUrl: "ftp://covers.example/c.jpg" }, "coverUrl must"],
+    [{ metadata: { goodreadsRating: 11 } }, "goodreadsRating must be at most 10"],
+    [{ metadata: { googleId: "x".repeat(101) } }, "googleId must be at most 100 characters"],
+  ])("refuses %j before any request", async (args, says) => {
+    const result = await h.call("grimmory_update_book_metadata", { bookId: 1, ...args });
+
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain(says);
+    expect(h.fake.apiRequests).toHaveLength(0);
+  });
+});
+
+describe("grimmory_prospective_metadata in Markdown", () => {
+  it("lists a result's provider IDs and ratings by the field names the update takes", async () => {
+    h.fake.on("POST", "/api/v1/books/1/metadata/prospective", eventStream([
+      { provider: "GOODREADS", title: "Pride and Prejudice", goodreadsId: "1885", goodreadsRating: 4.29, goodreadsReviewCount: 4400000, thumbnailUrl: "https://covers.example/p.jpg" },
+    ]));
+
+    const result = await h.call("grimmory_prospective_metadata", { bookId: 1, providers: ["GoodReads"], title: "Pride", response_format: "markdown" });
+
+    expect(result.isError, result.text).toBe(false);
+    expect(result.text).toContain("- **Provider IDs:** goodreadsId 1885");
+    expect(result.text).toContain("- **Ratings:** goodreadsRating 4.29, goodreadsReviewCount 4400000");
+    expect(result.text).toContain("- **Cover:** https://covers.example/p.jpg");
+  });
+});
+
 describe("grimmory_bulk_edit_metadata", () => {
   it("lists the moves while auto-move is on, and books that now share one file", async () => {
     h.fake.on("GET", "/api/v1/settings", settings(true));

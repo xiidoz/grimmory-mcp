@@ -152,6 +152,47 @@ function line(label: string, value: string | number | boolean | null | undefined
   return `- **${label}:** ${String(value)}`;
 }
 
+/** A book's IDs at the metadata providers, by the field names grimmory_update_book_metadata takes. */
+const PROVIDER_ID_FIELDS = [
+  'openlibraryId',
+  'goodreadsId',
+  'comicvineId',
+  'hardcoverId',
+  'hardcoverBookId',
+  'googleId',
+  'lubimyczytacId',
+  'ranobedbId',
+  'audibleId',
+  'applebooksId',
+  'doubanId',
+] as const;
+
+/** The providers' ratings and review counts, by the field names grimmory_update_book_metadata takes. */
+const PROVIDER_RATING_FIELDS = [
+  'amazonRating',
+  'amazonReviewCount',
+  'goodreadsRating',
+  'goodreadsReviewCount',
+  'hardcoverRating',
+  'hardcoverReviewCount',
+  'lubimyczytacRating',
+  'ranobedbRating',
+  'audibleRating',
+  'audibleReviewCount',
+  'applebooksRating',
+  'applebooksReviewCount',
+  'doubanRating',
+  'doubanReviewCount',
+] as const;
+
+/** "goodreadsId 2956, googleId abc" for the fields that have a value. */
+function namedValues(m: BookMetadata, fields: readonly string[]): string[] {
+  return fields.flatMap((field) => {
+    const value = m[field];
+    return typeof value === 'string' || typeof value === 'number' ? (value === '' ? [] : [`${field} ${value}`]) : [];
+  });
+}
+
 function lines(...entries: Array<string | undefined | false>): string {
   return entries.filter((entry): entry is string => typeof entry === 'string').join('\n');
 }
@@ -997,6 +1038,8 @@ export class ResponseFormatter {
       line('ISBN-13', m.isbn13),
       line('ISBN-10', m.isbn10),
       line('ASIN', m.asin),
+      line('Provider IDs', namedValues(m, PROVIDER_ID_FIELDS)),
+      line('Ratings', namedValues(m, PROVIDER_RATING_FIELDS)),
       line('Genres', m.categories),
       line('Tags', m.tags),
       line('Cover', m.thumbnailUrl),

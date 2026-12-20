@@ -121,11 +121,13 @@ function enumMessage(field: string, values: readonly string[]): { error: string 
 }
 
 /** The address of an image that Grimmory downloads. */
-const imageUrl = z
-  .string(requiredError('url is required'))
-  .max(2000, { error: 'url must be at most 2000 characters' })
-  .url({ error: 'url must be a full http or https address' })
-  .refine((value) => /^https?:\/\//i.test(value), { error: 'url must start with http:// or https://' });
+/** The address of an image that Grimmory downloads. */
+const imageUrl = (field = 'url') =>
+  z
+    .string(requiredError(`${field} is required`))
+    .max(2000, { error: `${field} must be at most 2000 characters` })
+    .url({ error: `${field} must be a full http or https address` })
+    .refine((value) => /^https?:\/\//i.test(value), { error: `${field} must start with http:// or https://` });
 
 const searchField = (what: string) =>
   z
@@ -433,7 +435,7 @@ export const SetAuthorPhotoUrlInputSchema = z
   .object({
     authorId: idSchema('authorId').describe('ID of the author'),
     response_format: ResponseFormatSchema,
-    url: imageUrl.describe('Address of the image, for example from grimmory_search_author_photos'),
+    url: imageUrl().describe('Address of the image, for example from grimmory_search_author_photos'),
   })
   .strict();
 
@@ -624,7 +626,19 @@ const nonNegativeInt = (field: string, max: number) =>
     .min(0, { error: `${field} must be 0 or more` })
     .max(max, { error: `${field} must be at most ${max}` });
 
-/** The book fields update_book_metadata may set. Locks and covers are left out on purpose. */
+/** A book's ID at a metadata provider; Grimmory keeps up to 100 characters. */
+const providerId = (field: string) => textValue(field, 100);
+
+/** A provider's rating: up to 5 at most providers, up to 10 at Douban, Lubimyczytac and RanobeDB. */
+const providerRating = (field: string) =>
+  z
+    .number(typeError(`${field} must be a number such as 4.2`))
+    .min(0, { error: `${field} must be 0 or more` })
+    .max(10, { error: `${field} must be at most 10` });
+
+const reviewCount = (field: string) => nonNegativeInt(field, 2_000_000_000);
+
+/** The book fields update_book_metadata may set. Locks are left out on purpose; the cover is its coverUrl. */
 export const EditableMetadataSchema = z
   .object({
     title: textValue('title', 1000),
@@ -645,6 +659,31 @@ export const EditableMetadataSchema = z
     narrator: textValue('narrator', 1000),
     abridged: z.boolean(typeError('abridged must be true or false')),
     asin: z.string().regex(/^[A-Za-z0-9]{1,20}$/, { error: 'asin must be 1 to 20 letters and digits' }),
+    openlibraryId: providerId('openlibraryId'),
+    goodreadsId: providerId('goodreadsId'),
+    comicvineId: providerId('comicvineId'),
+    hardcoverId: providerId('hardcoverId'),
+    hardcoverBookId: providerId('hardcoverBookId'),
+    googleId: providerId('googleId'),
+    lubimyczytacId: providerId('lubimyczytacId'),
+    ranobedbId: providerId('ranobedbId'),
+    audibleId: providerId('audibleId'),
+    applebooksId: providerId('applebooksId'),
+    doubanId: providerId('doubanId'),
+    amazonRating: providerRating('amazonRating'),
+    goodreadsRating: providerRating('goodreadsRating'),
+    hardcoverRating: providerRating('hardcoverRating'),
+    lubimyczytacRating: providerRating('lubimyczytacRating'),
+    ranobedbRating: providerRating('ranobedbRating'),
+    audibleRating: providerRating('audibleRating'),
+    applebooksRating: providerRating('applebooksRating'),
+    doubanRating: providerRating('doubanRating'),
+    amazonReviewCount: reviewCount('amazonReviewCount'),
+    goodreadsReviewCount: reviewCount('goodreadsReviewCount'),
+    hardcoverReviewCount: reviewCount('hardcoverReviewCount'),
+    audibleReviewCount: reviewCount('audibleReviewCount'),
+    applebooksReviewCount: reviewCount('applebooksReviewCount'),
+    doubanReviewCount: reviewCount('doubanReviewCount'),
     authors: textList('authors'),
     categories: textList('categories'),
     moods: textList('moods'),
@@ -660,7 +699,9 @@ export const UpdateBookMetadataInputSchema = z
     bookId: idSchema('bookId').describe('ID of the book'),
     response_format: ResponseFormatSchema,
     metadata: EditableMetadataSchema.default({}).describe(
-      'Fields to set; fields left out stay as they are. Genres are called "categories". Locked fields are refused; unlock them first.',
+      'Fields to set; fields left out stay as they are. Genres are called "categories". The fields of a result of ' +
+        'grimmory_prospective_metadata fit here, its provider IDs and ratings included; pass its thumbnailUrl as ' +
+        'coverUrl. Locked fields are refused; unlock them first.',
     ),
     clear: z
       .array(z.enum(CLEAR_FLAGS, enumMessage('Each entry of clear', CLEAR_FLAGS)))
@@ -671,9 +712,31 @@ export const UpdateBookMetadataInputSchema = z
       .boolean()
       .default(false)
       .describe('true adds the given authors and categories to the existing ones instead of replacing them (moods and tags are always replaced)'),
+    coverUrl: imageUrl('coverUrl')
+      .optional()
+      .describe(
+        "Address of an image that Grimmory downloads as the book's new cover, such as the thumbnailUrl of a result " +
+          'of grimmory_prospective_metadata. A book whose main file is an audiobook gets it as its audiobook cover. ' +
+          'Refused when that cover is locked',
+      ),
+    onlyEmpty: z
+      .boolean(typeError('onlyEmpty must be true or false'))
+      .default(false)
+      .describe(
+        'true sets only the fields of metadata that are empty now, as Grimmory\'s "replace missing" does; the others ' +
+          'stay as they are. Authors, categories, moods and tags count as empty when the book has none',
+      ),
     confirm: confirmField,
   })
-  .strict();
+  .strict()
+  .refine((args) => !args.onlyEmpty || args.clear.length === 0, {
+    error: 'onlyEmpty fills empty fields and clear empties them: give one or the other',
+    path: ['clear'],
+  })
+  .refine((args) => !args.onlyEmpty || !args.mergeCategories, {
+    error: 'mergeCategories does nothing with onlyEmpty: Grimmory then sets authors and categories only when the book has none',
+    path: ['mergeCategories'],
+  });
 
 export const GetFileMetadataInputSchema = GetBookInputSchema;
 
@@ -695,7 +758,7 @@ export const SetCoverInputSchema = z
         'Where the cover comes from: "url", an image Grimmory downloads from url; "file", the cover inside the ' +
           'book\'s file; "generated", an image Grimmory makes from the title and authors',
       ),
-    url: imageUrl
+    url: imageUrl()
       .optional()
       .describe('Address of the image, only with source "url": for example the thumbnailUrl of a result of grimmory_prospective_metadata'),
     audiobook: z

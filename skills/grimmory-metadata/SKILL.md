@@ -26,7 +26,10 @@ While Grimmory's setting "Auto-Move Files on Metadata Update" is on, grimmory_up
 
 - **grimmory_update_book_metadata** - Update metadata fields for a book
   - Common fields: title, subtitle, description, publisher, publishedDate, isbn13, isbn10, language, pageCount, etc.
+  - Also the provider IDs and ratings, such as goodreadsId and goodreadsRating
   - Only the fields given change; list fields to empty in `clear`
+  - To apply a result of grimmory_prospective_metadata, pass its fields in `metadata` and its thumbnailUrl as `coverUrl`; with `onlyEmpty: true` only the fields the book lacks are set, and the answer names the others
+  - `coverUrl` refuses a locked cover; a book whose main file is an audiobook gets it as its audiobook cover. The answer says whether Grimmory took the image and which file it also wrote it into
   - Refuses fields that are locked: nothing changes until you unlock them or leave them out
 
 - **grimmory_bulk_edit_metadata** - Apply metadata changes to multiple books (DESTRUCTIVE)

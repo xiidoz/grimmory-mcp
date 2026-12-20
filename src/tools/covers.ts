@@ -17,19 +17,17 @@ import {
   isLarge,
   listBooks,
   readBookFirst,
+  type FileWriteSettings,
   RETRY_NOTE,
   writeHints,
   type ToolServer,
 } from './common.js';
 
-/** Grimmory's Metadata Persistence settings for writing into book files, per format. */
-type WriteSettings = Partial<Record<'epub' | 'pdf' | 'cbx' | 'audiobook', FormatWriteSettings | null>>;
-
 /**
  * The formats whose files Grimmory v3.6.0 writes a new cover into, with their setting. It writes none into comics,
  * nor into formats it has no writer for, such as FB2 and MOBI.
  */
-const COVER_WRITERS: Partial<Record<BookFileType, { setting: keyof WriteSettings; name: string }>> = {
+const COVER_WRITERS: Partial<Record<BookFileType, { setting: keyof FileWriteSettings; name: string }>> = {
   EPUB: { setting: 'epub', name: 'EPUB' },
   PDF: { setting: 'pdf', name: 'PDF' },
   AUDIOBOOK: { setting: 'audiobook', name: 'audio' },
@@ -80,7 +78,7 @@ function joinWords(words: readonly string[]): string {
 }
 
 /** Whether Grimmory writes a new cover into this file, by its settings, in one sentence. */
-function coverWriteNote(file: BookFile | undefined, settings: WriteSettings | undefined): string {
+export function coverWriteNote(file: BookFile | undefined, settings: FileWriteSettings | undefined): string {
   if (!file) return 'The book has no file to write the cover into.';
   const name = `"${file.fileName ?? `file ${file.id ?? '?'}`}"`;
   if (file.bookType === 'CBX') return `Grimmory writes no cover into comic files, so ${name} stays as it was.`;
@@ -102,7 +100,7 @@ function coverWriteNote(file: BookFile | undefined, settings: WriteSettings | un
 }
 
 /** Which book files Grimmory writes generated covers into, by its settings, in one sentence. */
-function bulkWriteNote(settings: WriteSettings | undefined): string {
+function bulkWriteNote(settings: FileWriteSettings | undefined): string {
   if (!settings) return 'Whether Grimmory also writes them into the book files is not known: its settings could not be read.';
   const formats = Object.values(COVER_WRITERS).flatMap((writer) => {
     const format = settings[writer.setting];
@@ -120,7 +118,7 @@ function bulkWriteNote(settings: WriteSettings | undefined): string {
  */
 export function registerCoverTools(server: ToolServer, client: GrimmoryClient, formatter: ResponseFormatter): void {
   /** Grimmory's settings for writing into book files, or undefined when they cannot be read. */
-  const readWriteSettings = async (signal: AbortSignal): Promise<WriteSettings | undefined> => {
+  const readWriteSettings = async (signal: AbortSignal): Promise<FileWriteSettings | undefined> => {
     const settings = await client.get<AppSettingsSubset>('settings', undefined, { signal });
     if (!settings.success) return undefined;
     return settings.data?.metadataPersistenceSettings?.saveToOriginalFile ?? undefined;

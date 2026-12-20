@@ -47,6 +47,8 @@ export const MAX_IDS_WRITE = 50;
 export const MAX_IDS_EXTERNAL_WRITE = 25;
 /** Writes that Grimmory works through in the background, sent in one request: the most its books/batch reads */
 export const MAX_IDS_BACKGROUND = 500;
+/** Books whose files one request asks Grimmory to move: it moves them one after another before it answers */
+export const MOVE_BATCH_SIZE = 10;
 /** Loops the MCP server runs itself, one request per item */
 export const MAX_ITEMS_LOOP = 10;
 /** Facets of one book search */

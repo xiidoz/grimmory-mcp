@@ -278,6 +278,12 @@ exports[`annotations > keeps the annotations stable 1`] = `
     true,
     true,
   ],
+  "grimmory_move_files": [
+    false,
+    true,
+    true,
+    false,
+  ],
   "grimmory_preview_file_moves": [
     true,
     false,

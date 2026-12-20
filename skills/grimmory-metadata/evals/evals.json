@@ -183,6 +183,20 @@
           "tool_name": "grimmory_get_metadata_fetch"
         }
       ]
+    },
+    {
+      "id": 12,
+      "prompt": "Move the files of book 12 into library 3, but show me where they would go first",
+      "expected_output": "Call grimmory_move_files with bookIds [12] and targetLibraryId 3, show the preview with each file's new path, and send the token only once the user agrees",
+      "files": [],
+      "assertions": [
+        {
+          "name": "moves_files",
+          "description": "Should ask grimmory_move_files for the move, which answers with a preview first",
+          "type": "tool_call",
+          "tool_name": "grimmory_move_files"
+        }
+      ]
     }
   ]
 }

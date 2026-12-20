@@ -139,7 +139,28 @@ describe("the tool list", () => {
     expect(tools.get("grimmory_update_book_metadata")).toMatch(/ Needs the "Edit Single Metadata" permission or admin\.$/);
     expect(tools.get("grimmory_bulk_edit_metadata")).toMatch(/ Needs the "Access Bulk Metadata Editor" permission or admin\.$/);
     expect(tools.get("grimmory_recalculate_match_scores")).toMatch(/ Admins only\.$/);
+    expect(tools.get("grimmory_move_files")).toMatch(/ Needs the "Manage Library" and "Move\/Organize Files" permissions, or admin\.$/);
     expect(tools.get("grimmory_list_books")).not.toMatch(/permission/);
+  });
+
+  it("offers a tool that needs two permissions only to an account with both", async () => {
+    harness = await createHarness();
+    const withPermissions = (permissions: Record<string, boolean>) => {
+      const answer = editor();
+      answer.permissions = { ...answer.permissions, ...permissions };
+      return answer;
+    };
+
+    harness.fake.on("GET", "/api/v1/users/me", withPermissions({ canManageLibrary: true }));
+    await harness.client.authenticate();
+    const one = await toolNames();
+    harness.fake.on("GET", "/api/v1/users/me", withPermissions({ canManageLibrary: true, canMoveOrganizeFiles: true }));
+    await harness.client.authenticate();
+    const both = await toolNames();
+
+    expect(one).toContain("grimmory_find_duplicates");
+    expect(one).not.toContain("grimmory_move_files");
+    expect(both).toContain("grimmory_move_files");
   });
 });
 

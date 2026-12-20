@@ -3,10 +3,10 @@
 // ============================================================================
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { apiError, createHarness, type Harness, type ListJson } from "./helpers/fake-grimmory.js";
-import { createBook, createLibrary } from "./helpers/factories.js";
-import type { FilePreview, PathCollisionReport } from "../src/services/response-formatter.js";
-import type { Book } from "../src/types.js";
+import { apiError, createHarness, empty, json, type Harness, type ListJson } from "./helpers/fake-grimmory.js";
+import { createBook, createBrowsePage, createLibrary } from "./helpers/factories.js";
+import type { FileMoveReport, FilePreview, PathCollisionReport } from "../src/services/response-formatter.js";
+import type { Book, Library } from "../src/types.js";
 import { recordedAnswer } from "./helpers/recorded.js";
 
 let h: Harness;
@@ -223,5 +223,237 @@ describe("grimmory_find_path_collisions", () => {
     const result = await h.call("grimmory_find_path_collisions", {});
 
     expect(result.isError).toBe(true);
+  });
+});
+
+describe("grimmory_move_files", () => {
+  /** A book of library 1 (Reading) or 2 (Workbench), in the folder of the same ID, with its primary file at this path. */
+  function shelved(id: number, path: string, title: string, libraryId = 1): Book {
+    return { ...bookAt(id, path, title, libraryId), libraryPath: { id: libraryId } };
+  }
+  const reading = (pattern?: string, paths = [{ id: 1, path: "/books/Reading" }]) => createLibrary({ fileNamingPattern: pattern, paths });
+  const workbench = (pattern?: string) =>
+    createLibrary({ id: 2, name: "Workbench", fileNamingPattern: pattern, paths: [{ id: 2, path: "/books/Workbench" }] });
+
+  /** Grimmory with these books and libraries; `others` are books the call does not name. */
+  function serve(books: Book[], options: { libraries?: Library[]; others?: Book[] } = {}) {
+    const all = [...books, ...(options.others ?? [])];
+    h.fake.on("GET", "/api/v1/settings", settings(false));
+    h.fake.on("GET", "/api/v1/libraries", options.libraries ?? [reading("{authors}/{title}"), workbench("{title}")]);
+    for (const book of all) h.fake.on("GET", `/api/v1/books/${book.id}`, book);
+    h.fake.on("GET", "/api/v1/books/page", (request) => {
+      const library = Number(request.query.getAll("facet")[0]?.replace("library:", ""));
+      return json(createBrowsePage(all.filter((book) => book.libraryId === library), { size: 100 }));
+    });
+  }
+  /** Grimmory moves the files as asked: after the request, each of these books reads as given. */
+  function moveTo(after: Book[]) {
+    h.fake.on("POST", "/api/v1/files/move", () => {
+      for (const book of after) h.fake.on("GET", `/api/v1/books/${book.id}`, book);
+      return empty();
+    });
+  }
+  const moveRequests = () => h.fake.apiRequests.filter((request) => request.method === "POST" && request.path === "/api/v1/files/move");
+  /** The call in markdown, made again with the token its preview gives. */
+  async function confirmedInMarkdown(args: Record<string, unknown>) {
+    const preview = await h.call("grimmory_move_files", { ...args, response_format: "markdown" });
+    const token = /confirm: "([^"]+)"/.exec(preview.text)?.[1];
+    if (!token) throw new Error(`No preview: ${preview.text}`);
+    return h.call("grimmory_move_files", { ...args, response_format: "markdown", confirm: token });
+  }
+  type Preview = { changed: boolean; preview: string; items: string[]; note?: string; confirm: string };
+
+  it("answers its first call with where the files would go, and moves nothing", async () => {
+    serve([shelved(1, "Pride and Prejudice.epub", "Pride and Prejudice")]);
+
+    const result = await h.call("grimmory_move_files", { bookIds: [1] });
+
+    expect(result.isError, result.text).toBe(false);
+    const preview = result.json<Preview>();
+    expect(preview.changed).toBe(false);
+    expect(preview.preview).toBe("This would move the files of 1 book to the naming pattern of their library.");
+    expect(preview.items).toEqual(['book 1 "Pride and Prejudice": `Pride and Prejudice.epub` → `Jane Austen/Pride and Prejudice.epub`']);
+    expect(preview.note).toContain('Naming pattern of "Reading": `{authors}/{title}` (the library\'s own pattern).');
+    expect(moveRequests()).toHaveLength(0);
+  });
+
+  it("moves the files once confirmed, keeping each book in its folder, and lists the files that moved", async () => {
+    serve([shelved(1, "Pride and Prejudice.epub", "Pride and Prejudice")]);
+    moveTo([shelved(1, "Jane Austen/Pride and Prejudice.epub", "Pride and Prejudice")]);
+
+    const result = await h.confirmed("grimmory_move_files", { bookIds: [1] });
+
+    expect(result.isError, result.text).toBe(false);
+    expect(moveRequests().map((request) => request.body)).toEqual([{ moves: [{ bookId: 1, targetLibraryId: 1, targetLibraryPathId: 1 }] }]);
+    expect(result.json<FileMoveReport & { changed: boolean }>()).toEqual({
+      changed: true,
+      moved: [{ bookId: 1, title: "Pride and Prejudice", files: [{ from: "Pride and Prejudice.epub", to: "Jane Austen/Pride and Prejudice.epub" }] }],
+      notMoved: [],
+      unread: [],
+      notSent: [],
+      sharedPaths: [],
+    });
+  });
+
+  it("sends the folder a book is in, where Grimmory would take the library's first", async () => {
+    const book = { ...shelved(1, "Emma.epub", "Emma"), libraryPath: { id: 3 } };
+    book.primaryFile = { ...book.primaryFile, filePath: "/books/More/Emma.epub" };
+    serve([book], {
+      libraries: [reading("{authors}/{title}", [{ id: 1, path: "/books/Reading" }, { id: 3, path: "/books/More" }]), workbench()],
+    });
+    moveTo([]);
+
+    await h.confirmed("grimmory_move_files", { bookIds: [1] });
+
+    expect(moveRequests().map((request) => request.body)).toEqual([{ moves: [{ bookId: 1, targetLibraryId: 1, targetLibraryPathId: 3 }] }]);
+  });
+
+  it("moves books into the first folder of another library, under that library's pattern", async () => {
+    serve([shelved(1, "Jane Austen/Pride and Prejudice.epub", "Pride and Prejudice")]);
+    moveTo([shelved(1, "Pride and Prejudice.epub", "Pride and Prejudice", 2)]);
+
+    const preview = (await h.call("grimmory_move_files", { bookIds: [1], targetLibraryId: 2 })).json<Preview>();
+    const result = await confirmedInMarkdown({ bookIds: [1], targetLibraryId: 2 });
+
+    expect(preview.preview).toBe('This would move the files of 1 book to the naming pattern of library "Workbench".');
+    expect(preview.items).toEqual([
+      'book 1 "Pride and Prejudice": `Jane Austen/Pride and Prejudice.epub` in "Reading" → `Pride and Prejudice.epub` in "Workbench"',
+    ]);
+    expect(preview.note).toContain("A book moved into another library follows that library's settings from then on");
+    expect(moveRequests().map((request) => request.body)).toEqual([{ moves: [{ bookId: 1, targetLibraryId: 2, targetLibraryPathId: 2 }] }]);
+    expect(result.text).toContain(
+      '# Moved the files of 1 book\n- book 1 "Pride and Prejudice", from "Reading" to "Workbench": `Jane Austen/Pride and Prejudice.epub` → `Pride and Prejudice.epub`',
+    );
+  });
+
+  it("refuses a folder of another library, and a library or folder this account cannot see", async () => {
+    serve([shelved(1, "Emma.epub", "Emma")]);
+
+    const results = [
+      await h.call("grimmory_move_files", { bookIds: [1], targetLibraryId: 1, targetFolderId: 2 }),
+      await h.call("grimmory_move_files", { bookIds: [1], targetLibraryId: 9 }),
+      await h.call("grimmory_move_files", { bookIds: [1], targetFolderId: 9 }),
+    ];
+
+    expect(results.every((result) => result.isError)).toBe(true);
+    expect(results[0]!.text).toContain('Folder 2 belongs to library 2 ("Workbench"), not to library 1. Nothing was moved.');
+    expect(results[1]!.text).toContain("Library 9 was not found, or this account cannot see it.");
+    expect(results[2]!.text).toContain("Folder 9 is not a folder of a library this account can see");
+    expect(moveRequests()).toHaveLength(0);
+  });
+
+  it("refuses books it cannot see", async () => {
+    serve([shelved(1, "Emma.epub", "Emma")]);
+    h.fake.on("GET", "/api/v1/books/3", apiError(404, "Book not found"));
+
+    const result = await h.call("grimmory_move_files", { bookIds: [1, 3] });
+
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain("Book 3 was not found, or is not in a library assigned to this account. Nothing was moved.");
+  });
+
+  it("refuses a move onto the file of another book in the target folder", async () => {
+    serve([shelved(1, "Jane Austen/Emma.epub", "Emma")], { others: [shelved(5, "Emma.epub", "Emma", 2)] });
+
+    const result = await h.call("grimmory_move_files", { bookIds: [1], targetLibraryId: 2 });
+
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain("Refused: Grimmory would move files onto those of other books");
+    expect(result.text).toContain("- book 1: `Jane Austen/Emma.epub` → `Emma.epub`, onto the file of book 5");
+    expect(result.text).toContain("or move them into another folder");
+    expect(moveRequests()).toHaveLength(0);
+  });
+
+  it("asks first, naming the risk, for a path that differs from another book's file only in case, and moves once confirmed", async () => {
+    serve([shelved(1, "Jane Austen/Emma.epub", "Emma")], { others: [shelved(5, "emma.epub", "emma", 2)] });
+    moveTo([]);
+
+    const preview = (await h.call("grimmory_move_files", { bookIds: [1], targetLibraryId: 2 })).json<Preview>();
+    await h.confirmed("grimmory_move_files", { bookIds: [1], targetLibraryId: 2 });
+
+    expect(preview.note).toContain("These new paths differ from other files only in case or accent encoding.");
+    expect(moveRequests()).toHaveLength(1);
+  });
+
+  it("says when there is nothing to move, without a preview", async () => {
+    serve([shelved(1, "Jane Austen/Emma.epub", "Emma")]);
+
+    const result = await h.call("grimmory_move_files", { bookIds: [1] });
+
+    expect(result.isError).toBe(false);
+    expect(result.text).toBe("Nothing to move: every file of this book is already where the naming pattern puts it.");
+  });
+
+  it("asks Grimmory to move ten books at a time", async () => {
+    const books = Array.from({ length: 12 }, (_, index) => shelved(index + 1, `Book ${index + 1}.epub`, `Title ${index + 1}`));
+    serve(books);
+    moveTo([]);
+
+    await h.confirmed("grimmory_move_files", { bookIds: books.map((book) => book.id) });
+
+    expect(moveRequests().map((request) => (request.body as { moves: unknown[] }).moves.length)).toEqual([10, 2]);
+  });
+
+  it("lists the books Grimmory did not move", async () => {
+    serve([shelved(1, "Emma.epub", "Emma")]);
+    moveTo([]);
+
+    const result = await confirmedInMarkdown({ bookIds: [1] });
+
+    expect(result.isError).toBe(false);
+    expect(result.text).toContain('# No file moved\n\nGrimmory did not move book 1 "Emma". Its log says why');
+  });
+
+  it("explains a refusal of Grimmory whose storage is not set as local", async () => {
+    serve([shelved(1, "Emma.epub", "Emma")]);
+    h.fake.on("POST", "/api/v1/files/move", apiError(409, "A conflict occurred."));
+
+    const result = await h.confirmed("grimmory_move_files", { bookIds: [1] });
+
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain("It moves files only when its storage is set as local (DISK_TYPE=LOCAL, the default)");
+  });
+
+  it("stops after a request that times out, and names the books it did not send", async () => {
+    await h.close();
+    h = await createHarness({ longTimeoutMs: 50 });
+    const books = Array.from({ length: 11 }, (_, index) => shelved(index + 1, `Book ${index + 1}.epub`, `Title ${index + 1}`));
+    serve(books);
+    h.fake.on("POST", "/api/v1/files/move", (request) =>
+      new Promise<Response>((_, reject) => request.signal?.addEventListener("abort", () => reject(request.signal!.reason))),
+    );
+
+    const result = await confirmedInMarkdown({ bookIds: books.map((book) => book.id) });
+
+    expect(result.isError).toBe(true);
+    expect(moveRequests()).toHaveLength(1);
+    expect(result.text).toContain("timed out: Grimmory may still be moving their files");
+    expect(result.text).not.toContain("Grimmory did not move");
+    expect(result.text).toContain("Book 11 was not sent; call this tool again for it.");
+  });
+
+  it("moves a book without files into another library", async () => {
+    const book: Book = { ...createBook({ id: 7, isPhysical: true, alternativeFormats: [], supplementaryFiles: [] }), primaryFile: undefined };
+    serve([book]);
+    moveTo([{ ...book, libraryId: 2, libraryPath: { id: 2 } }]);
+
+    const preview = (await h.call("grimmory_move_files", { bookIds: [7], targetLibraryId: 2 })).json<Preview>();
+    const result = await h.confirmed("grimmory_move_files", { bookIds: [7], targetLibraryId: 2 });
+
+    expect(preview.items).toEqual(['book 7 "Pride and Prejudice": it has no files; only its library changes']);
+    expect(result.json<FileMoveReport>().moved).toEqual([{ bookId: 7, title: "Pride and Prejudice", from: '"Reading"', to: '"Workbench"', files: [] }]);
+  });
+
+  it("asks first for a book kept as a folder, whose new paths it cannot tell", async () => {
+    const book = shelved(1, "A Christmas Carol", "A Christmas Carol");
+    book.primaryFile = { ...book.primaryFile, folderBased: true };
+    serve([book]);
+
+    const preview = (await h.call("grimmory_move_files", { bookIds: [1] })).json<Preview>();
+
+    expect(preview.items).toEqual([
+      'book 1 "A Christmas Carol": where its files would go cannot be told: The book is kept as a folder; this server cannot yet tell where Grimmory moves folders.',
+    ]);
+    expect(preview.note).toContain("This server could not check where Grimmory will move the files");
   });
 });

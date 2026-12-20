@@ -1054,6 +1054,22 @@ export const FindPathCollisionsInputSchema = z
   })
   .strict();
 
+export const MoveFilesInputSchema = z
+  .object({
+    response_format: ResponseFormatSchema,
+    bookIds: idArraySchema('bookIds', MAX_IDS_WRITE).describe(`IDs of the books, at most ${MAX_IDS_WRITE}`),
+    targetLibraryId: idSchema('targetLibraryId')
+      .optional()
+      .describe('ID of the library to move the books into; leave it out to keep each book in its library'),
+    targetFolderId: idSchema('targetFolderId')
+      .optional()
+      .describe(
+        "ID of the library folder to move the books into, as grimmory_get_library lists them; leave it out to keep each book in its folder, or, for a book that moves into another library, to take that library's first folder",
+      ),
+    confirm: confirmField,
+  })
+  .strict();
+
 // ---------------------------------------------------------------------------
 // Sidecar files
 // ---------------------------------------------------------------------------

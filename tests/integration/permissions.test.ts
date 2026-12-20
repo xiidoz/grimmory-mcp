@@ -25,11 +25,11 @@ function granted(account: AccountName): Permission[] {
 }
 
 describe("the tool list", () => {
-  it.each(ACCOUNTS)("offers %s the tools that need no permission or one it has", async (account) => {
+  it.each(ACCOUNTS)("offers %s the tools that need no permission or only ones it has", async (account) => {
     const permissions = granted(account);
     const expected = tools.registered.filter((name) => {
-      const needed = tools.permissions.get(name);
-      return needed === undefined || permissions.includes("admin") || permissions.includes(needed);
+      const needed = tools.permissions.get(name) ?? [];
+      return permissions.includes("admin") || needed.every((permission) => permissions.includes(permission));
     });
 
     expect((await as.listTools(account)).sort()).toEqual(expected.sort());

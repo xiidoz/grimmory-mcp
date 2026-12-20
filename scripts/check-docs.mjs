@@ -145,6 +145,8 @@ if (toolsSection) {
 
 // The permissions table: each tool that needs a permission in the row of that permission, and only there.
 const permissionsSection = section('Permissions', true);
+/** "Manage Library", or "Manage Library" and "Move/Organize Files". */
+const permissionNames = (permissions) => permissions.map((permission) => `"${PERMISSION_LABELS[permission]}"`).join(' and ');
 if (permissionsSection) {
   const byLabel = new Map(Object.entries(PERMISSION_LABELS).map(([permission, label]) => [label, permission]));
   const listed = new Map();
@@ -153,26 +155,26 @@ if (permissionsSection) {
     const cells = text.trim().replace(/^\||\|$/g, '').split(/(?<!\\)\|/).map((cell) => cell.trim());
     if (cells.length < 2 || /^-+$/.test(cells[0]) || cells[0] === 'Grimmory permission') continue;
     const where = `${README}:${number}`;
-    const permission = cells[0].startsWith('none') ? null : byLabel.get(cells[0]);
-    if (permission === undefined) {
-      report(where, `"${cells[0]}" is not one of Grimmory's permissions.`);
+    // A row of several permissions, such as "Manage Library and Move/Organize Files", lists the tools that need all.
+    const labels = cells[0].startsWith('none') ? [] : cells[0].split(' and ');
+    const unknown = labels.filter((label) => !byLabel.has(label));
+    if (unknown.length > 0) {
+      report(where, `"${unknown.join('", "')}" is not one of Grimmory's permissions.`);
       continue;
     }
+    const permissions = labels.map((label) => byLabel.get(label)).sort();
     for (const [, name] of cells[1].matchAll(/`([a-z][a-z0-9_]*)`/g)) {
       const tool = fullName(name);
       if (!registered.has(tool)) continue; // reported below
-      listed.set(tool, permission);
-      const needed = tools.permissions.get(tool) ?? null;
-      if (needed !== permission) {
-        report(
-          where,
-          `lists ${name} under "${cells[0]}", but it needs ${needed ? `"${PERMISSION_LABELS[needed]}"` : 'no permission'}.`,
-        );
+      listed.set(tool, permissions);
+      const needed = [...(tools.permissions.get(tool) ?? [])].sort();
+      if (needed.join() !== permissions.join()) {
+        report(where, `lists ${name} under "${cells[0]}", but it needs ${needed.length > 0 ? permissionNames(needed) : 'no permission'}.`);
       }
     }
   }
-  for (const [tool, permission] of tools.permissions) {
-    if (!listed.has(tool)) report(README, `the permissions table lacks ${tool}, which needs "${PERMISSION_LABELS[permission]}".`);
+  for (const [tool, permissions] of tools.permissions) {
+    if (!listed.has(tool)) report(README, `the permissions table lacks ${tool}, which needs ${permissionNames(permissions)}.`);
   }
 }
 

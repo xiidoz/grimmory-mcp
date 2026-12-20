@@ -320,6 +320,8 @@ export interface Book {
   id?: number;
   libraryId?: number;
   libraryName?: string;
+  /** The library folder the book's files are in. */
+  libraryPath?: { id?: number };
   primaryFile?: BookFile;
   /** Never filled by Grimmory; use `metadata.title`. */
   title?: string;

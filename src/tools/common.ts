@@ -35,10 +35,10 @@ export interface ToolConfig<InputArgs extends StandardSchemaWithJSON | undefined
   inputSchema?: InputArgs;
   annotations?: ToolAnnotations;
   /**
-   * The Grimmory permission the tool needs; admins have every permission. Left out when any account may use the
-   * tool. The tool's description gets a sentence that names it.
+   * The Grimmory permission the tool needs, or the permissions it needs all of; admins have every permission. Left
+   * out when any account may use the tool. The tool's description gets a sentence that names them.
    */
-  permission?: Permission;
+  permission?: Permission | readonly Permission[];
 }
 
 /** What the tool modules register their tools with. */
@@ -64,8 +64,8 @@ export interface GatedToolServer extends ToolServer {
   readonly registered: string[];
   /** The registered names that are off: named in GRIMMORY_MCP_DISABLE_TOOLS, or writes under GRIMMORY_MCP_READ_ONLY. */
   readonly disabled: string[];
-  /** The permission each tool needs, by name; the tools any account may use are not in it. */
-  readonly permissions: ReadonlyMap<string, Permission>;
+  /** The permissions each tool needs all of, by name; the tools any account may use are not in it. */
+  readonly permissions: ReadonlyMap<string, readonly Permission[]>;
   /** The registered names that are off because the account lacks their permission. */
   readonly unpermitted: string[];
   /**
@@ -75,9 +75,11 @@ export interface GatedToolServer extends ToolServer {
   applyAccount(account: Account | undefined): void;
 }
 
-/** The sentence a tool's description ends with when the tool needs a permission. */
-export function permissionSentence(permission: Permission): string {
-  return permission === 'admin' ? 'Admins only.' : `Needs the "${PERMISSION_LABELS[permission]}" permission or admin.`;
+/** The sentence a tool's description ends with when the tool needs permissions. */
+export function permissionSentence(permissions: readonly Permission[]): string {
+  if (permissions.includes('admin')) return 'Admins only.';
+  const labels = permissions.map((permission) => `"${PERMISSION_LABELS[permission]}"`);
+  return labels.length === 1 ? `Needs the ${labels[0]} permission or admin.` : `Needs the ${andList(labels)} permissions, or admin.`;
 }
 
 /**
@@ -114,16 +116,17 @@ export function createToolServer(server: McpServer, selection: ToolSelection = {
   const register = server.registerTool.bind(server) as (...args: unknown[]) => RegisteredTool;
   const registered: string[] = [];
   const disabled: string[] = [];
-  const permissions = new Map<string, Permission>();
+  const permissions = new Map<string, readonly Permission[]>();
   const unpermitted: string[] = [];
   const tools = new Map<string, RegisteredTool>();
   const registerTool = ((name: string, config: ToolConfig<StandardSchemaWithJSON | undefined>, callback: unknown) => {
     const { permission, ...rest } = config;
-    const description = permission ? `${rest.description} ${permissionSentence(permission)}` : rest.description;
+    const needed: readonly Permission[] = permission === undefined ? [] : typeof permission === 'string' ? [permission] : permission;
+    const description = needed.length > 0 ? `${rest.description} ${permissionSentence(needed)}` : rest.description;
     const tool = register(name, { ...rest, description }, callback);
     registered.push(name);
     tools.set(name, tool);
-    if (permission) permissions.set(name, permission);
+    if (needed.length > 0) permissions.set(name, needed);
     const changesSomething = config.annotations?.readOnlyHint !== true;
     if (selection.disabled?.has(name) || (selection.readOnly && changesSomething)) {
       tool.disable();
@@ -137,8 +140,8 @@ export function createToolServer(server: McpServer, selection: ToolSelection = {
     unpermitted.length = 0;
     for (const [name, tool] of tools) {
       if (disabled.includes(name)) continue;
-      const permission = permissions.get(name);
-      const permitted = account === undefined || permission === undefined || allows(account, permission);
+      const needed = permissions.get(name) ?? [];
+      const permitted = account === undefined || needed.every((permission) => allows(account, permission));
       if (!permitted) unpermitted.push(name);
       // Set directly, so that the client hears of the change once and not once per tool.
       if (tool.enabled !== permitted) {
@@ -585,20 +588,24 @@ export function fileMoves(before: readonly Book[], after: readonly Book[]): File
   for (const old of before) {
     const now = after.find((book) => book.id === old.id);
     if (old.id === undefined || !now) continue;
-    const nowFiles = bookFiles(now);
-    for (const file of bookFiles(old)) {
-      const match =
-        file.id !== undefined
-          ? nowFiles.find((candidate) => candidate.id === file.id)
-          : file === old.primaryFile
-            ? now.primaryFile
-            : undefined;
-      const from = libraryPath(file);
-      const to = match && libraryPath(match);
-      if (from && to && from !== to) moves.push({ bookId: old.id, from, to });
-    }
+    for (const { from, to } of filePaths(old, now)) if (from !== to) moves.push({ bookId: old.id, from, to });
   }
   return moves;
+}
+
+/**
+ * The paths inside the library folder of each file of a book, as two reads of it give them. Files are matched by their
+ * ID; the book file also by its role, in case Grimmory's answer leaves out the ID. Files without a match are left out.
+ */
+export function filePaths(old: Book, now: Book): { from: string; to: string }[] {
+  const nowFiles = bookFiles(now);
+  return bookFiles(old).flatMap((file) => {
+    const match =
+      file.id !== undefined ? nowFiles.find((candidate) => candidate.id === file.id) : file === old.primaryFile ? now.primaryFile : undefined;
+    const from = libraryPath(file);
+    const to = match && libraryPath(match);
+    return from && to ? [{ from, to }] : [];
+  });
 }
 
 /** Paths that more than one of these books point at, as Grimmory leaves them when a move replaced a file. */

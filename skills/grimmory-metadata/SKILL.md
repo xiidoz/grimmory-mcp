@@ -1,5 +1,5 @@
 ---
-description: ALWAYS use this skill when the user mentions ISBN, book metadata, covers, catalog management, field locking, sidecar files, ComicInfo, bulk edits, or metadata enrichment. Triggers on: ISBN lookup, update book metadata, fetch metadata for many books, review fetched metadata, change a cover, lock fields, export/import sidecars, batch operations, consolidate metadata, preview matches, delete metadata fields.
+description: ALWAYS use this skill when the user mentions ISBN, book metadata, covers, catalog management, field locking, sidecar files, ComicInfo, bulk edits, organizing book files, or metadata enrichment. Triggers on: ISBN lookup, update book metadata, fetch metadata for many books, review fetched metadata, change a cover, lock fields, export/import sidecars, batch operations, consolidate metadata, preview matches, delete metadata fields, move or rename book files.
 ---
 
 # Grimmory Metadata Management
@@ -93,6 +93,13 @@ While Grimmory's setting "Auto-Move Files on Metadata Update" is on, grimmory_up
   - Needs Bulk Regenerate Cover; Grimmory works in the background and skips locked covers
   - With more than 10 books, or a library, answers with a preview first: show it to the user and send the token only once they agree
 
+- **grimmory_move_files** - Move the files of up to 50 books to their library's naming pattern now, as Grimmory's Organize Files does, or into another library or library folder (`targetLibraryId`, `targetFolderId`; grimmory_get_library lists the folders)
+  - Needs Manage Library and Move/Organize Files
+  - Grimmory moves the files whatever "Auto-Move Files on Metadata Update" says; without a target, each book stays in its folder
+  - Always answers with a preview first: show the user where each file would go, with its note, and send the token only once they agree
+  - Refuses a move onto another book's file; pass the refusal on with the paths it names
+  - Afterwards lists the files that moved and the books Grimmory did not move; tell the user both
+
 - **grimmory_start_metadata_fetch** - Ask the metadata providers about up to 500 books of one library, or a whole library, in the background
   - Needs Access Task Manager; more than one book, or a library, also Bulk Auto Fetch Metadata, and Bulk Custom Fetch Metadata when the library's fetch settings apply results without review
   - Always asks for review, so it changes no book: the results wait as proposals
@@ -162,6 +169,12 @@ Which fields can I lock?
 Get the sidecar file for book 202
 Export sidecars for all books in library 1
 Import the sidecar file of book 303
+```
+
+**Organizing files:**
+```
+Move the files of books 12 and 15 to the naming pattern of their library
+Move book 40 into library 3
 ```
 
 **Bulk Operations:**

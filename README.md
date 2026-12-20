@@ -1,6 +1,6 @@
 # Grimmory MCP Server
 
-A [Model Context Protocol (MCP)](https://modelcontextprotocol.io) server for [Grimmory](https://github.com/grimmory-tools/grimmory), the self-hosted book library. It lets AI assistants such as Claude read and manage a Grimmory library through 55 tools.
+A [Model Context Protocol (MCP)](https://modelcontextprotocol.io) server for [Grimmory](https://github.com/grimmory-tools/grimmory), the self-hosted book library. It lets AI assistants such as Claude read and manage a Grimmory library through 56 tools.
 
 This is a fork of [bannert1337/grimmory-mcp](https://github.com/bannert1337/grimmory-mcp), the original server by bannert1337, repaired and checked against Grimmory v3.6.0. Install it from this fork until the changes are available upstream.
 
@@ -8,7 +8,7 @@ Tested with **Grimmory v3.6.0**.
 
 ## Features
 
-- **55 tools** for books, libraries, shelves, authors, reading status, notes, reviews, metadata, file moves, sidecar files and statistics
+- **56 tools** for books, libraries, shelves, authors, reading status, notes, reviews, metadata, file moves, sidecar files and statistics
 - **Write tools are marked as such**, so clients that honour MCP tool annotations can ask before each change. Turn them all off with one setting, or single tools by name
 - **Signs in with a session you store once in a terminal**, so that no password sits in the client's configuration, or with username and password, or through the proxy in front of Grimmory. Renews the session on its own. Starts even when the sign-in fails, and says why in every tool's answer
 - **JSON or Markdown** output, kept within a size limit
@@ -239,7 +239,8 @@ At start, the server logs on stderr how many tools it turned off, and which name
 
 | Tool | Description |
 |---|---|
-| `grimmory_list_books` | List books, with paging, sorting, a library filter and a text search |
+| `grimmory_list_books` | List books, with paging, sorting, a library filter, a text search and facets such as authors, genres, series or read status; optionally each series as one item |
+| `grimmory_list_facets` | The facets of the book list, or one facet's values with their numbers of books, for the same selection |
 | `grimmory_get_book` | One book in full, with its description |
 
 ### Libraries

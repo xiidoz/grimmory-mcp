@@ -88,6 +88,57 @@ export const BOOK_SORT_KEYS = [
 // `random` is left out on purpose: Grimmory picks a new seed per request, so
 // page-based paging would repeat and skip books.
 
+/** service/browse/BookFacetRegistry.java: the facets of the book list. */
+export const BOOK_FACET_KEYS = [
+  'author',
+  'genre',
+  'tag',
+  'mood',
+  'series',
+  'publisher',
+  'language',
+  'narrator',
+  'file_type',
+  'content_rating',
+  'amazon_rating',
+  'goodreads_rating',
+  'hardcover_rating',
+  'ranobedb_rating',
+  'lubimyczytac_rating',
+  'audible_rating',
+  'applebooks_rating',
+  'age_rating',
+  'page_count',
+  'match_score',
+  'published_year',
+  'library',
+  'shelf',
+  'shelf_status',
+  'read_status',
+  'personal_rating',
+  'file_size',
+  'comic_character',
+  'comic_team',
+  'comic_location',
+  'comic_creator',
+] as const;
+
+/** The facets whose values Grimmory searches and pages: those defined with names(). */
+export const SEARCHABLE_FACET_KEYS = [
+  'author',
+  'genre',
+  'tag',
+  'mood',
+  'series',
+  'publisher',
+  'language',
+  'narrator',
+  'comic_character',
+  'comic_team',
+  'comic_location',
+  'comic_creator',
+] as const satisfies readonly (typeof BOOK_FACET_KEYS)[number][];
+
 /** service/browse/AuthorSortRegistry.java, without `id`. */
 export const AUTHOR_SORT_KEYS = [
   'name',

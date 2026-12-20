@@ -42,6 +42,8 @@ export const MAX_IDS_WRITE = 50;
 export const MAX_IDS_EXTERNAL_WRITE = 25;
 /** Loops the MCP server runs itself, one request per item */
 export const MAX_ITEMS_LOOP = 10;
+/** Facets of one book search */
+export const MAX_FACETS = 20;
 
 /** Writes to more books or authors than this answer first with a preview and a token; see src/confirmation.ts. */
 export const CONFIRM_ABOVE = 10;

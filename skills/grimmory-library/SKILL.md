@@ -29,9 +29,16 @@ description: Use for interacting with Grimmory book libraries. Trigger on: libra
 ### Book Discovery
 - **grimmory_list_books** - List books with filtering
   - Filter by libraryId, search by keyword
+  - Select by facets, each "key:value": "author:Jane Austen", "genre:Fantasy", "read_status:READ", "page_count:100..300". Of several values of one key a book needs one, of different keys all; "+genre:Fantasy" requires a value as well, "-read_status:READ" leaves out the books with it
+  - collapseSeries: true lists each series as one item, its book with the lowest number, with the IDs of the series' books
   - Pagination (max 100 items per page)
   - Sorting by various fields
   - Returns a short summary per book with its ID
+- **grimmory_list_facets** - The facets of the book list and their values
+  - Takes the same libraryId, search and facets as grimmory_list_books
+  - Without facet: which facets the books have values for
+  - With facet: its values with their numbers of books, such as every genre, author, series or read status; valueSearch finds values of the name facets by text
+  - The values of library and shelf are IDs; read_status and personal_rating are the account's own
 - **grimmory_get_book** - Get book details
   - Requires bookId
   - Returns: metadata (title, subtitle, description, authors, series, genres, tags and more), files, reading status, progress, personal rating (1-10) and shelves
@@ -50,6 +57,8 @@ description: Use for interacting with Grimmory book libraries. Trigger on: libra
 "Search for books by Isaac Asimov"
 "List all books in the Science Fiction library"
 "Show me books I've added recently"
+"Which unread fantasy books do I have?"
+"Which genres do I have the most books in?"
 ```
 
 ### Book Details
@@ -69,7 +78,7 @@ Use markdown for conversational responses.
 
 ## Pagination Best Practices
 
-- Paged tools: grimmory_list_books and grimmory_get_shelf_books. grimmory_list_libraries and grimmory_list_shelves return everything at once
+- Paged tools: grimmory_list_books and grimmory_get_shelf_books, and grimmory_list_facets for the values of the name facets such as author or genre. grimmory_list_libraries and grimmory_list_shelves return everything at once
 - Default page size: 20, max: 100
 - Page numbers start at 0
 - Check if more results exist: `hasNext` in JSON, the page line in markdown

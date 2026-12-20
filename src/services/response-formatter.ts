@@ -17,6 +17,8 @@ import type {
   BookReview,
   BrowsePage,
   Distribution,
+  FacetGroupsResponse,
+  FacetLink,
   Library,
   NotebookEntry,
   PagedModel,
@@ -49,6 +51,8 @@ export interface PageInfo {
   size: number;
   totalElements: number;
   totalPages: number;
+  /** With each series listed as one item: the number of books that the items of all pages hold. */
+  totalBooks?: number;
 }
 
 interface ListOptions<T> {
@@ -147,8 +151,38 @@ function lines(...entries: Array<string | undefined | false>): string {
   return entries.filter((entry): entry is string => typeof entry === 'string').join('\n');
 }
 
-function pageInfoFrom(page: { number: number; size: number; totalElements: number; totalPages: number }): PageInfo {
-  return { number: page.number, size: page.size, totalElements: page.totalElements, totalPages: page.totalPages };
+function pageInfoFrom(page: BrowsePage<unknown>['page']): PageInfo {
+  return {
+    number: page.number,
+    size: page.size,
+    totalElements: page.totalElements,
+    totalPages: page.totalPages,
+    ...(page.totalMembers === undefined ? {} : { totalBooks: page.totalMembers }),
+  };
+}
+
+function books(n: number): string {
+  return `${n} book${n === 1 ? '' : 's'}`;
+}
+
+function relations(link: { rel: string | string[] }): string[] {
+  return Array.isArray(link.rel) ? link.rel : [link.rel];
+}
+
+/** One value of a facet, as grimmory_list_facets gives it. */
+export interface FacetValue {
+  value: string;
+  books: number;
+  /** The request selected the value. */
+  selected?: true;
+}
+
+function facetValue(link: FacetLink): FacetValue {
+  return {
+    value: link.value ?? '',
+    books: link.properties?.numberOfItems ?? 0,
+    ...(relations(link).includes('self') ? { selected: true as const } : {}),
+  };
 }
 
 /** Compact view of a book for lists. `get_book` returns the full record. */
@@ -298,13 +332,81 @@ export class ResponseFormatter {
   }
 
   formatBookPage(page: BrowsePage<Book>, format: ResponseFormat, title = 'Books', note?: string): FormattedResponse {
+    const { totalElements, totalMembers } = page.page;
+    const collapsed =
+      totalMembers === undefined ? undefined : `Each series is one item: ${totalElements} items hold ${books(totalMembers)}.`;
+    const notes = [collapsed, note].filter(Boolean).join('\n\n');
     return this.list(page.content ?? [], format, {
       title,
       page: pageInfoFrom(page.page),
       json: summariseBook,
       markdown: (book) => this.bookLine(book),
       empty: 'No books found.',
-      ...(note ? { note } : {}),
+      ...(notes ? { note: notes } : {}),
+    });
+  }
+
+  // -- facets -----------------------------------------------------------------
+
+  /** The facets of the book list, each with whether any of the books has a value for it. */
+  formatFacets(response: FacetGroupsResponse, format: ResponseFormat, selection?: string): FormattedResponse {
+    const facets = (response.facets ?? [])
+      .filter((group) => group.metadata.rel === 'facet')
+      .map((group) => ({ key: group.metadata.key, title: group.metadata.title, hasValues: group.metadata.hasItems === true }));
+    return this.format({ facets, ...(selection ? { selection } : {}) }, format, {
+      markdown: () => {
+        const withValues = facets.filter((facet) => facet.hasValues);
+        const without = facets.filter((facet) => !facet.hasValues).map((facet) => facet.key);
+        return lines(
+          '# Facets',
+          '',
+          selection && `${selection}\n`,
+          withValues.length > 0 ? 'The books have values for these facets:' : 'The books have no value for any facet.',
+          ...withValues.map((facet) => `- ${facet.key}: ${facet.title}`),
+          withValues.length > 0 && without.length > 0 && `\nNo value for: ${without.join(', ')}`,
+        );
+      },
+    });
+  }
+
+  /**
+   * The values of one facet with their numbers of books, and for a number facet its lowest and highest value. `page`
+   * is given for the facets that Grimmory pages.
+   */
+  formatFacetValues(
+    response: FacetGroupsResponse,
+    key: string,
+    format: ResponseFormat,
+    options: { page?: { number: number; size: number }; selection?: string } = {},
+  ): FormattedResponse {
+    const group = (response.facets ?? []).find((candidate) => candidate.metadata.key === key);
+    const links = group?.links ?? [];
+    const values = links.filter((link) => !link.templated && link.value !== undefined).map(facetValue);
+    const bounds = links.find((link) => link.templated)?.properties;
+    const range = bounds?.min === undefined ? undefined : { min: bounds.min, max: bounds.max };
+    const page = options.page && {
+      ...options.page,
+      hasNext: (response.links ?? []).some((link) => relations(link).includes('next')),
+    };
+    const notes = [
+      page && `Page ${page.number + 1}${page.hasNext ? ` · next page: ${page.number + 1}` : ''}`,
+      range && `Values from ${range.min} to ${range.max}`,
+      options.selection,
+    ].filter(Boolean);
+    return this.list(values, format, {
+      title: `${group?.metadata.title ?? key} (${key})`,
+      markdown: (value) => `- ${value.value}: ${books(value.books)}${value.selected ? ' (selected)' : ''}`,
+      empty: range
+        ? `Select a range of values, such as "${key}:${range.min}..${range.max}".`
+        : 'No book has a value for this facet.',
+      fields: {
+        facet: key,
+        ...(range ? { range } : {}),
+        ...(page ? { page } : {}),
+        ...(options.selection ? { selection: options.selection } : {}),
+      },
+      // The JSON form has these facts as fields.
+      ...(format === 'markdown' && notes.length > 0 ? { note: notes.join('\n\n') } : {}),
     });
   }
 
@@ -567,6 +669,8 @@ export class ResponseFormatter {
     if (book.personalRating != null) facts.push(`${book.personalRating}/10`);
     const progress = bookProgress(book);
     if (progress != null && progress > 0) facts.push(`${progress}%`);
+    const members = book.seriesBookIds ?? [];
+    if (members.length > 1) facts.push(`stands for ${books(members.length)}: IDs ${members.join(', ')}`);
     return `${parts.join(' ')} (${facts.join(' · ')})`;
   }
 

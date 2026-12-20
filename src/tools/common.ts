@@ -340,11 +340,12 @@ export function confirmation(
 }
 
 /**
- * The facet parameter of Grimmory's book list for one facet, such as "author:Austen, Jane". Spring splits a lone list
- * parameter at its commas, so the facet is sent twice.
+ * The facet parameter of Grimmory's book list, such as ["author:Austen, Jane"]. Spring splits a lone list parameter at
+ * its commas, so a single facet is sent twice.
  */
-export function facetParam(facet: string): string[] {
-  return [facet, facet];
+export function facetParam(facets: readonly string[]): string[] | undefined {
+  if (facets.length === 0) return undefined;
+  return facets.length === 1 ? [facets[0]!, facets[0]!] : [...facets];
 }
 
 /**
@@ -354,7 +355,7 @@ export function facetParam(facet: string): string[] {
 export async function countBooks(client: GrimmoryClient, signal: AbortSignal, facet?: string): Promise<number | undefined> {
   const page = await client.get<BrowsePage<Book>>(
     'books/page',
-    { page: 0, size: 1, facet: facet === undefined ? undefined : facetParam(facet) },
+    { page: 0, size: 1, facet: facetParam(facet === undefined ? [] : [facet]) },
     { signal },
   );
   return page.success ? page.data?.page?.totalElements : undefined;

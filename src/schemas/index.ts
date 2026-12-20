@@ -11,6 +11,7 @@
 import { z } from 'zod';
 import {
   DEFAULT_PAGE_SIZE,
+  MAX_FACETS,
   MAX_IDS_EXTERNAL_WRITE,
   MAX_IDS_WRITE,
   MAX_ITEMS_LOOP,
@@ -18,6 +19,7 @@ import {
 } from '../constants.js';
 import {
   AUTHOR_SORT_KEYS,
+  BOOK_FACET_KEYS,
   BOOK_SORT_KEYS,
   CLEAR_FLAGS,
   LOCK_FIELD_ALIASES,
@@ -26,6 +28,7 @@ import {
   METADATA_PROVIDERS,
   NOTEBOOK_ENTRY_TYPES,
   READ_STATUSES,
+  SEARCHABLE_FACET_KEYS,
   SPLIT_METADATA_TYPES,
 } from '../enums.js';
 import { PATTERN_FIELDS } from '../naming-pattern.js';
@@ -150,6 +153,39 @@ const isbnField = z
 // Books
 // ---------------------------------------------------------------------------
 
+const FACET_EXAMPLES = 'such as "author:Jane Austen", "+genre:Fantasy" or "-read_status:READ"';
+
+/** One facet of Grimmory's book list: key:value, with + in front to require the value or - to exclude it. */
+const facetEntry = z
+  .string(typeError(`Each facet must be text ${FACET_EXAMPLES}`))
+  .trim()
+  .max(300, { error: 'Each facet must be at most 300 characters' })
+  .refine((value) => /^[+-]?[a-z_]+:\S/.test(value), {
+    error: `Each facet must be "key:value", ${FACET_EXAMPLES}`,
+    abort: true,
+  })
+  .refine((value) => (BOOK_FACET_KEYS as readonly string[]).includes(value.slice(0, value.indexOf(':')).replace(/^[+-]/, '')), {
+    error: `A facet's key must be one of: ${BOOK_FACET_KEYS.join(', ')}`,
+  });
+
+const facetsField = z
+  .array(facetEntry, typeError(`facets must be a list ${FACET_EXAMPLES.replace('such as ', 'such as [')}]`))
+  .max(MAX_FACETS, { error: `facets takes at most ${MAX_FACETS} facets` })
+  .optional()
+  .describe(
+    'Facets the books must match, each "key:value". Of several values of one key a book needs one, of different keys ' +
+      'all; "+key:value" requires the value as well, "-key:value" leaves out the books that have it. Number facets ' +
+      '(page_count, published_year, file_size in KB, match_score and the ratings) take a number or a range such as ' +
+      '"100..300", "100..*" or "100..<300". grimmory_list_facets names the facets and their values.',
+  );
+
+/** The selection of books that both the book list and its facets take. */
+const bookSelection = {
+  libraryId: idSchema('libraryId').optional().describe('Only books of this library'),
+  search: searchField('titles, authors, series and other book fields'),
+  facets: facetsField,
+};
+
 export const ListBooksInputSchema = z
   .object({
     response_format: ResponseFormatSchema,
@@ -160,10 +196,37 @@ export const ListBooksInputSchema = z
       .default('title')
       .describe('Sort key (default "title")'),
     dir: directionField,
-    libraryId: idSchema('libraryId').optional().describe('Only books of this library'),
-    search: searchField('titles, authors, series and other book fields'),
+    ...bookSelection,
+    collapseSeries: z
+      .boolean(typeError('collapseSeries must be true or false'))
+      .default(false)
+      .describe("true lists each series as one item: its book with the lowest number, with the IDs of the series' books that match"),
   })
   .strict();
+
+export const ListFacetsInputSchema = z
+  .object({
+    response_format: ResponseFormatSchema,
+    facet: z
+      .enum(BOOK_FACET_KEYS, enumMessage('facet', BOOK_FACET_KEYS))
+      .optional()
+      .describe('The facet whose values to list, such as "author", "series" or "read_status"; leave it out to list the facets'),
+    valueSearch: z
+      .string(typeError('valueSearch must be text'))
+      .trim()
+      .min(1, { error: 'valueSearch must not be empty; leave it out to list all values' })
+      .max(200, { error: 'valueSearch must be at most 200 characters' })
+      .optional()
+      .describe(`Text the values must contain, in any case; only for the facets ${SEARCHABLE_FACET_KEYS.join(', ')}`),
+    page: pageField.describe(`Page of the values, starting at 0; the facets ${SEARCHABLE_FACET_KEYS.join(', ')} come in pages, the others whole`),
+    size: sizeField.default(MAX_PAGE_SIZE).describe(`Values per page, 1 to ${MAX_PAGE_SIZE} (default ${MAX_PAGE_SIZE})`),
+    ...bookSelection,
+  })
+  .strict()
+  .refine((args) => args.valueSearch === undefined || (args.facet !== undefined && (SEARCHABLE_FACET_KEYS as readonly string[]).includes(args.facet)), {
+    error: `valueSearch works only with the facets ${SEARCHABLE_FACET_KEYS.join(', ')}`,
+    path: ['valueSearch'],
+  });
 
 export const GetBookInputSchema = z
   .object({

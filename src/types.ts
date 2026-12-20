@@ -534,13 +534,22 @@ export interface Distribution {
  * model/dto/settings/AppSettings.java. GET /settings returns secrets to
  * admins, so its response is never passed on to the model.
  */
+/** Whether Grimmory writes metadata and covers into the files of one format, and up to which size. */
+export interface FormatWriteSettings {
+  enabled?: boolean;
+  maxFileSizeInMb?: number;
+}
+
 export interface AppSettingsSubset {
   /** The default naming pattern, for libraries without one of their own. */
   uploadPattern?: string | null;
   metadataPersistenceSettings?: {
     moveFilesToLibraryPattern?: boolean;
     saveToOriginalFile?: {
-      cbx?: { enabled?: boolean } | null;
+      epub?: FormatWriteSettings | null;
+      pdf?: FormatWriteSettings | null;
+      cbx?: FormatWriteSettings | null;
+      audiobook?: FormatWriteSettings | null;
     } | null;
     sidecarSettings?: {
       enabled?: boolean;

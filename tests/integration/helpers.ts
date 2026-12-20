@@ -122,12 +122,25 @@ async function request(method: string, path: string, token: string | undefined, 
 
 let adminToken: Promise<string> | undefined;
 
-/** Calls Grimmory's API as the admin, for what a test sets up that no tool does, such as a setting. */
-export async function asAdmin<T>(method: string, path: string, body?: unknown): Promise<T> {
+function signInAsAdmin(): Promise<string> {
   adminToken ??= request("POST", "auth/login", undefined, readSeed().accounts.admin).then(
     (answer) => (answer as { accessToken: string }).accessToken,
   );
-  return (await request(method, path, await adminToken, body)) as T;
+  return adminToken;
+}
+
+/** Calls Grimmory's API as the admin, for what a test sets up that no tool does, such as a setting. */
+export async function asAdmin<T>(method: string, path: string, body?: unknown): Promise<T> {
+  return (await request(method, path, await signInAsAdmin(), body)) as T;
+}
+
+/** Downloads a file from Grimmory's API as the admin, such as a book's cover image. */
+export async function downloadAsAdmin(path: string): Promise<Buffer> {
+  const response = await fetch(`${readSeed().url}/api/v1/${path}`, {
+    headers: { Authorization: `Bearer ${await signInAsAdmin()}` },
+  });
+  if (!response.ok) throw new Error(`GET /api/v1/${path}: HTTP ${response.status}`);
+  return Buffer.from(await response.arrayBuffer());
 }
 
 /**

@@ -9,6 +9,7 @@ import { registerAuthorTools } from './tools/authors.js';
 import { registerBookTools } from './tools/books.js';
 import { createToolServer, type GatedToolServer, type ToolSelection } from './tools/common.js';
 import { registerFileTools } from './tools/files.js';
+import { registerCoverTools } from './tools/covers.js';
 import { registerLibraryTools } from './tools/libraries.js';
 import { registerMetadataTools } from './tools/metadata.js';
 import { registerNotesTools } from './tools/notes.js';
@@ -53,6 +54,7 @@ export function createGrimmoryServer(
   registerReviewTools(tools, client, formatter);
   registerMetadataTools(tools, client, formatter);
   registerFileTools(tools, client, formatter);
+  registerCoverTools(tools, client, formatter);
   registerStatsTools(tools, client, formatter);
   registerSidecarTools(tools, client, formatter);
   registerSignInTools(tools, client, formatter);

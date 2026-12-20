@@ -49,7 +49,7 @@ describe("turning tools off", () => {
 
     const names = (await listTools(h)).map((tool) => tool.name);
 
-    expect(names).toHaveLength(60);
+    expect(names).toHaveLength(62);
     expect(names).toContain("grimmory_delete_authors");
     expect(names).toContain("grimmory_update_book_metadata");
   });
@@ -67,7 +67,7 @@ describe("turning tools off", () => {
 
     const names = (await listTools(h)).map((tool) => tool.name);
 
-    expect(names).toHaveLength(58);
+    expect(names).toHaveLength(60);
     expect(names).not.toContain("grimmory_delete_authors");
     expect(names).not.toContain("grimmory_list_books");
     expect(names).toContain("grimmory_update_rating");
@@ -103,7 +103,7 @@ describe("annotations", () => {
     h = await createHarness();
     const tools = await listTools(h);
 
-    expect(tools).toHaveLength(60);
+    expect(tools).toHaveLength(62);
     expect(tools.filter((t) => t.annotations?.readOnlyHint === true).map((t) => t.name).sort()).toEqual([...READ_ONLY].sort());
     for (const tool of tools.filter((t) => !READ_ONLY.includes(t.name))) {
       expect(tool.annotations?.readOnlyHint, tool.name).toBe(false);

@@ -83,7 +83,7 @@ const LIBRARY_EXPORTS = [
   'parseReadOnly',
   'DISABLE_TOOLS_ENV',
   'READ_ONLY_ENV',
-  'TESTED_GRIMMORY_VERSION',
+  'TESTED_GRIMMORY_VERSIONS',
 ];
 
 // ---------------------------------------------------------------------------

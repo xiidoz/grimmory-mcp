@@ -503,7 +503,7 @@ export function pathRefusal(formatter: ResponseFormatter, check: PathCheck): For
   return formatter.formatError(
     [
       'Refused: with "Auto-Move Files on Metadata Update" on, Grimmory would move files onto those of other books, ' +
-        'and Grimmory v3.6.0 replaces a file already at a new path, so a book would lose its file. Nothing was changed.',
+        'and Grimmory replaces a file already at a new path, so a book would lose its file. Nothing was changed.',
       ...collisionLines(exact).map((line) => `- ${line}`),
       'Give the books metadata that leads to different paths; grimmory_preview_file_moves shows where the files would go.',
     ].join('\n'),
@@ -516,14 +516,14 @@ export function pathRiskNote(check: PathCheck): string | undefined {
   if (check.kind === 'unchecked') {
     return (
       `This server could not check where Grimmory will move the files: ${check.reason}. With "Auto-Move Files on ` +
-      'Metadata Update" on, Grimmory v3.6.0 replaces any file already at a new path.'
+      'Metadata Update" on, Grimmory replaces any file already at a new path.'
     );
   }
   return [
     'These new paths differ from other files only in case or accent encoding. Whether they are one file depends on ' +
       'the storage, which this server cannot see: Linux file systems such as ext4, Btrfs, XFS and ZFS keep them ' +
       "apart; NTFS, exFAT, FAT, macOS's default APFS, TrueNAS datasets made with the SMB preset and many SMB shares " +
-      'treat them as one, and there Grimmory v3.6.0 would replace the other file.',
+      'treat them as one, and there Grimmory would replace the other file.',
     ...collisionLines(check.collisions).map((line) => `- ${line}`),
   ].join('\n');
 }

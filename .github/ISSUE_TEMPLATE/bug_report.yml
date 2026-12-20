@@ -33,7 +33,7 @@ body:
     id: grimmory
     attributes:
       label: Grimmory version
-      placeholder: v3.6.0
+      placeholder: v3.7.0
   - type: input
     id: client
     attributes:

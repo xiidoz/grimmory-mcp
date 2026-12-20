@@ -1,5 +1,5 @@
 // ============================================================================
-// Grimmory MCP Server — Value lists taken from Grimmory v3.6.0
+// Grimmory MCP Server — Value lists taken from Grimmory v3.6.0 and v3.7.0
 // ============================================================================
 //
 // Each list names the Grimmory source it was read from, so it can be checked
@@ -74,6 +74,8 @@ export const BOOK_SORT_KEYS = [
   'audibleReviewCount',
   'applebooksRating',
   'applebooksReviewCount',
+  'doubanRating',
+  'doubanReviewCount',
   'narrator',
   'pageCount',
   'language',
@@ -87,6 +89,15 @@ export const BOOK_SORT_KEYS = [
 ] as const;
 // `random` is left out on purpose: Grimmory picks a new seed per request, so
 // page-based paging would repeat and skip books.
+
+/**
+ * The facets and sort keys of the book list that Grimmory has only since v3.7.0. v3.6.0 refuses them as unknown, and
+ * the tools pass its answer on.
+ */
+export const SINCE_GRIMMORY_3_7 = {
+  facets: ['douban_rating'],
+  sorts: ['doubanRating', 'doubanReviewCount'],
+} as const;
 
 /** service/browse/BookFacetRegistry.java: the facets of the book list. */
 export const BOOK_FACET_KEYS = [
@@ -107,6 +118,7 @@ export const BOOK_FACET_KEYS = [
   'lubimyczytac_rating',
   'audible_rating',
   'applebooks_rating',
+  'douban_rating',
   'age_rating',
   'page_count',
   'match_score',

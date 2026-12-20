@@ -86,7 +86,7 @@ export function registerFileTools(server: ToolServer, client: GrimmoryClient, fo
       description:
         'Go through the books of a library, or of every library this account can see, and list the paths that ' +
         'files of several books point at now, and the paths they would meet at after their next metadata change ' +
-        'with "Auto-Move Files on Metadata Update" on, where Grimmory v3.6.0 would replace one book\'s file with ' +
+        'with "Auto-Move Files on Metadata Update" on, where Grimmory would replace one book\'s file with ' +
         "another's. For each it names the naming pattern's values the books have in common, so that they can be " +
         'told apart, for example by year or edition. Paths that differ only in case or accent encoding are marked: ' +
         'many file systems and shares treat them as one. Books kept as a folder, and patterns with parts this ' +

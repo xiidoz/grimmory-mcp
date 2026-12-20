@@ -1,5 +1,5 @@
 // ============================================================================
-// Grimmory MCP Server — Response and request shapes of Grimmory v3.6.0
+// Grimmory MCP Server — Response and request shapes of Grimmory v3.6.0 and v3.7.0
 // Source: https://github.com/grimmory-tools/grimmory
 // ============================================================================
 //

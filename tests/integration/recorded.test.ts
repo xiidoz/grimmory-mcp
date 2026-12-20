@@ -10,12 +10,15 @@
 // `npm run test:integration -- -u` writes this run's exchanges into the recordings instead. To record a new one,
 // add a file with only account, method and path, and run with -u; add sortBy if Grimmory sends the list it answers,
 // or a list in each of its items, in no fixed order. Each run also writes what it recorded to integration/.run/recorded/.
+//
+// The recordings are answers of the Grimmory version integration/compose.yaml pins. Against an older version that the
+// server is still tested with, Grimmory answers what it answered then, so the comparison is left out.
 
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { RECORDINGS, type Recording } from "../helpers/recorded.js";
-import { readSeed, type AccountName } from "./helpers.js";
+import { olderTestedGrimmory, readSeed, type AccountName } from "./helpers.js";
 import type { Exchange } from "./record.js";
 
 const ID_FIELD = /^(id|ids)$|Ids?$/;
@@ -137,7 +140,7 @@ const exchanges = () =>
     .map((line) => JSON.parse(line) as Exchange)
     .sort((a, b) => a.seq - b.seq);
 
-describe("the recordings", () => {
+describe.skipIf(olderTestedGrimmory())("the recordings", () => {
   const files = readdirSync(RECORDINGS).filter((file) => file.endsWith(".json")).sort();
 
   it.each(files)("match what Grimmory answered: %s", async (file) => {

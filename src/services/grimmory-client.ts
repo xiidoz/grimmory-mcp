@@ -9,7 +9,7 @@ import {
   DEFAULT_TIMEOUT_MS,
   MAX_TIMEOUT_MS,
   SIGN_IN_RETRY_MS,
-  TESTED_GRIMMORY_VERSION,
+  TESTED_GRIMMORY,
 } from '../constants.js';
 import { readFileSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
@@ -1185,7 +1185,7 @@ export class GrimmoryClient {
         const message =
           `Grimmory answered ${method} ${path} with its web page instead of data: ` +
           `this route most likely does not exist on this Grimmory version ` +
-          `(this server is tested with Grimmory v${TESTED_GRIMMORY_VERSION}).`;
+          `(this server is tested with Grimmory ${TESTED_GRIMMORY}).`;
         logError(message);
         return { success: false, error: message, isError: true, kind: 'html', status: response.status };
       }
@@ -1264,7 +1264,7 @@ export class GrimmoryClient {
           success: false,
           error:
             `Grimmory answered GET ${path} with its web page instead of a file: this route most likely does not ` +
-            `exist on this Grimmory version (this server is tested with Grimmory v${TESTED_GRIMMORY_VERSION}).`,
+            `exist on this Grimmory version (this server is tested with Grimmory ${TESTED_GRIMMORY}).`,
           isError: true,
           kind: 'html',
           status: response.status,
@@ -1339,7 +1339,7 @@ export class GrimmoryClient {
         return {
           success: false,
           error: html
-            ? `Grimmory answered ${method} ${path} with its web page instead of an event stream: this route most likely does not exist on this Grimmory version (tested with v${TESTED_GRIMMORY_VERSION}).`
+            ? `Grimmory answered ${method} ${path} with its web page instead of an event stream: this route most likely does not exist on this Grimmory version (this server is tested with Grimmory ${TESTED_GRIMMORY}).`
             : `Grimmory answered ${method} ${path} with "${contentType || 'no content type'}" instead of an event stream.`,
           isError: true,
           kind: html ? 'html' : 'parse',

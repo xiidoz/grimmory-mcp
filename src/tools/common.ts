@@ -259,9 +259,14 @@ const confirmSteps = (the: string) =>
 /** The description sentence of a tool that always answers its first call with a preview. */
 export const CONFIRM_NOTE = confirmSteps('The');
 
+/** The description sentence of a tool that answers with a preview in some cases: "With …" or "When …". */
+export function confirmWhenNote(when: string): string {
+  return `${when}, ${confirmSteps('the')}`;
+}
+
 /** The description sentence of a tool that answers with a preview when it would change more than CONFIRM_ABOVE items. */
 export function confirmAboveNote(items: string): string {
-  return `With more than ${CONFIRM_ABOVE} ${items}, ${confirmSteps('the')}`;
+  return confirmWhenNote(`With more than ${CONFIRM_ABOVE} ${items}`);
 }
 
 /** A preview's note while Grimmory's "Auto-Move Files on Metadata Update" is on. */
@@ -447,6 +452,8 @@ export type FileSettingsCheck =
       ok: true;
       /** "Auto-Move Files on Metadata Update": on, off, or undefined when Grimmory's answer does not say. */
       autoMove: boolean | undefined;
+      /** The default naming pattern, for libraries without one of their own. */
+      uploadPattern: string | null | undefined;
     };
 
 /**
@@ -479,9 +486,10 @@ export async function checkFileSettings(
   const settings = result.data?.metadataPersistenceSettings;
   const move = settings?.moveFilesToLibraryPattern;
   const autoMove = typeof move === 'boolean' ? move : undefined;
+  const uploadPattern = result.data?.uploadPattern;
 
   // Grimmory treats a missing setting as off.
-  if (settings?.saveToOriginalFile?.cbx?.enabled !== true) return { ok: true, autoMove };
+  if (settings?.saveToOriginalFile?.cbx?.enabled !== true) return { ok: true, autoMove, uploadPattern };
   if (books === 'any') {
     return {
       ok: false,
@@ -493,7 +501,7 @@ export async function checkFileSettings(
     };
   }
   const comics = books.filter(convertsToCbz);
-  if (comics.length === 0) return { ok: true, autoMove };
+  if (comics.length === 0) return { ok: true, autoMove, uploadPattern };
   const which = comics.map((book) => `book ${book.id}`).join(', ');
   return {
     ok: false,

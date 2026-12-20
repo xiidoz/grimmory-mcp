@@ -164,6 +164,8 @@ describe("sidecar writes", () => {
     const after = { ...before, primaryFile: { ...before.primaryFile, fileSubPath: "Jane Austen/Pride and Prejudice" } };
     let reads = 0;
     h.fake.on("GET", "/api/v1/books/1", () => json(++reads === 1 ? before : after));
+    h.fake.on("GET", "/api/v1/books/1/sidecar", { version: "1.0", metadata: { title: "Pride and Prejudice" } });
+    h.fake.on("GET", "/api/v1/libraries", [createLibrary()]);
     h.fake.on("POST", "/api/v1/books/1/sidecar/import", { message: "Imported" });
 
     const result = await h.call("grimmory_import_sidecar", { bookId: 1 });

@@ -5,9 +5,10 @@
 import type { GrimmoryClient } from '../services/grimmory-client.js';
 import { bookTitle, type FilePreview, type ResponseFormatter } from '../services/response-formatter.js';
 import { PreviewFileMovesInputSchema } from '../schemas/index.js';
-import { changedMetadata, effectivePattern, pathsInCommon, planBookMoves } from '../naming-pattern.js';
+import { effectivePattern, pathsInCommon, planBookMoves } from '../naming-pattern.js';
 import type { AppSettingsSubset, Library } from '../types.js';
 import { asArray, failure, Progress, READ_ONLY, readBooks, type ToolServer } from './common.js';
+import { metadataAfter, storedAuthorNames } from './path-check.js';
 
 /**
  * Register the tools about book files on the MCP server.
@@ -25,7 +26,9 @@ export function registerFileTools(server: ToolServer, client: GrimmoryClient, fo
         "to its library's naming pattern after every metadata change, replacing any file already at the new path. " +
         'Give the values a change would set in metadata and the fields it would empty in clear, as ' +
         'grimmory_update_book_metadata takes them; with neither, it shows where the files go at the next metadata ' +
-        'change. It names books of this call whose files would end up at one path; files of other books are not ' +
+        'change. Authors take the spelling of an author already in Grimmory that matches without regard to case or ' +
+        'accents, as Grimmory gives it to the book. It names books of this call whose files would end up at one ' +
+        'path; files of other books are not ' +
         'checked. Patterns with parts this server cannot resolve as Grimmory would, and books kept as a folder, ' +
         'are reported as not predicted.',
       inputSchema: PreviewFileMovesInputSchema,
@@ -47,6 +50,8 @@ export function registerFileTools(server: ToolServer, client: GrimmoryClient, fo
       progress.step('Read the naming patterns');
       const { books, missing, failed } = await readBooks(client, args.bookIds, signal, progress);
       if (failed) return failure(formatter, failed);
+      // Should an author not be looked up, the given spelling is shown: it can differ only in case or accents.
+      const stored = (await storedAuthorNames(client, args.metadata.authors ?? [], signal)) ?? new Map<string, string>();
 
       const move = settings.data?.metadataPersistenceSettings?.moveFilesToLibraryPattern;
       const patterns = new Map(asArray(libraries.data).map((library) => [library.id, library.fileNamingPattern]));
@@ -54,7 +59,7 @@ export function registerFileTools(server: ToolServer, client: GrimmoryClient, fo
         autoMove: typeof move === 'boolean' ? move : undefined,
         books: books.map((book) => {
           const { pattern, source } = effectivePattern(patterns.get(book.libraryId), settings.data?.uploadPattern);
-          const plan = planBookMoves(book, changedMetadata(book.metadata, args.metadata, args.clear), pattern);
+          const plan = planBookMoves(book, metadataAfter({ book, change: args.metadata, clear: args.clear }, stored), pattern);
           return { bookId: book.id!, title: bookTitle(book), libraryId: book.libraryId, pattern, patternSource: source, ...plan };
         }),
         missing,

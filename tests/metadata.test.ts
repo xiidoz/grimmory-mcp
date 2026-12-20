@@ -12,7 +12,7 @@ import {
   type Harness,
   type ListJson,
 } from "./helpers/fake-grimmory.js";
-import { createBook } from "./helpers/factories.js";
+import { createBook, createBrowsePage, createLibrary } from "./helpers/factories.js";
 import { CLEAR_FLAGS, LOCK_FIELDS } from "../src/enums.js";
 import { BULK_EDIT_FIELDS, EditableMetadataSchema } from "../src/schemas/index.js";
 import { convertsToCbz } from "../src/tools/common.js";
@@ -145,6 +145,7 @@ describe("grimmory_update_book_metadata", () => {
 
   it("goes ahead while Grimmory moves files, and lists the moves", async () => {
     h.fake.on("GET", "/api/v1/settings", settings(true));
+    h.fake.on("GET", "/api/v1/libraries", [createLibrary()]);
     const moved = movedBook(1, "Austen, Jane/Pride and Prejudice", "Pride and Prejudice (1813).epub");
     h.fake.on("GET", "/api/v1/books/1", readsInTurn(createBook(), moved));
     h.fake.on("PUT", "/api/v1/books/1/metadata", { title: "Pride and Prejudice" });
@@ -155,6 +156,7 @@ describe("grimmory_update_book_metadata", () => {
     expect(h.fake.apiRequests.map((r) => `${r.method} ${r.path}`)).toEqual([
       "GET /api/v1/books/1",
       "GET /api/v1/settings",
+      "GET /api/v1/libraries",
       "PUT /api/v1/books/1/metadata",
       "GET /api/v1/books/1",
     ]);
@@ -166,6 +168,7 @@ describe("grimmory_update_book_metadata", () => {
 
   it("says so when auto-move is on but no file moved", async () => {
     h.fake.on("GET", "/api/v1/settings", settings(true));
+    h.fake.on("GET", "/api/v1/libraries", [createLibrary()]);
     h.fake.on("GET", "/api/v1/books/1", createBook());
     h.fake.on("PUT", "/api/v1/books/1/metadata", { title: "Pride and Prejudice" });
 
@@ -176,6 +179,7 @@ describe("grimmory_update_book_metadata", () => {
 
   it("says when the book cannot be read again after a change that may have moved its files", async () => {
     h.fake.on("GET", "/api/v1/settings", settings(true));
+    h.fake.on("GET", "/api/v1/libraries", [createLibrary()]);
     h.fake.on("GET", "/api/v1/books/1", readsInTurn(createBook(), apiError(500, "An unexpected error occurred.")));
     h.fake.on("PUT", "/api/v1/books/1/metadata", { title: "Pride and Prejudice" });
 
@@ -214,6 +218,9 @@ describe("grimmory_update_book_metadata", () => {
 describe("grimmory_bulk_edit_metadata", () => {
   it("lists the moves while auto-move is on, and books that now share one file", async () => {
     h.fake.on("GET", "/api/v1/settings", settings(true));
+    h.fake.on("GET", "/api/v1/libraries", [createLibrary()]);
+    // The default pattern moves book 2 out of its folder: the check lists the library, which holds no other book.
+    h.fake.on("GET", "/api/v1/books/page", createBrowsePage([]));
     const target = ["Jane Austen/Emma", "Emma - Jane Austen.epub"] as const;
     h.fake.on("GET", "/api/v1/books/1", readsInTurn(createBook({ id: 1 }), movedBook(1, ...target)));
     h.fake.on("GET", "/api/v1/books/2", readsInTurn(movedBook(2, "Jane Austen", "Emma.epub"), movedBook(2, ...target)));
@@ -427,16 +434,17 @@ describe("library-wide metadata tools", () => {
 
   it("grimmory_consolidate_metadata lists the files it moved while auto-move is on", async () => {
     h.fake.on("GET", "/api/v1/settings", settings(true));
+    h.fake.on("GET", "/api/v1/libraries", [createLibrary()]);
     h.fake.on("GET", "/api/v1/books/page", {
       content: [createBook({ id: 3 })],
       page: { number: 0, size: 100, totalElements: 1, totalPages: 1 },
     });
-    h.fake.on(
-      "GET",
-      "/api/v1/books/3",
-      readsInTurn(
-        movedBook(3, "Robert Louis Stevenson & Lloyd Osbourne/The Wrong Box", "The Wrong Box.epub"),
-        movedBook(3, "Robert Louis Stevenson/The Wrong Box", "The Wrong Box - Robert Louis Stevenson, Lloyd Osbourne.epub"),
+    const consolidated = () => h.fake.find("POST", "/api/v1/books/metadata/manage/consolidate") !== undefined;
+    h.fake.on("GET", "/api/v1/books/3", () =>
+      json(
+        consolidated()
+          ? movedBook(3, "Robert Louis Stevenson/The Wrong Box", "The Wrong Box - Robert Louis Stevenson, Lloyd Osbourne.epub")
+          : movedBook(3, "Robert Louis Stevenson & Lloyd Osbourne/The Wrong Box", "The Wrong Box.epub"),
       ),
     );
     h.fake.on("POST", "/api/v1/books/metadata/manage/consolidate", () => empty(204));
@@ -457,6 +465,8 @@ describe("library-wide metadata tools", () => {
       "GET /api/v1/settings",
       "GET /api/v1/books/page",
       "GET /api/v1/books/3",
+      "GET /api/v1/libraries",
+      "GET /api/v1/books/page",
       "POST /api/v1/books/metadata/manage/consolidate",
       "GET /api/v1/books/3",
     ]);

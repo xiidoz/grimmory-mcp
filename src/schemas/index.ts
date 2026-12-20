@@ -561,6 +561,7 @@ export const UpdateBookMetadataInputSchema = z
       .boolean()
       .default(false)
       .describe('true adds the given authors and categories to the existing ones instead of replacing them (moods and tags are always replaced)'),
+    confirm: confirmField,
   })
   .strict();
 
@@ -730,6 +731,6 @@ export const PreviewFileMovesInputSchema = z
 export const GetSidecarContentInputSchema = GetBookInputSchema;
 export const GetSidecarStatusInputSchema = GetBookInputSchema;
 export const ExportSidecarInputSchema = GetBookInputSchema;
-export const ImportSidecarInputSchema = GetBookInputSchema;
+export const ImportSidecarInputSchema = GetBookInputSchema.extend({ confirm: confirmField });
 export const BulkExportSidecarInputSchema = GetLibraryInputSchema.extend({ confirm: confirmField });
 export const BulkImportSidecarInputSchema = BulkExportSidecarInputSchema;

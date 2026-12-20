@@ -5,7 +5,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Progress, type ProgressContext } from "../src/tools/common.js";
 import { apiError, createHarness, empty, eventStream, json, type Harness, type ProgressUpdate } from "./helpers/fake-grimmory.js";
-import { createAuthorDetails, createBook } from "./helpers/factories.js";
+import { createAuthorDetails, createBook, createLibrary } from "./helpers/factories.js";
 
 let h: Harness;
 
@@ -65,6 +65,7 @@ describe("tools that go through items one at a time", () => {
 
   it("grimmory_bulk_edit_metadata counts the second reading while auto-move is on", async () => {
     h.fake.on("GET", "/api/v1/settings", { metadataPersistenceSettings: { moveFilesToLibraryPattern: true } });
+    h.fake.on("GET", "/api/v1/libraries", [createLibrary()]);
     h.fake.on("PUT", "/api/v1/books/bulk-edit-metadata", () => empty(204));
 
     const updates = await withProgress("grimmory_bulk_edit_metadata", { bookIds: [1, 2], tags: ["Classic"], mergeTags: true });

@@ -426,7 +426,7 @@ describe("the sign-in page", () => {
     expect(policy).toContain(`form-action 'self' http://127.0.0.1:1`);
     expect(page.headers.get("x-frame-options")).toBe("DENY");
     expect(page.headers.get("cache-control")).toBe("no-store");
-    expect(page.headers.get("referrer-policy")).toBe("no-referrer");
+    expect(page.headers.get("referrer-policy")).toBe("same-origin");
     expect(page.headers.get("set-cookie")).toMatch(/^__Host-grimmory-mcp=[\w-]{43}; Path=\/; Secure; HttpOnly; SameSite=Strict$/);
     expect(page.html).toContain("Test Client");
     expect(page.html).toContain("127.0.0.1:1");

@@ -106,9 +106,46 @@ export interface SignIn {
   access?: string;
 }
 
+const REFERRER_POLICIES = new Set([
+  "no-referrer",
+  "no-referrer-when-downgrade",
+  "same-origin",
+  "origin",
+  "strict-origin",
+  "origin-when-cross-origin",
+  "strict-origin-when-cross-origin",
+  "unsafe-url",
+]);
+
 /**
- * Opens the sign-in page at `authorizationUrl` and sends its form, as a browser does, from the page's own origin
- * unless `origin` says otherwise: the answer to the form.
+ * The Origin header that a browser sends with a form that a page at `page` posts to `target`: the page's origin, or
+ * "null" where the page's Referrer-Policy hides it (the Fetch standard, "append a request Origin header").
+ */
+function formOrigin(page: URL, target: URL, referrerPolicy: string | null): string {
+  const policy =
+    (referrerPolicy ?? "")
+      .split(",")
+      .map((token) => token.trim().toLowerCase())
+      .filter((token) => REFERRER_POLICIES.has(token))
+      .at(-1) ?? "strict-origin-when-cross-origin";
+  const downgrade = page.protocol === "https:" && target.protocol !== "https:";
+  switch (policy) {
+    case "no-referrer":
+      return "null";
+    case "same-origin":
+      return page.origin === target.origin ? page.origin : "null";
+    case "no-referrer-when-downgrade":
+    case "strict-origin":
+    case "strict-origin-when-cross-origin":
+      return downgrade ? "null" : page.origin;
+    default:
+      return page.origin;
+  }
+}
+
+/**
+ * Opens the sign-in page at `authorizationUrl` and sends its form as a browser does: with the Origin header that the
+ * page's Referrer-Policy lets the browser send, unless `origin` says otherwise. The answer to the form.
  */
 export async function signInOnPage(authorizationUrl: string | URL, signIn: SignIn, options: { origin?: string } = {}): Promise<Page> {
   const page = await browse(authorizationUrl);
@@ -121,12 +158,13 @@ export async function signInOnPage(authorizationUrl: string | URL, signIn: SignI
     password: signIn.password,
     access: signIn.access ?? "read-write",
   });
-  return browse(new URL("authorize", authorizationUrl), {
+  const target = new URL("authorize", authorizationUrl);
+  return browse(target, {
     method: "POST",
     headers: {
       "Content-Type": "application/x-www-form-urlencoded",
       Cookie: cookie,
-      Origin: options.origin ?? new URL(authorizationUrl).origin,
+      Origin: options.origin ?? formOrigin(new URL(authorizationUrl), target, page.headers.get("referrer-policy")),
     },
     body: body.toString(),
   });

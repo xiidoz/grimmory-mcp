@@ -29,7 +29,10 @@ export function escapeHtml(text: string): string {
   return text.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
 }
 
-/** The headers of every page: no framing, no scripts, no caching, no referrer. */
+/**
+ * The headers of every page: no framing, no scripts, no caching, and no referrer to other sites. With `no-referrer`,
+ * browsers would send the sign-in form with `Origin: null`, which the sign-in refuses.
+ */
 export function pageHeaders(formTargets: string[] = []): Record<string, string> {
   const formAction = formTargets.length > 0 ? `'self' ${formTargets.join(' ')}` : "'none'";
   return {
@@ -37,7 +40,7 @@ export function pageHeaders(formTargets: string[] = []): Record<string, string> 
     'Content-Security-Policy': `default-src 'none'; style-src 'sha256-${STYLE_HASH}'; form-action ${formAction}; frame-ancestors 'none'; base-uri 'none'`,
     'X-Frame-Options': 'DENY',
     'X-Content-Type-Options': 'nosniff',
-    'Referrer-Policy': 'no-referrer',
+    'Referrer-Policy': 'same-origin',
     'Cache-Control': 'no-store',
   };
 }

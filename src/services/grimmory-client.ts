@@ -118,6 +118,11 @@ export interface GrimmoryClientConfig {
   headers?: Record<string, string>;
   /** Where the login command keeps sessions. Without a password, the client signs in with the one stored there. */
   sessionFile?: string;
+  /**
+   * A session that someone else signed in and keeps, such as an OAuth grant: the client uses its tokens and has it
+   * renew them, and signs in no other way.
+   */
+  held?: HeldSession;
   /** Timeout of one ordinary request in milliseconds. */
   timeoutMs: number;
   /** Timeout of event streams and other long requests in milliseconds. */
@@ -414,7 +419,8 @@ function isCancelledBody(data: unknown): boolean {
   return body.status === 200 && body.message === 'Request was cancelled.' && Object.keys(body).every((k) => ['status', 'message', 'timestamp', 'details'].includes(k));
 }
 
-class AuthError extends Error {
+/** A sign-in or renewal that failed; `status` is Grimmory's answer, when there was one. */
+export class AuthError extends Error {
   constructor(
     message: string,
     readonly status?: number,
@@ -427,10 +433,44 @@ class AuthError extends Error {
 
 /**
  * How the server signs in: with a password from the environment or a file, with a session the login command
- * stored, or by the proxy in front of Grimmory.
+ * stored, by the proxy in front of Grimmory, or with an OAuth client's grant, whose user signed in on this server's
+ * sign-in page.
  */
-export const SIGN_IN_METHODS = ['password', 'password-file', 'session', 'proxy'] as const;
+export const SIGN_IN_METHODS = ['password', 'password-file', 'session', 'proxy', 'grant'] as const;
 export type SignInMethod = (typeof SIGN_IN_METHODS)[number];
+
+/** Grimmory's two tokens of a session. */
+export interface SessionTokens {
+  accessToken: string;
+  refreshToken: string;
+}
+
+/** What grimmory_get_sign_in_status reports of an OAuth grant. */
+export interface GrantStatus {
+  /** The client's name, and where it comes from. */
+  client: string;
+  /** Whether the user allowed reading only, or reading and changes. */
+  access: 'read' | 'read-write';
+  /** How the user signed in on the sign-in page. */
+  signedInWith: 'password' | 'oidc';
+  /** When the user signed in, as an ISO time. */
+  since: string;
+  /** When the grant ends unless the client uses it before then, as an ISO time. */
+  expires: string;
+}
+
+/** A Grimmory session that someone else signed in and keeps, such as an OAuth grant. */
+export interface HeldSession {
+  /** Its tokens as they are now. */
+  readonly tokens: SessionTokens;
+  /**
+   * Renew the session with `send`, which sends Grimmory a refresh token, keep the new tokens and return them.
+   * Throws an AuthError when the session has ended.
+   */
+  renew(send: (refreshToken: string) => Promise<ApiResponse<SessionTokens>>): Promise<SessionTokens>;
+  /** For grimmory_get_sign_in_status. */
+  describe(): GrantStatus;
+}
 
 /** What grimmory_get_sign_in_status reports. Holds no token and no password. */
 export interface SignInStatus {
@@ -457,6 +497,8 @@ export interface SignInStatus {
   proxyHeaders: string[];
   /** What the account may do, as Grimmory reported it at the last sign-in or renewal: labels and library names. */
   account?: { permissions: string[]; libraries: string[] };
+  /** With an OAuth client's grant: the client, the access the user allowed, and how long the grant lasts. */
+  grant?: GrantStatus;
 }
 
 // ---------------------------------------------------------------------------
@@ -507,6 +549,10 @@ export class GrimmoryClient {
     this.config = config?.baseUrl
       ? { ...defaults, ...config, baseUrl: normaliseBaseUrl(config.baseUrl) }
       : { ...readClientConfig(), ...config };
+    if (this.config.held) {
+      ({ accessToken: this.accessToken, refreshToken: this.refreshToken } = this.config.held.tokens);
+      return;
+    }
     if (this.config.sessionFile) this.sessionStore = new SessionStore(this.config.sessionFile);
     logInfo(`Client configured for ${this.config.baseUrl}`);
   }
@@ -529,12 +575,22 @@ export class GrimmoryClient {
 
   /** How the client signs in: set by a password, otherwise by how the last sign-in went. */
   get method(): SignInMethod | undefined {
+    if (this.config.held) return 'grant';
     if (this.config.password !== undefined) return this.config.passwordSource === 'file' ? 'password-file' : 'password';
     return this.activeMethod ?? undefined;
   }
 
   /** What the account may do, as Grimmory reported it at the last sign-in or renewal; undefined until then. */
   get account(): Account | undefined {
+    return this.currentAccount;
+  }
+
+  /**
+   * Read what the account may do, unless it was read already: a held session, such as an OAuth grant's, starts
+   * without a sign-in that would read it.
+   */
+  async loadAccount(): Promise<Account | undefined> {
+    if (!this.currentAccount) await this.readAccount();
     return this.currentAccount;
   }
 
@@ -617,6 +673,15 @@ export class GrimmoryClient {
         kind: 'auth',
         status: refused.status,
       };
+    }
+    if (this.config.held) {
+      try {
+        await this.refreshOnce(signal);
+        return { success: true, data: undefined, status: 200 };
+      } catch (error) {
+        const auth = error instanceof AuthError ? error : new AuthError(String(error));
+        return { success: false, error: auth.message, isError: true, kind: 'auth', ...(auth.status ? { status: auth.status } : {}) };
+      }
     }
     const result =
       this.config.password !== undefined
@@ -831,11 +896,12 @@ export class GrimmoryClient {
     }
   }
 
-  /** Exchange a refresh token for new tokens, without signing in another way when Grimmory refuses it. */
-  private async sendRefresh(
-    refreshToken: string,
-    signal?: AbortSignal,
-  ): Promise<ApiResponse<{ accessToken: string; refreshToken: string }>> {
+  /**
+   * Exchange a refresh token for new tokens, without signing in another way when Grimmory refuses it. It changes
+   * nothing of this client's own session, so that it serves sessions held elsewhere too, such as OAuth grants.
+   */
+  async sendRefresh(refreshToken: string, signal?: AbortSignal): Promise<ApiResponse<SessionTokens>> {
+    if (this.config.problem !== undefined) return { success: false, error: this.setupError(), isError: true, kind: 'setup' };
     let response: Response;
     try {
       response = await fetch(`${this.config.baseUrl}${API_BASE_PATH}/auth/refresh`, {
@@ -857,6 +923,37 @@ export class GrimmoryClient {
     if (!response.ok || !data?.accessToken || !data.refreshToken) {
       const reason = response.ok ? 'Grimmory sent no tokens' : describeErrorBody(text) || response.statusText;
       return { success: false, error: `Refresh failed (${response.status}): ${reason}`, isError: true, kind: 'auth', status: response.status };
+    }
+    return { success: true, data: { accessToken: data.accessToken, refreshToken: data.refreshToken }, status: response.status };
+  }
+
+  /**
+   * Sign in another account with its username and password, for OAuth's sign-in page: returns Grimmory's tokens of
+   * the new session, and changes nothing of this client's own. The status of a failure is Grimmory's answer.
+   */
+  async signInAccount(username: string, password: string, signal?: AbortSignal): Promise<ApiResponse<SessionTokens>> {
+    if (this.config.problem !== undefined) return { success: false, error: this.setupError(), isError: true, kind: 'setup' };
+    let response: Response;
+    try {
+      response = await fetch(`${this.config.baseUrl}${API_BASE_PATH}/auth/login`, {
+        method: 'POST',
+        headers: this.headers({ 'Content-Type': 'application/json', Accept: 'application/json' }),
+        body: JSON.stringify({ username, password }),
+        signal: this.withTimeout(signal),
+      });
+    } catch (err) {
+      return this.failure(err, 'POST', 'auth/login');
+    }
+    const text = await response.text().catch(() => '');
+    let data: Partial<AuthResponse> | undefined;
+    try {
+      data = JSON.parse(text) as Partial<AuthResponse>;
+    } catch {
+      data = undefined;
+    }
+    if (!response.ok || !data?.accessToken || !data.refreshToken) {
+      const reason = response.ok ? 'Grimmory sent no tokens' : describeErrorBody(text) || response.statusText;
+      return { success: false, error: `Sign-in failed (${response.status}): ${reason}`, isError: true, kind: 'auth', status: response.status };
     }
     return { success: true, data: { accessToken: data.accessToken, refreshToken: data.refreshToken }, status: response.status };
   }
@@ -937,6 +1034,7 @@ export class GrimmoryClient {
             },
           }
         : {}),
+      ...(this.config.held ? { grant: this.config.held.describe() } : {}),
     };
   }
 
@@ -946,6 +1044,21 @@ export class GrimmoryClient {
    * other requests may be waiting for the same refresh.
    */
   private async refreshTokens(): Promise<void> {
+    const held = this.config.held;
+    if (held) {
+      try {
+        ({ accessToken: this.accessToken, refreshToken: this.refreshToken } = await held.renew((token) => this.sendRefresh(token)));
+      } catch (error) {
+        this.accessToken = null;
+        const message = error instanceof Error ? error.message : String(error);
+        this.lastAttempt = { what: 'refresh', at: Date.now(), ok: false, error: message };
+        logError(message);
+        throw error instanceof AuthError ? error : new AuthError(message);
+      }
+      this.lastAttempt = { what: 'refresh', at: Date.now(), ok: true };
+      await this.readAccount();
+      return;
+    }
     if (this.storedSession) {
       let outcome: 'renewed' | 'gone';
       try {

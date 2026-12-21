@@ -3,7 +3,7 @@
  *
  * `login` signs in once in a terminal and stores the session, so that the server needs no password in the MCP
  * client's configuration; `logout` deletes it; `status` shows how the server signs in; `token` makes a token for the
- * HTTP server. Without a command, index.ts serves MCP over stdio, and with `http` over HTTP (see http.ts). Prompts
+ * HTTP server; `grants` lists and ends OAuth clients' grants. Without a command, index.ts serves MCP over stdio, and with `http` over HTTP (see http.ts). Prompts
  * and errors go to stderr, results to stdout.
  */
 
@@ -32,11 +32,13 @@ import {
   type StoredSession,
 } from './services/session-store.js';
 import { newToken } from './http.js';
+import { describeClient } from './oauth/grants.js';
+import { GrantFileError, GrantStore } from './services/grant-store.js';
 import { DEFAULT_SSO_PORT, SsoError, signInWithSso } from './services/sso.js';
 import { describeSignInStatus } from './tools/sign-in.js';
 import { setLogging } from './utils.js';
 
-export const COMMANDS = ['login', 'logout', 'status', 'token', 'help'] as const;
+export const COMMANDS = ['login', 'logout', 'status', 'token', 'grants', 'help'] as const;
 /** Where login --sso listens for the provider's answer; the image sets every address (see the README). */
 export const SSO_LISTEN_ENV = 'GRIMMORY_MCP_SSO_LISTEN_ADDRESS';
 
@@ -46,8 +48,11 @@ Without a command, the server serves MCP over stdio: MCP clients start it that w
 
 Commands:
   http       Serve MCP over HTTP at /mcp, for clients that cannot start the server. Needs a token
-             in GRIMMORY_MCP_HTTP_TOKEN or GRIMMORY_MCP_HTTP_TOKEN_FILE.
+             in GRIMMORY_MCP_HTTP_TOKEN or GRIMMORY_MCP_HTTP_TOKEN_FILE, or GRIMMORY_MCP_PUBLIC_URL
+             for clients that sign in with OAuth.
   token      Print a new random token for GRIMMORY_MCP_HTTP_TOKEN.
+  grants     List the grants of OAuth clients: which client may act as which account.
+               revoke <id>             end a grant; its client has to sign in again
   login      Sign in to Grimmory and store the session, so that the server needs no password.
                --sso                   through Grimmory's single sign-on provider, in the browser
                  --port <port>         the port the provider sends the browser back to
@@ -63,7 +68,7 @@ Commands:
   help       Show this text.
 
 The commands read the server's settings: GRIMMORY_URL (asked for when not set), GRIMMORY_USERNAME,
-GRIMMORY_HEADERS and GRIMMORY_MCP_SESSION_FILE. See the README.
+GRIMMORY_HEADERS, GRIMMORY_MCP_SESSION_FILE and GRIMMORY_MCP_GRANTS_FILE. See the README.
 `;
 
 export interface CommandIo {
@@ -294,6 +299,45 @@ function token(args: string[], io: CommandIo): number {
   return 0;
 }
 
+async function grants(args: string[], io: CommandIo): Promise<number> {
+  const { positionals } = parseArgs({ args, options: {}, strict: true, allowPositionals: true });
+  const store = new GrantStore(GrantStore.defaultFile(io.env));
+  if (positionals.length === 0) {
+    const { grants: stored } = await store.read();
+    if (stored.length === 0) {
+      say(io, `No OAuth client holds a grant in ${store.file}.`);
+      return 0;
+    }
+    for (const grant of stored) {
+      say(
+        io,
+        `${grant.id}  ${describeClient(grant.client)}\n` +
+          `    acts as ${grant.username} at ${grant.url}, allowed ${grant.access === 'read' ? 'reading only' : 'reading and changes'}\n` +
+          `    signed in with ${grant.signedInWith === 'oidc' ? 'single sign-on' : 'a password'} at ${grant.created}, ` +
+          `last used at ${grant.lastUsed}; lasts until ${grant.refreshToken.expires} unless the client uses it before then`,
+      );
+    }
+    return 0;
+  }
+  const [action, id, ...rest] = positionals;
+  if (action !== 'revoke' || id === undefined || rest.length > 0) {
+    throw new CommandError('Use `grimmory-mcp grants` to list the grants, and `grimmory-mcp grants revoke <id>` to end one.');
+  }
+  const ended = await store.update((content) => {
+    const grant = content.grants.find((candidate) => candidate.id === id);
+    if (!grant) return { result: undefined };
+    content.grants = content.grants.filter((candidate) => candidate !== grant);
+    return { content, result: grant };
+  });
+  if (!ended) throw new CommandError(`${store.file} holds no grant ${id}. \`grimmory-mcp grants\` lists them.`);
+  say(
+    io,
+    `Ended grant ${id}: ${describeClient(ended.client)} no longer acts as ${ended.username}, and has to sign in again. ` +
+      'A server that serves these grants closes the streams the client has open within 30 seconds.',
+  );
+  return 0;
+}
+
 async function status(args: string[], io: CommandIo): Promise<number> {
   parseArgs({ args, options: {}, strict: true, allowPositionals: false });
   let client: GrimmoryClient;
@@ -324,12 +368,14 @@ export async function runCommand(command: string, args: string[], io: CommandIo)
     if (command === 'login') return await login(args, io, prompter);
     if (command === 'logout') return await logout(args, io, prompter);
     if (command === 'token') return token(args, io);
+    if (command === 'grants') return await grants(args, io);
     return await status(args, io);
   } catch (error) {
     const known =
       error instanceof CommandError ||
       error instanceof ConfigurationError ||
       error instanceof SessionFileError ||
+      error instanceof GrantFileError ||
       error instanceof SsoError ||
       (error as { code?: unknown }).code?.toString().startsWith('ERR_PARSE_ARGS');
     io.errors.write(`${known ? (error as Error).message : `Unexpected error: ${String(error)}`}\n`);

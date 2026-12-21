@@ -307,6 +307,7 @@ const TOKEN_REFUSALS = {
   invalid: `The ${CONFIRM_ARGUMENT} token was not issued by this server, or the server has restarted since; nothing was changed. ${AGAIN}`,
   expired: `The ${CONFIRM_ARGUMENT} token has expired (a token is valid for ${TOKEN_MINUTES} minutes); nothing was changed. ${AGAIN}`,
   'other-call': `The ${CONFIRM_ARGUMENT} token was issued for other arguments; nothing was changed. A token confirms only the exact call it was issued for. ${AGAIN}`,
+  'other-caller': `The ${CONFIRM_ARGUMENT} token was issued to another client or account; nothing was changed. A token confirms only calls of the client and account it was issued to. ${AGAIN}`,
 };
 
 /** Read the confirmation of a write that may answer with a preview first. */

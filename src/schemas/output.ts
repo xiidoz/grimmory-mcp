@@ -337,6 +337,15 @@ export const GetSignInStatusOutputSchema = z.strictObject({
   retryAfter: z.string().optional(),
   proxyHeaders: z.array(z.string()),
   account: z.strictObject({ permissions: z.array(z.string()), libraries: z.array(z.string()) }).optional(),
+  grant: z
+    .strictObject({
+      client: z.string(),
+      access: z.enum(['read', 'read-write']),
+      signedInWith: z.enum(['password', 'oidc']),
+      since: z.string(),
+      expires: z.string(),
+    })
+    .optional(),
   notes,
 });
 

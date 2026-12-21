@@ -1153,6 +1153,67 @@ async function checkHttp(tools) {
   }
 }
 
+/**
+ * `grimmory-mcp http` with OAuth and without a token: it starts without signing in, describes itself as an
+ * authorization server, registers a client in the grants file, which the image keeps in /config, and shows the
+ * sign-in page.
+ */
+async function checkHttpOAuth() {
+  const fake = await startFake('accept');
+  const port = await freePort();
+  const publish = IMAGE && DOCKER_HOST ? ['-p', `127.0.0.1:${port}:${port}`] : [];
+  const base = `http://127.0.0.1:${port}`;
+  const server = new ServerProcess(fake, { GRIMMORY_MCP_PUBLIC_URL: base, GRIMMORY_MCP_HTTP_PORT: String(port) }, ['http'], publish);
+  const failedBefore = failed;
+  try {
+    await check('http with OAuth: metadata, registration and the sign-in page', async () => {
+      await within(
+        new Promise((resolve) => {
+          const look = () => (/Serving MCP at /.test(server.stderr) ? resolve() : setTimeout(look, 50));
+          look();
+        }),
+        REPLY_LIMIT_MS,
+        `the server did not say where it serves: ${excerpt(server.stderr)}`,
+      );
+      if (fake.requests.length > 0) throw new Error(`the server sent ${fake.requests.length} request(s) to Grimmory before any client signed in`);
+      const metadata = JSON.parse((await send(`${base}/.well-known/oauth-authorization-server/mcp`)).body);
+      if (metadata.issuer !== `${base}/mcp` || metadata.client_id_metadata_document_supported !== true) {
+        throw new Error(`the metadata is ${excerpt(JSON.stringify(metadata))}`);
+      }
+      const resource = JSON.parse((await send(`${base}/.well-known/oauth-protected-resource/mcp`)).body);
+      if (resource.resource !== `${base}/mcp`) throw new Error(`the resource metadata is ${excerpt(JSON.stringify(resource))}`);
+      const refused = await send(`${base}/mcp`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+      if (refused.status !== 401 || !String(refused.headers['www-authenticate']).includes('resource_metadata=')) {
+        throw new Error(`/mcp without a token answered ${refused.status}, ${refused.headers['www-authenticate']}`);
+      }
+      const registered = await send(`${base}/mcp/register`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ client_name: 'Smoke Client', redirect_uris: ['http://127.0.0.1:1/callback'] }),
+      });
+      if (registered.status !== 201) throw new Error(`registering answered ${registered.status}: ${excerpt(registered.body)}`);
+      const clientId = JSON.parse(registered.body).client_id;
+      const query = new URLSearchParams({
+        response_type: 'code',
+        client_id: clientId,
+        redirect_uri: 'http://127.0.0.1:1/callback',
+        code_challenge: randomBytes(32).toString('base64url'),
+        code_challenge_method: 'S256',
+      });
+      const page = await send(`${base}/mcp/authorize?${query}`);
+      if (page.status !== 200 || !page.body.includes('Smoke Client') || !page.body.includes('name="password"')) {
+        throw new Error(`the sign-in page answered ${page.status}: ${excerpt(page.body)}`);
+      }
+      return 'no sign-in at start; both metadata documents; 401 names the resource metadata; a client registers and gets its sign-in page';
+    });
+  } finally {
+    server.kill();
+    await server.closed;
+    await fake.close();
+    if (failed > failedBefore) server.showStderr();
+  }
+}
+
 // ---------------------------------------------------------------------------
 
 const target = IMAGE
@@ -1180,6 +1241,7 @@ try {
   await checkSingleSignOn();
   await checkHttpWithoutToken();
   await checkHttp(tools);
+  await checkHttpOAuth();
 } catch (error) {
   report('FAIL', 'smoke test', error instanceof Error ? (error.stack ?? error.message) : String(error));
   failed += 1;

@@ -15,6 +15,7 @@ const METHODS: Record<SignInMethod, string> = {
   'password-file': 'the password in the file GRIMMORY_PASSWORD_FILE names',
   session: 'a session stored by the login command',
   proxy: "the proxy in front of Grimmory, with Grimmory's remote authentication",
+  grant: "this client's sign-in on this server's sign-in page",
 };
 
 const SOURCES: Record<SessionSource, string> = {
@@ -37,6 +38,15 @@ export function describeSignInStatus(status: SignInStatus): string {
   if (status.method) lines.push(`- **Signs in with:** ${METHODS[status.method]}`);
   if (status.session) {
     lines.push(`- **Stored session:** in ${status.session.file}; the login command signed in ${SOURCES[status.session.source]}`);
+  }
+  if (status.grant) {
+    const { client, access, signedInWith, since, expires } = status.grant;
+    lines.push(
+      `- **Client:** ${client}`,
+      `- **Allowed:** ${access === 'read' ? 'reading only' : 'reading and changes'}, within the account's permissions`,
+      `- **Signed in on the sign-in page:** ${signedInWith === 'oidc' ? 'through single sign-on' : 'with a password'}, ${since}`,
+      `- **Sign-in lasts:** until ${expires} unless the client uses it before then.`,
+    );
   }
   if (status.username) lines.push(`- **Username in the settings:** ${status.username}`);
   if (status.signedInAs) {

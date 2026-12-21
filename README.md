@@ -13,7 +13,7 @@ Tested with **Grimmory v3.6.0 and v3.7.0**.
 - **Signs in with a session you store once in a terminal**, so that no password sits in the client's configuration, or with username and password, or through the proxy in front of Grimmory. Renews the session on its own. Starts even when the sign-in fails, and says why in every tool's answer
 - **Structured content**: each result is an object of the shape its tool's output schema declares, with a text that holds the same data as JSON or, on request, a Markdown summary, both kept within a size limit
 - **Progress** for clients that ask for it, from tools that go through books, authors or ISBNs one at a time and from those that wait on Grimmory's searches and matches
-- **Stdio and HTTP**: MCP clients such as Claude Code and Claude Desktop start the server themselves, or reach it over the network with a token (see [Over HTTP](#over-http)). Speaks MCP protocol version 2026-07-28 as well as the earlier 2024 and 2025 versions
+- **Stdio and HTTP**: MCP clients such as Claude Code and Claude Desktop start the server themselves, or reach it over the network with a token (see [Over HTTP](#over-http)) or, like claude.ai, after their user signed in with OAuth, as their own Grimmory account (see [Signing in with OAuth](#signing-in-with-oauth)). Speaks MCP protocol version 2026-07-28 as well as the earlier 2024 and 2025 versions
 
 ## Requirements
 
@@ -183,7 +183,7 @@ The build needs BuildKit, Docker's default builder since Docker Engine 23 (with 
 
 ### Over HTTP
 
-`http` serves MCP over Streamable HTTP at `/mcp`, for clients that do not start the server themselves: Claude Code on another computer, or agents in containers next to Grimmory. Every request needs a token, and every client that has it acts as the Grimmory account the server signs in with, as set above.
+`http` serves MCP over Streamable HTTP at `/mcp`, for clients that do not start the server themselves: Claude Code on another computer, or agents in containers next to Grimmory. Every request needs a token, and every client that has it acts as the Grimmory account the server signs in with, as set above. Clients that sign in with OAuth, such as claude.ai, act as the account their user signs in with instead; see [Signing in with OAuth](#signing-in-with-oauth).
 
 Make a token, and start the server with it:
 
@@ -194,7 +194,7 @@ GRIMMORY_URL=https://books.example.org GRIMMORY_MCP_HTTP_TOKEN=<token> node dist
 
 | Variable | Meaning |
 |---|---|
-| `GRIMMORY_MCP_HTTP_TOKEN` | The token that clients send as `Authorization: Bearer <token>`, of at least 32 characters. `token` prints a new one. Without it, `http` does not start. |
+| `GRIMMORY_MCP_HTTP_TOKEN` | The token that clients send as `Authorization: Bearer <token>`, of at least 32 characters. `token` prints a new one. Without it, `http` does not start, unless OAuth is on. |
 | `GRIMMORY_MCP_HTTP_TOKEN_FILE` | A file that holds the token, such as a Docker secret, in place of `GRIMMORY_MCP_HTTP_TOKEN`. |
 | `GRIMMORY_MCP_HTTP_HOST` | The address the server listens on. Default `127.0.0.1`, so that only this computer reaches it. The Docker image sets `0.0.0.0`. |
 | `GRIMMORY_MCP_HTTP_PORT` | Default `6061`. |
@@ -208,7 +208,7 @@ The other settings work as over stdio: the sign-in, `GRIMMORY_MCP_READ_ONLY` and
 claude mcp add --transport http grimmory http://127.0.0.1:6061/mcp --header "Authorization: Bearer <token>"
 ```
 
-Other clients that take a URL and headers, such as VS Code and Cursor, take the same address and header. claude.ai and the connectors of Claude Desktop sign in with OAuth and send no header of their own, so they cannot use this server. The server serves clients of MCP 2026-07-28, and those of 2025 without sessions: it answers GET and DELETE on `/mcp` with 405. When the account's permissions change, clients of 2026-07-28 that listen for changes hear that the tools changed; others see it at their next `tools/list`.
+Other clients that take a URL and headers, such as VS Code and Cursor, take the same address and header. claude.ai and the connectors of Claude Desktop send no header of their own: they sign in with OAuth, which needs [Signing in with OAuth](#signing-in-with-oauth). The server serves clients of MCP 2026-07-28, and those of 2025 without sessions: it answers GET and DELETE on `/mcp` with 405. When the account's permissions change, clients of 2026-07-28 that listen for changes hear that the tools changed; others see it at their next `tools/list`.
 
 **Docker.** Publish the port on `127.0.0.1` only. Here the server signs in with the session that `login` stored in the volume (see [Docker](#docker)), and takes the token from the shell's `GRIMMORY_MCP_HTTP_TOKEN`:
 
@@ -253,6 +253,43 @@ location /mcp {
 ```
 
 Streamed answers carry `X-Accel-Buffering: no` and a keep-alive comment every 15 seconds, so nginx neither holds them back nor ends them after its 60-second timeout, and needs no further settings. The server does not check the `Host` header, which a proxy may set to its own name. It logs each refused request with its reason and the client's address, never with the token; behind a proxy, that address is the proxy's.
+
+### Signing in with OAuth
+
+With `GRIMMORY_MCP_PUBLIC_URL`, `http` also signs clients in with OAuth, as claude.ai, the connectors of Claude Desktop and other clients that send no header of their own expect. When you add the server to such a client, your browser opens the server's sign-in page. There you sign in with your Grimmory username and password, and choose whether the client may only read or also make changes. The client then acts as your account, with its permissions and libraries, not as the account the server signs in with. Each client's sign-in is a grant, which lasts until it lapses, the client revokes it, or you end it.
+
+```bash
+GRIMMORY_URL=https://books.example.org GRIMMORY_MCP_PUBLIC_URL=https://grimmory.example.com node dist/index.js http
+```
+
+| Variable | Meaning |
+|---|---|
+| `GRIMMORY_MCP_PUBLIC_URL` | The https address where clients reach the server, without a path, such as `https://grimmory.example.com`; MCP is at `/mcp` below it. Turns OAuth on. |
+| `GRIMMORY_MCP_ALLOWED_USERS` | The Grimmory usernames that may sign in, separated by commas; case does not matter. Without it, every account of your Grimmory may. |
+| `GRIMMORY_MCP_TRUSTED_PROXIES` | The addresses or networks of reverse proxies in front of the server, such as `172.18.0.0/16`, separated by commas. From these, the server takes a visitor's address from `X-Forwarded-For`, for the limit on failed sign-ins and for its log. Without it, all visitors share the proxy's address. |
+| `GRIMMORY_MCP_GRANTS_FILE` | Where the server keeps grants and the clients that registered. Default `grants.json` next to the session file; in the Docker image `/config/grants.json`. |
+
+With OAuth on, `GRIMMORY_MCP_HTTP_TOKEN` is optional. Without it, the server has no account of its own and signs in to nothing at start: only clients that signed in with OAuth get in. With it, clients that send the token act as the server's account, as before, next to the OAuth clients.
+
+**The reverse proxy.** OAuth needs https. Clients find out how to sign in at two addresses outside `/mcp`, which Grimmory does not use: pass `/.well-known/oauth-protected-resource/mcp` and `/.well-known/oauth-authorization-server/mcp` to the server too. With nginx, which also has to pass the visitor's address on:
+
+```nginx
+location /mcp {
+    proxy_pass http://grimmory-mcp:6061;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+}
+location ~ ^/\.well-known/oauth-(protected-resource|authorization-server)/mcp$ {
+    proxy_pass http://grimmory-mcp:6061;
+}
+```
+
+**Adding the server to a client.** In claude.ai, add a custom connector with the address `https://grimmory.example.com/mcp`; Claude Desktop takes its connectors from there. In Claude Code, `claude mcp add --transport http grimmory https://grimmory.example.com/mcp`, then sign in with `/mcp`. The sign-in page names the client and, prominently, the address your browser goes to afterwards; sign in only for a client you are adding yourself. "Allow reading" gives the client the reading tools only, as `GRIMMORY_MCP_READ_ONLY=true` does; "Allow reading and changes" gives it every tool that the account's permissions allow. `GRIMMORY_MCP_READ_ONLY` and `GRIMMORY_MCP_DISABLE_TOOLS` apply to every client too.
+
+**Failed sign-ins.** Anyone who reaches the page can try passwords of your Grimmory accounts there, as on Grimmory's own sign-in page. After 3 failed sign-ins from one address within 15 minutes, the page asks Grimmory no more for that address until they are older than 15 minutes. Grimmory itself refuses an address or a username for 15 minutes after 5 failures; the page then says so. Name the accounts that need the server in `GRIMMORY_MCP_ALLOWED_USERS`, and set `GRIMMORY_MCP_TRUSTED_PROXIES`, so that one visitor's failures do not lock out everyone behind the proxy.
+
+**How long a sign-in lasts.** A client gets an access token for an hour, and a refresh token that it exchanges for new tokens; each exchange renews the Grimmory session that the server holds for the grant. A grant that its client does not use for 30 days lapses. When the account signs out everywhere in Grimmory, as `logout --everywhere` does, Grimmory refuses to renew the grant's session, and the grant ends within about an hour.
+
+**Grants.** `grants` lists every grant: its ID, its client, the account, what it may do and how long it lasts. `grants revoke <id>` ends one, and the client has to sign in again; a running server notices within 30 seconds. In Docker, run them in the running container, for example `docker exec grimmory-mcp node /app/dist/index.js grants`. The grants file holds the Grimmory session of every grant, so the server makes it readable by its own user only. One server process serves one grants file: a second one that finds it in use does not start.
 
 ### A proxy in front of Grimmory
 
@@ -476,6 +513,8 @@ What these notes say Grimmory does holds for the versions the server is tested w
 - **Single sign-on.** If your Grimmory allows only OIDC sign-in, a password works only for admin accounts. Other accounts sign in with `login --sso` or `login --refresh-token`; see [Single sign-on](#single-sign-on).
 - **A tool is missing.** The account may lack its permission (see [Permissions](#permissions)), or `GRIMMORY_MCP_READ_ONLY` or `GRIMMORY_MCP_DISABLE_TOOLS` turned it off (see [Turning tools off](#turning-tools-off)).
 - **Over HTTP, 401.** The client sends no `Authorization: Bearer <token>` header, or another token than `GRIMMORY_MCP_HTTP_TOKEN`. The server's log names the reason.
+- **OAuth: the client says it cannot find how to sign in.** The reverse proxy does not pass the two `/.well-known/` addresses on to the server, or `GRIMMORY_MCP_PUBLIC_URL` is not the address the client uses; see [Signing in with OAuth](#signing-in-with-oauth).
+- **OAuth: a client that worked has to sign in again.** Its grant lapsed after 30 days without use, someone ended it with `grants revoke`, the account signed out everywhere in Grimmory, or the client sent a refresh token a second time, which ends a grant. The server logs the last two with the grant's ID.
 - **Over HTTP, 403 "Origin not allowed".** A browser-based client sends an origin that `GRIMMORY_MCP_HTTP_ORIGINS` does not list; see [Over HTTP](#over-http).
 - **No answers to requests piped in by hand.** The server stops as soon as its input closes, as MCP clients expect, and drops the requests it has not answered yet. With `echo ... | node dist/index.js`, the input closes at once. Keep it open until the answers arrive, or try the server with an MCP client such as the MCP Inspector.
 

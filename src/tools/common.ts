@@ -34,7 +34,7 @@ export interface ToolConfig<InputArgs extends StandardSchemaWithJSON | undefined
   description: string;
   inputSchema?: InputArgs;
   /** The structured content of the tool's answers, which the SDK checks every answer against. */
-  outputSchema?: StandardSchemaWithJSON;
+  outputSchema: StandardSchemaWithJSON;
   annotations?: ToolAnnotations;
   /**
    * The Grimmory permission the tool needs, or the permissions it needs all of; admins have every permission. Left

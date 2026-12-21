@@ -172,7 +172,7 @@ export interface PathCollisionReport extends PathCollisions {
 }
 
 /** Where a naming pattern comes from, as the file tools say it. */
-export const PATTERN_SOURCES: Record<PatternSource, string> = {
+export const PATTERN_SOURCE_WORDS: Record<PatternSource, string> = {
   library: "the library's own pattern",
   default: 'the default pattern',
   none: 'no pattern: files keep their names',
@@ -1040,7 +1040,7 @@ export class ResponseFormatter {
       fields: { autoMove: preview.autoMove ?? null, sharedPaths: preview.sharedPaths, missing: preview.missing },
       empty: 'No book to show.',
       markdown: (book) => {
-        const lines = [`## ${book.bookId}: ${book.title}`, `Pattern: \`${book.pattern}\` (${PATTERN_SOURCES[book.patternSource]})`];
+        const lines = [`## ${book.bookId}: ${book.title}`, `Pattern: \`${book.pattern}\` (${PATTERN_SOURCE_WORDS[book.patternSource]})`];
         if (!book.ok) lines.push(`Not predicted: ${book.reason}`);
         else if (!book.moves) lines.push('Its files stay where they are.');
         else lines.push(...book.files.map((file) => (file.from === file.to ? `- \`${file.from}\` stays` : `- \`${file.from}\` → \`${file.to}\``)));
@@ -1123,7 +1123,7 @@ export class ResponseFormatter {
       const out = [
         '# Path collisions',
         '',
-        `Compared ${report.books} books in ${andList(report.libraries.map((library) => `library ${library.libraryId}${library.name ? ` (${library.name})` : ''}, pattern \`${library.pattern}\` (${PATTERN_SOURCES[library.patternSource]})`))}. ${move}`,
+        `Compared ${report.books} books in ${andList(report.libraries.map((library) => `library ${library.libraryId}${library.name ? ` (${library.name})` : ''}, pattern \`${library.pattern}\` (${PATTERN_SOURCE_WORDS[library.patternSource]})`))}. ${move}`,
       ];
       out.push('', '## Books that point at one file now');
       if (report.shared.length === 0) out.push('None.');

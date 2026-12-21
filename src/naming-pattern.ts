@@ -44,7 +44,8 @@ export const PATTERN_FIELDS = [
 export type Resolution = { ok: true; path: string } | { ok: false; reason: string };
 
 /** Where a book's naming pattern comes from. */
-export type PatternSource = 'library' | 'default' | 'none';
+export const PATTERN_SOURCES = ['library', 'default', 'none'] as const;
+export type PatternSource = (typeof PATTERN_SOURCES)[number];
 
 /** The pattern Grimmory uses for a library: its own, else the default pattern, else the file keeps its name. */
 export function effectivePattern(

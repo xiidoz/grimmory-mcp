@@ -13,6 +13,7 @@
 import { z } from 'zod';
 import { CONFIRM_ARGUMENT } from '../confirmation.js';
 import { READING_DISTRIBUTION_DIMENSIONS } from '../enums.js';
+import { PATTERN_SOURCES } from '../naming-pattern.js';
 import { SIGN_IN_METHODS } from '../services/grimmory-client.js';
 import { SESSION_SOURCES } from '../services/session-store.js';
 import { COVER_SOURCES } from './index.js';
@@ -58,8 +59,8 @@ function message(details: z.ZodRawShape) {
   return z.strictObject({ message: z.string(), ...details, notes });
 }
 
-/** A write that may answer with a preview first: the preview and its confirm token, or the answer. */
-function withPreview(answer: z.ZodType) {
+/** A write that may answer with a preview first: the preview and its confirm token, or one of its answers. */
+function withPreview(...answers: z.ZodType[]) {
   return z.union([
     z.strictObject({
       changed: z.literal(false),
@@ -70,7 +71,7 @@ function withPreview(answer: z.ZodType) {
       expires: z.string(),
       next: z.string(),
     }),
-    answer,
+    ...answers,
   ]);
 }
 
@@ -88,9 +89,10 @@ const bookSummary = z.looseObject({
 });
 
 /** What a write tells of the files Grimmory moved, books that now share a file, and books it could not read again. */
+const sharedPaths = z.array(z.strictObject({ path: z.string(), bookIds: z.array(z.number()) }));
 const moves = {
   movedFiles: z.array(z.strictObject({ bookId: z.number(), from: z.string(), to: z.string() })).optional(),
-  sharedPaths: z.array(z.strictObject({ path: z.string(), bookIds: z.array(z.number()) })).optional(),
+  sharedPaths: sharedPaths.optional(),
   notReadAgain: z.array(z.number()).optional(),
 };
 
@@ -398,3 +400,138 @@ export const ImportSidecarOutputSchema = withPreview(message({ bookId: z.number(
 export const BulkExportSidecarOutputSchema = withPreview(message({ libraryId: z.number(), exported: z.number().optional() }));
 
 export const BulkImportSidecarOutputSchema = withPreview(message({ libraryId: z.number(), imported: z.number().optional() }));
+
+// ---------------------------------------------------------------------------
+// Metadata fetch jobs
+// ---------------------------------------------------------------------------
+
+export const StartMetadataFetchOutputSchema = z.strictObject({
+  jobId: z.string(),
+  libraryId: z.number(),
+  books: z.number().optional(),
+  providers: z.array(z.string()),
+  notEnabled: z.array(z.string()).optional(),
+  status: z.string().optional(),
+  notes,
+});
+
+export const GetMetadataFetchOutputSchema = z.union([
+  z.strictObject({
+    jobs: z.array(
+      z.strictObject({ jobId: z.string(), status: text, totalBooks: num, startedAt: text, completedAt: text, proposalsLeft: z.number() }),
+    ),
+    notes,
+  }),
+  z.strictObject({
+    jobId: z.string(),
+    status: text,
+    completed: num,
+    totalBooks: num,
+    startedAt: text,
+    completedAt: text,
+    proposalsLeft: z.number(),
+    page: z.number(),
+    pages: z.number(),
+    proposals: z.array(
+      z.strictObject({
+        proposalId: z.number(),
+        bookId: z.number(),
+        title: z.string().optional(),
+        missing: z.literal(true).optional(),
+        changes: z.array(
+          z.strictObject({ field: z.string(), now: z.unknown().optional(), fetched: z.unknown(), locked: z.literal(true).optional() }),
+        ),
+      }),
+    ),
+    notes,
+  }),
+]);
+
+const fieldList = z.array(z.string()).optional();
+
+export const ReviewMetadataFetchOutputSchema = withPreview(
+  z.strictObject({
+    jobId: z.string(),
+    accepted: z.array(
+      z.strictObject({
+        proposalId: z.number(),
+        bookId: z.number(),
+        title: z.string(),
+        applied: z.array(z.string()),
+        locked: fieldList,
+        kept: fieldList,
+        same: fieldList,
+        coverNote: z.string().optional(),
+      }),
+    ),
+    rejected: z.array(z.number()),
+    ...moves,
+    notes,
+  }),
+);
+
+export const CancelMetadataFetchOutputSchema = message({ jobId: z.string(), completed: z.number(), totalBooks: z.number() });
+
+// ---------------------------------------------------------------------------
+// Files
+// ---------------------------------------------------------------------------
+
+const patternSource = z.enum(PATTERN_SOURCES);
+const fileMove = z.strictObject({ from: z.string(), to: z.string() });
+const titled = { bookId: z.number(), title: z.string() };
+const leftOut = {
+  leftOut: z.array(z.strictObject({ ...titled, reason: z.string() })).optional(),
+  leftOutCount: z.number().optional(),
+};
+
+export const PreviewFileMovesOutputSchema = list(
+  z.strictObject({
+    ...titled,
+    libraryId: z.number().optional(),
+    pattern: z.string(),
+    patternSource,
+    ok: z.boolean(),
+    moves: z.boolean().optional(),
+    files: z.array(fileMove).optional(),
+    reason: z.string().optional(),
+  }),
+  { autoMove: z.boolean().nullable(), sharedPaths, missing: z.array(z.number()) },
+);
+
+export const MoveFilesOutputSchema = withPreview(
+  message({ changed: z.literal(false), ...leftOut }),
+  z.strictObject({
+    changed: z.boolean(),
+    moved: z.array(z.strictObject({ ...titled, from: z.string().optional(), to: z.string().optional(), files: z.array(fileMove) })),
+    movedCount: z.number(),
+    notMoved: z.array(z.strictObject(titled)),
+    notMovedCount: z.number(),
+    unread: z.array(z.number()),
+    notSent: z.array(z.number()),
+    sharedPaths,
+    stopped: z.string().optional(),
+    ...leftOut,
+    remaining: z.number().optional(),
+    notes,
+  }),
+);
+
+const pathMeetings = z.array(
+  z.strictObject({
+    libraryId: z.number(),
+    path: z.string(),
+    exact: z.boolean(),
+    files: z.array(fileMove.extend(titled)),
+    sharedValues: z.record(z.string(), z.string()),
+  }),
+);
+
+export const FindPathCollisionsOutputSchema = z.strictObject({
+  shared: pathMeetings,
+  collisions: pathMeetings,
+  unpredicted: z.array(z.strictObject({ bookId: z.number(), reason: z.string() })),
+  autoMove: z.boolean().optional(),
+  libraries: z.array(z.strictObject({ libraryId: z.number(), name: z.string().optional(), pattern: z.string(), patternSource })),
+  books: z.number(),
+  notes,
+});

@@ -4,7 +4,7 @@
 
 import type { GrimmoryClient } from '../services/grimmory-client.js';
 import { apiPath } from '../services/grimmory-client.js';
-import { bookTitle, type ResponseFormatter } from '../services/response-formatter.js';
+import { bookTitle, joinExtras, type Extras, type ResponseFormatter } from '../services/response-formatter.js';
 import { CONFIRM_ABOVE, MAX_IDS_READ } from '../constants.js';
 import { LOCK_FIELD_ALIASES, LOCK_FIELDS, SPLIT_METADATA_TYPES } from '../enums.js';
 import {
@@ -49,7 +49,7 @@ import {
   fileMoves,
   isLarge,
   listBooks,
-  movesNote,
+  movesExtras,
   once,
   PREVIEW_MOVES_NOTE,
   Progress,
@@ -58,8 +58,7 @@ import {
   readBooks,
   RETRY_NOTE,
   type ToolServer,
-  unlistedMovesNote,
-  withNote,
+  unlistedMovesExtras,
   writeHints,
 } from './common.js';
 import {
@@ -386,11 +385,11 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
       });
       if (!result.success) return failure(formatter, result, { notFound: `No book with ID ${args.bookId}` });
 
-      let moves: string | undefined;
+      let moves: Extras = {};
       if (files.autoMove !== false) {
         const after = await readBooks(client, [args.bookId], ctx.mcpReq.signal);
         const unread = after.books.length === 0 ? [args.bookId] : [];
-        moves = movesNote(files.autoMove, fileMoves([before], after.books), after.books, unread);
+        moves = movesExtras(files.autoMove, fileMoves([before], after.books), after.books, unread);
       }
       // Grimmory goes on without the cover when it cannot download the image: only a new date shows that it took it.
       const dateField = audiobookCover ? 'audiobookCoverUpdatedOn' : 'coverUpdatedOn';
@@ -398,7 +397,7 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
       const coverSet = coverDate !== undefined && coverDate !== null && coverDate !== metadata?.[dateField];
       const coverFailed = `Grimmory could not download an image from coverUrl, so the ${slot} of book ${args.bookId} stayed as it was.`;
       if (args.coverUrl !== undefined && !coverSet && fields.length === 0) {
-        return formatter.formatError([coverFailed, moves].filter(Boolean).join(' '));
+        return formatter.formatError([coverFailed, ...(moves.markdown ?? [])].join('\n\n'));
       }
       const notes = [
         kept.length > 0 ? `Left as they were, since they have values: ${kept.join(', ')}.` : undefined,
@@ -407,10 +406,14 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
           : coverSet
             ? `Set the ${slot} from coverUrl. ${coverWriteNote(current.data?.primaryFile, files.fileWrites)}`
             : coverFailed,
-        moves,
-      ].filter(Boolean);
-      const saved = formatter.formatMetadata(result.data, args.response_format, `Metadata of book ${args.bookId}`, 'Saved.');
-      return withNote(saved, notes.length > 0 ? notes.join(' ') : undefined);
+      ].filter((note): note is string => note !== undefined);
+      return formatter.formatMetadata(
+        result.data,
+        args.response_format,
+        `Metadata of book ${args.bookId}`,
+        'Saved.',
+        joinExtras({ ...(kept.length > 0 ? { fields: { kept } } : {}), notes }, moves),
+      );
     },
   );
 
@@ -552,14 +555,18 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
       });
       if (!result.success) return failure(formatter, result);
       progress.step('Grimmory accepted the change');
-      const accepted = formatter.text(
-        `Grimmory accepted the change for ${args.bookIds.length} book(s). It skips books it cannot update and only ` +
-          'logs why, so read the books again to confirm.',
-      );
-      if (files.autoMove === false) return accepted;
+      const accepted = (extras?: Extras) =>
+        formatter.message(
+          `Grimmory accepted the change for ${args.bookIds.length} book(s). It skips books it cannot update and only ` +
+            'logs why, so read the books again to confirm.',
+          args.response_format,
+          { bookIds: args.bookIds },
+          extras,
+        );
+      if (files.autoMove === false) return accepted();
       const after = await readBooks(client, args.bookIds, ctx.mcpReq.signal, progress);
       const unread = args.bookIds.filter((id) => !after.books.some((book) => book.id === id));
-      return withNote(accepted, movesNote(files.autoMove, fileMoves(books, after.books), after.books, unread));
+      return accepted(movesExtras(files.autoMove, fileMoves(books, after.books), after.books, unread));
     },
   );
 
@@ -597,9 +604,11 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
       );
       if (!result.success) return failure(formatter, result);
       progress.step(`Grimmory ${args.locked ? 'locked' : 'unlocked'} the fields`);
-      return formatter.text(
+      return formatter.message(
         `${args.locked ? 'Locked' : 'Unlocked'} all metadata fields of ${asArray(result.data).length} book(s): ` +
           `${args.bookIds.join(', ')}.`,
+        args.response_format,
+        { bookIds: args.bookIds, locked: args.locked },
       );
     },
   );
@@ -639,9 +648,11 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
       );
       if (!result.success) return failure(formatter, result);
       progress.step(`Grimmory ${args.locked ? 'locked' : 'unlocked'} the fields`);
-      return formatter.text(
+      return formatter.message(
         `${args.locked ? 'Locked' : 'Unlocked'} ${args.fields.join(', ')} on ${args.bookIds.length} book(s): ` +
           `${args.bookIds.join(', ')}.`,
+        args.response_format,
+        { bookIds: args.bookIds, fields: args.fields, locked: args.locked },
       );
     },
   );
@@ -674,7 +685,7 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
         timeoutMs: client.config.longTimeoutMs,
       });
       if (!result.success) return failure(formatter, result, { forbidden: 'Only admins can recalculate match scores' });
-      return formatter.text('Match scores recalculated.');
+      return formatter.message('Match scores recalculated.', args.response_format);
     },
   );
 
@@ -766,27 +777,27 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
       });
       if (!result.success) return failure(formatter, result);
       progress.step('Grimmory made the change');
-      const merged = formatter.text(
-        `${targets.length > 1 ? 'Split' : 'Merged'} ${andQuoted(args.valuesToMerge)} into ${andQuoted(targets)} ` +
-          `(${args.metadataType}).`,
-      );
-      if (files.autoMove === false) return merged;
-      if (!listed || listed.books.length === 0) return withNote(merged, unlistedMovesNote(files.autoMove));
+      const merged = (extras?: Extras) =>
+        formatter.message(
+          `${targets.length > 1 ? 'Split' : 'Merged'} ${andQuoted(args.valuesToMerge)} into ${andQuoted(targets)} ` +
+            `(${args.metadataType}).`,
+          args.response_format,
+          { metadataType: args.metadataType, valuesToMerge: args.valuesToMerge, targetValues: targets },
+          extras,
+        );
+      if (files.autoMove === false) return merged();
+      if (!listed || listed.books.length === 0) return merged(unlistedMovesExtras(files.autoMove));
 
       const ids = listed.books.map((book) => book.id!);
       const after = await readBooks(client, ids, ctx.mcpReq.signal, progress);
       const unread = ids.filter((id) => !after.books.some((book) => book.id === id));
-      const note = movesNote(files.autoMove, fileMoves(listed.books, after.books), after.books, unread);
       const rest = listed.total - listed.books.length;
-      return withNote(
-        merged,
-        [
-          note,
-          rest > 0 ? `${rest} more book(s) had these values; their files are not listed.` : undefined,
-          'Only books this account can see are listed.',
-        ]
-          .filter(Boolean)
-          .join('\n'),
+      const unlisted = [
+        ...(rest > 0 ? [`${rest} more book(s) had these values; their files are not listed.`] : []),
+        'Only books this account can see are listed.',
+      ];
+      return merged(
+        joinExtras(movesExtras(files.autoMove, fileMoves(listed.books, after.books), after.books, unread), { notes: unlisted }),
       );
     },
   );
@@ -831,9 +842,11 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
         timeoutMs: client.config.longTimeoutMs,
       });
       if (!result.success) return failure(formatter, result);
-      return withNote(
-        formatter.text(`Deleted ${args.valuesToDelete.map((v) => `"${v}"`).join(', ')} (${args.metadataType}) from every book.`),
-        unlistedMovesNote(files.autoMove),
+      return formatter.message(
+        `Deleted ${args.valuesToDelete.map((v) => `"${v}"`).join(', ')} (${args.metadataType}) from every book.`,
+        args.response_format,
+        { metadataType: args.metadataType, valuesToDelete: args.valuesToDelete },
+        unlistedMovesExtras(files.autoMove),
       );
     },
   );

@@ -69,7 +69,7 @@ describe("with sidecar files on", () => {
 
     const imported = await as.confirmed("editor", "grimmory_bulk_import_sidecar", { libraryId });
     expect(imported.isError, imported.text).toBe(false);
-    expect(imported.text).toMatch(/Imported sidecar files in "Workbench"/);
+    expect(imported.json<{ message: string }>().message).toMatch(/Imported sidecar files in "Workbench"/);
   });
 
   it("the sidecar tools are left out without the Edit Single Metadata permission, which Grimmory requires", async () => {

@@ -108,7 +108,11 @@ export function registerReadingTools(server: ToolServer, client: GrimmoryClient,
       };
       const result = await client.post<void>('books/progress', body, { signal: ctx.mcpReq.signal });
       if (!result.success) return failure(formatter, result);
-      return formatter.text(`Progress of "${bookTitle(read.book)}" (book ${args.bookId}) set to ${args.progress}%.`);
+      return formatter.message(
+        `Progress of "${bookTitle(read.book)}" (book ${args.bookId}) set to ${args.progress}%.`,
+        args.response_format,
+        { bookId: args.bookId, progress: args.progress },
+      );
     },
   );
 }

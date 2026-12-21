@@ -71,21 +71,46 @@ function shortenStrings(value: unknown, max: number): unknown {
   return value;
 }
 
+/** A value with its compact JSON, which fits the size limit. */
+export interface FittedValue<T> {
+  value: T;
+  json: string;
+}
+
 /**
- * Serialise `value` as compact JSON that fits in `limit` characters.
- * Long strings are shortened if needed; the JSON itself is never cut.
+ * The value, or a copy with long strings shortened, whose compact JSON fits in `limit` characters; undefined when not
+ * even the shortened copy fits. The JSON itself is never cut.
  */
-export function fitJson(value: unknown, limit: number = CHARACTER_LIMIT): string {
-  const text = JSON.stringify(value) ?? 'null';
-  if (text.length <= limit) return text;
+export function fitValue<T>(value: T, limit: number = CHARACTER_LIMIT): FittedValue<T> | undefined {
+  const json = JSON.stringify(value) ?? 'null';
+  if (json.length <= limit) return { value, json };
   for (let max = 4000; max >= 100; max = Math.floor(max / 2)) {
-    const shortened = JSON.stringify(shortenStrings(value, max));
-    if (shortened.length <= limit) return shortened;
+    const shortened = shortenStrings(value, max) as T;
+    const text = JSON.stringify(shortened);
+    if (text.length <= limit) return { value: shortened, json: text };
   }
-  return JSON.stringify({
-    error: 'The result is too large to show. Ask for fewer items or a single item.',
-    size: text.length,
-  });
+  return undefined;
+}
+
+/**
+ * The largest number of leading items of a list whose rendering fits: `fits(count)` tells whether the first `count`
+ * items fit, and turns false as `count` grows. 0 when not even one item fits.
+ */
+export function fitCount(total: number, fits: (count: number) => boolean): number {
+  if (fits(total)) return total;
+  let low = 1;
+  let high = total - 1;
+  let best = 0;
+  while (low <= high) {
+    const mid = Math.floor((low + high) / 2);
+    if (fits(mid)) {
+      best = mid;
+      low = mid + 1;
+    } else {
+      high = mid - 1;
+    }
+  }
+  return best;
 }
 
 /**
@@ -94,22 +119,7 @@ export function fitJson(value: unknown, limit: number = CHARACTER_LIMIT): string
  * Returns the rendering of the largest count that fits in `limit`.
  */
 export function fitItems(total: number, build: (count: number) => string, limit: number = CHARACTER_LIMIT): string {
-  const all = build(total);
-  if (all.length <= limit) return all;
-  let low = 0;
-  let high = total - 1;
-  let best = build(0);
-  while (low <= high) {
-    const mid = Math.floor((low + high) / 2);
-    const text = build(mid);
-    if (text.length <= limit) {
-      best = text;
-      low = mid + 1;
-    } else {
-      high = mid - 1;
-    }
-  }
-  return best;
+  return build(fitCount(total, (count) => build(count).length <= limit));
 }
 
 /**

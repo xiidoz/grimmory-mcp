@@ -62,7 +62,7 @@ describe("sidecar writes", () => {
       "POST /api/v1/books/1/sidecar/export",
       "GET /api/v1/books/1/sidecar/status",
     ]);
-    expect(result.text).toBe("Wrote the sidecar file of book 1.");
+    expect(result.json<{ message: string }>().message).toBe("Wrote the sidecar file of book 1.");
   });
 
   it("grimmory_export_sidecar reports an export Grimmory accepted but did not write", async () => {
@@ -134,7 +134,7 @@ describe("sidecar writes", () => {
       "GET /api/v1/settings",
       "POST /api/v1/libraries/1/sidecar/export-all",
     ]);
-    expect(result.text).toContain('Asked Grimmory to write the sidecar files in "Reading"; it went through 12 book(s).');
+    expect(result.json<{ message: string }>().message).toContain('Asked Grimmory to write the sidecar files in "Reading"; it went through 12 book(s).');
   });
 
   it("grimmory_bulk_export_sidecar refuses while sidecar files were never turned on (null setting)", async () => {
@@ -171,9 +171,11 @@ describe("sidecar writes", () => {
     const result = await h.call("grimmory_import_sidecar", { bookId: 1 });
 
     expect(result.isError).toBe(false);
-    expect(result.text).toContain(
-      "- book 1: `Pride and Prejudice.epub` → `Jane Austen/Pride and Prejudice/Pride and Prejudice.epub`",
-    );
+    expect(result.json()).toMatchObject({
+      message: "Imported",
+      bookId: 1,
+      movedFiles: [{ bookId: 1, from: "Pride and Prejudice.epub", to: "Jane Austen/Pride and Prejudice/Pride and Prejudice.epub" }],
+    });
   });
 
   it("grimmory_bulk_import_sidecar checks library and auto-move, then imports", async () => {
@@ -182,7 +184,7 @@ describe("sidecar writes", () => {
 
     const result = await h.confirmed("grimmory_bulk_import_sidecar", { libraryId: 1 });
 
-    expect(result.text).toBe('Imported sidecar files in "Reading": 3 book(s).');
+    expect(result.json<{ message: string }>().message).toBe('Imported sidecar files in "Reading": 3 book(s).');
     expect(h.fake.find("GET", "/api/v1/settings")).toBeDefined();
     // Grimmory does not write into comics, so they are not listed.
     expect(h.fake.find("GET", "/api/v1/books/page")).toBeUndefined();

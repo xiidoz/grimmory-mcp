@@ -7,7 +7,7 @@
 
 import type { GrimmoryClient } from '../services/grimmory-client.js';
 import { apiPath } from '../services/grimmory-client.js';
-import type { ResponseFormatter } from '../services/response-formatter.js';
+import type { Extras, ResponseFormatter } from '../services/response-formatter.js';
 import {
   BulkExportSidecarInputSchema,
   BulkImportSidecarInputSchema,
@@ -30,7 +30,7 @@ import {
   failure,
   fileMoves,
   listBooks,
-  movesNote,
+  movesExtras,
   PREVIEW_MOVES_NOTE,
   Progress,
   READ_ONLY,
@@ -38,8 +38,7 @@ import {
   readBooks,
   RETRY_NOTE,
   type ToolServer,
-  unlistedMovesNote,
-  withNote,
+  unlistedMovesExtras,
   writeHints,
 } from './common.js';
 import {
@@ -168,7 +167,7 @@ export function registerSidecarTools(server: ToolServer, client: GrimmoryClient,
         signal: ctx.mcpReq.signal,
       });
       if (!result.success) return failure(formatter, result, bookHints(args.bookId));
-      if (result.data == null) return formatter.text(`Book ${args.bookId} has no sidecar file.`);
+      if (result.data == null) return formatter.message(`Book ${args.bookId} has no sidecar file.`, 'json', { bookId: args.bookId, sidecar: null });
       return formatter.formatSidecarContent(result.data as Record<string, unknown>, args.response_format);
     },
   );
@@ -221,16 +220,20 @@ export function registerSidecarTools(server: ToolServer, client: GrimmoryClient,
         signal: ctx.mcpReq.signal,
       });
       const state = status.success ? status.data?.status : undefined;
-      if (state === 'IN_SYNC') return formatter.text(`Wrote the sidecar file of book ${args.bookId}.`);
+      if (state === 'IN_SYNC') {
+        return formatter.message(`Wrote the sidecar file of book ${args.bookId}.`, 'json', { bookId: args.bookId, status: state });
+      }
       if (state === 'MISSING' || state === 'NOT_APPLICABLE') {
         return formatter.formatError(
           `Grimmory accepted the export but wrote no sidecar file for book ${args.bookId} (status ${state}): the ` +
             'book file may be missing or its folder not writable. Grimmory only logs why.',
         );
       }
-      return formatter.text(
+      return formatter.message(
         `Asked Grimmory to write the sidecar file of book ${args.bookId}` +
           (state ? `; its sidecar status is now ${state}.` : '. Check it with grimmory_get_sidecar_status.'),
+        'json',
+        { bookId: args.bookId, ...(state ? { status: state } : {}) },
       );
     },
   );
@@ -275,11 +278,12 @@ export function registerSidecarTools(server: ToolServer, client: GrimmoryClient,
         signal: ctx.mcpReq.signal,
       });
       if (!result.success) return failure(formatter, result, bookHints(args.bookId));
-      const imported = formatter.text(result.data?.message ?? `Imported the sidecar file of book ${args.bookId}.`);
-      if (files.autoMove === false) return imported;
+      const imported = (extras?: Extras) =>
+        formatter.message(result.data?.message ?? `Imported the sidecar file of book ${args.bookId}.`, 'json', { bookId: args.bookId }, extras);
+      if (files.autoMove === false) return imported();
       const after = await client.get<Book>(apiPath`books/${args.bookId}`, undefined, { signal: ctx.mcpReq.signal });
       const books = after.success ? [{ ...after.data, id: args.bookId }] : [];
-      return withNote(imported, movesNote(files.autoMove, fileMoves([before], books), books, after.success ? [] : [args.bookId]));
+      return imported(movesExtras(files.autoMove, fileMoves([before], books), books, after.success ? [] : [args.bookId]));
     },
   );
 
@@ -315,11 +319,13 @@ export function registerSidecarTools(server: ToolServer, client: GrimmoryClient,
       );
       if (!result.success) return failure(formatter, result);
       const count = result.data?.exported;
-      return formatter.text(
+      return formatter.message(
         `Asked Grimmory to write the sidecar files in "${library.name}"` +
           (count != null ? `; it went through ${count} book(s)` : '') +
           '. Grimmory skips a book whose file is missing or cannot be written and only logs why; check single ' +
           'books with grimmory_get_sidecar_status.',
+        'json',
+        { libraryId: args.libraryId, ...(count != null ? { exported: count } : {}) },
       );
     },
   );
@@ -371,9 +377,11 @@ export function registerSidecarTools(server: ToolServer, client: GrimmoryClient,
       );
       if (!result.success) return failure(formatter, result);
       const count = result.data?.imported;
-      return withNote(
-        formatter.text(`Imported sidecar files in "${library.name}"${count != null ? `: ${count} book(s)` : ''}.`),
-        unlistedMovesNote(files.autoMove),
+      return formatter.message(
+        `Imported sidecar files in "${library.name}"${count != null ? `: ${count} book(s)` : ''}.`,
+        'json',
+        { libraryId: args.libraryId, ...(count != null ? { imported: count } : {}) },
+        unlistedMovesExtras(files.autoMove),
       );
     },
   );

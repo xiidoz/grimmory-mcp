@@ -43,16 +43,22 @@ import {
 type Thumbnail = ApiResponse<Uint8Array | null>;
 
 /** Say what changed, from the author's thumbnail before and after a photo change. */
-function photoOutcome(before: Thumbnail, after: Thumbnail): string {
-  if (!before.success || !after.success) {
-    return 'Grimmory does not report whether the download worked; check the photo in Grimmory.';
-  }
-  if (after.data == null) return 'The author still has no photo: Grimmory could not download or read the image.';
-  if (before.data == null) return 'The author has a photo now.';
-  if (Buffer.from(before.data).equals(after.data)) {
-    return 'The photo did not change: Grimmory could not download or read the image, or it is the same image.';
-  }
-  return 'The photo was replaced.';
+/** What became of an author's photo, as its thumbnail before and after shows it. */
+type PhotoOutcome = 'unknown' | 'none' | 'added' | 'unchanged' | 'replaced';
+
+const PHOTO_OUTCOMES: Record<PhotoOutcome, string> = {
+  unknown: 'Grimmory does not report whether the download worked; check the photo in Grimmory.',
+  none: 'The author still has no photo: Grimmory could not download or read the image.',
+  added: 'The author has a photo now.',
+  unchanged: 'The photo did not change: Grimmory could not download or read the image, or it is the same image.',
+  replaced: 'The photo was replaced.',
+};
+
+function photoOutcome(before: Thumbnail, after: Thumbnail): PhotoOutcome {
+  if (!before.success || !after.success) return 'unknown';
+  if (after.data == null) return 'none';
+  if (before.data == null) return 'added';
+  return Buffer.from(before.data).equals(after.data) ? 'unchanged' : 'replaced';
 }
 
 /**
@@ -343,7 +349,9 @@ export function registerAuthorTools(server: ToolServer, client: GrimmoryClient, 
       const result = await client.post<void>('authors/unmatch', args.authorIds, { signal: ctx.mcpReq.signal });
       if (!result.success) return failure(formatter, result);
       progress.step('Grimmory unmatched the authors');
-      return formatter.text(`Unmatched ${found.length} author(s): ${authorNames(found)}.`);
+      return formatter.message(`Unmatched ${found.length} author(s): ${authorNames(found)}.`, args.response_format, {
+        authorIds: found.map((author) => author.id),
+      });
     },
   );
 
@@ -422,8 +430,11 @@ export function registerAuthorTools(server: ToolServer, client: GrimmoryClient, 
       });
       if (!result.success) return failure(formatter, result, notFound(args.authorId));
       const after = await client.getFile(thumbnail, { signal: ctx.mcpReq.signal });
-      return formatter.text(
-        `Asked Grimmory to set the photo of author ${args.authorId} from ${args.url}. ${photoOutcome(before, after)}`,
+      const photo = photoOutcome(before, after);
+      return formatter.message(
+        `Asked Grimmory to set the photo of author ${args.authorId} from ${args.url}. ${PHOTO_OUTCOMES[photo]}`,
+        args.response_format,
+        { authorId: args.authorId, photo },
       );
     },
   );
@@ -460,7 +471,9 @@ export function registerAuthorTools(server: ToolServer, client: GrimmoryClient, 
         });
       }
       progress.step('Grimmory deleted the authors');
-      return formatter.text(`Deleted ${found.length} author(s): ${authorNames(found)}.`);
+      return formatter.message(`Deleted ${found.length} author(s): ${authorNames(found)}.`, args.response_format, {
+        authorIds: found.map((author) => author.id),
+      });
     },
   );
 

@@ -39,10 +39,11 @@ describe("grimmory_list_libraries", () => {
     h.fake.on("GET", "/api/v1/libraries", [createLibrary(), createLibrary({ id: 2, name: "Poetry" }), createLibrary({ id: 3, name: "New" })]);
     h.fake.on("GET", "/api/v1/libraries/health", { ...createLibraryHealth(), 2: false });
 
-    const body = (await h.call("grimmory_list_libraries", {})).json<ListJson<Library & { foldersReachable?: boolean }>>();
+    const body = (await h.call("grimmory_list_libraries", {})).json<ListJson<Library> & { foldersReachable: Record<string, boolean> }>();
     const markdown = await h.call("grimmory_list_libraries", { response_format: "markdown" });
 
-    expect(body.content.map((library) => library.foldersReachable)).toEqual([true, false, undefined]);
+    // By library ID, and only for the libraries listed.
+    expect(body.foldersReachable).toEqual({ "1": true, "2": false });
     expect(body.note).toContain("every 30 seconds");
     expect(markdown.text).toContain("- **Reading** (ID 1) · 1 folder(s) · folders reachable");
     expect(markdown.text).toContain("- **Poetry** (ID 2) · 1 folder(s) · a folder cannot be reached");

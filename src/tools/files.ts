@@ -437,7 +437,17 @@ export function registerFileTools(server: ToolServer, client: GrimmoryClient, fo
         const where = library
           ? `every file of library ${place(library, undefined)} is already where its naming pattern puts it`
           : `every file of ${scope.inPlace.length === 1 ? 'this book' : `these ${scope.inPlace.length} books`} is already where the naming pattern puts it`;
-        return formatter.text([`Nothing to move: ${where}.`, leftOut].filter(Boolean).join('\n\n'));
+        return formatter.message(
+          `Nothing to move: ${where}.`,
+          args.response_format,
+          {
+            changed: false,
+            ...(scope.leftOut.length > 0
+              ? { leftOut: scope.leftOut.slice(0, MOVE_LIST_LIMIT), leftOutCount: scope.leftOut.length }
+              : {}),
+          },
+          leftOut ? { notes: [leftOut] } : undefined,
+        );
       }
 
       const check = await checkPaths(

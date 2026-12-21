@@ -157,7 +157,7 @@ describe("author writes", () => {
 
     expect(result.isError).toBe(false);
     expect(h.fake.find("POST", "/api/v1/authors/unmatch")!.body).toEqual([7, 8]);
-    expect(result.text).toBe("Unmatched 2 author(s): Jane Austen (7), Charlotte Brontë (8).");
+    expect(result.json()).toEqual({ message: "Unmatched 2 author(s): Jane Austen (7), Charlotte Brontë (8).", authorIds: [7, 8] });
   });
 
   it("grimmory_unmatch_authors refuses authors with locked fields, which Grimmory would clear", async () => {
@@ -245,7 +245,7 @@ describe("author writes", () => {
 
     expect(result.isError).toBe(false);
     expect(h.fake.find("DELETE", "/api/v1/authors")!.body).toEqual([7]);
-    expect(result.text).toBe("Deleted 1 author(s): Jane Austen (7).");
+    expect(result.json()).toEqual({ message: "Deleted 1 author(s): Jane Austen (7).", authorIds: [7] });
   });
 
   it("grimmory_update_author explains a refused rename", async () => {

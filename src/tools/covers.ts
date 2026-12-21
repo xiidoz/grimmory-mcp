@@ -202,12 +202,13 @@ export function registerCoverTools(server: ToolServer, client: GrimmoryClient, f
 
       const unknownFile =
         priority === undefined ? `Which of its files Grimmory uses is not known: library ${book.libraryId} could not be read.` : undefined;
+      const done = { bookId: args.bookId, cover: audiobook ? 'audiobook' : 'book', source: args.source };
       if (args.source === 'file') {
         const from = file?.fileName ? `the cover inside "${file.fileName}"` : 'the cover inside its file';
-        return formatter.text(`Set the ${cover} of ${name} from ${from}. No file was changed.`);
+        return formatter.message(`Set the ${cover} of ${name} from ${from}. No file was changed.`, args.response_format, done);
       }
       const how = args.source === 'url' ? `from ${args.url}` : 'with one Grimmory generated from its title and authors';
-      return formatter.text(`Set the ${cover} of ${name} ${how}. ${unknownFile ?? coverWriteNote(file, settings)}`);
+      return formatter.message(`Set the ${cover} of ${name} ${how}. ${unknownFile ?? coverWriteNote(file, settings)}`, args.response_format, done);
     },
   );
 
@@ -287,10 +288,12 @@ export function registerCoverTools(server: ToolServer, client: GrimmoryClient, f
       const route = args.source === 'file' ? 'books/bulk-regenerate-covers' : 'books/bulk-generate-custom-covers';
       const result = await client.post<void>(route, { bookIds: ids }, { signal });
       if (!result.success) return failure(formatter, result);
-      return formatter.text(
+      return formatter.message(
         [`Grimmory started to ${what}. It works through them in the background and skips locked covers.`, files, missingNote]
           .filter(Boolean)
           .join(' '),
+        args.response_format,
+        { bookIds: ids, ...(missing.length > 0 ? { missing } : {}) },
       );
     },
   );

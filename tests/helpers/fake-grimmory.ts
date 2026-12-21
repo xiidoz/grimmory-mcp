@@ -13,6 +13,7 @@ import type { PageInfo, summariseBook } from "../../src/services/response-format
 import { createGrimmoryServer } from "../../src/server.js";
 import { recordedAnswer } from "./recorded.js";
 import { confirmToken } from "./confirm-token.js";
+import { checkAnswer } from "./answer-check.js";
 
 export const BASE_URL = "https://grimmory.example";
 
@@ -166,6 +167,8 @@ export interface ToolResult {
   text: string;
   /** The text parsed as JSON; T is the shape the test expects. */
   json<T = unknown>(): T;
+  /** The structured content; T is the shape the test expects. */
+  structured<T = Record<string, unknown>>(): T;
 }
 
 /** A progress notification as the client passes it on. */
@@ -244,12 +247,14 @@ export async function createHarness(
         { name, arguments: args },
         callOptions.signal || callOptions.onprogress ? { signal: callOptions.signal, onprogress: callOptions.onprogress } : undefined,
       );
+      checkAnswer(name, args, result);
       const content = (result.content ?? []) as Array<{ type: string; text?: string }>;
       const text = content.filter((block) => block.type === "text").map((block) => block.text ?? "").join("\n");
       return {
         isError: result.isError === true,
         text,
         json: <T>() => JSON.parse(text) as T,
+        structured: <T>() => result.structuredContent as T,
       };
     },
     async confirmed(name, args = {}) {

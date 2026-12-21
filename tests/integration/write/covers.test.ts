@@ -59,7 +59,7 @@ describe("grimmory_set_cover", () => {
     const result = await as.call("editor", "grimmory_set_cover", { bookId: bookId(EPUB), source: "file" });
 
     expect(result.isError, result.text).toBe(false);
-    expect(result.text).toBe(
+    expect(result.json<{ message: string }>().message).toBe(
       `Set the cover of "Northanger Abbey" (book ${bookId(EPUB)}) from the cover inside "Northanger Abbey.epub". No file was changed.`,
     );
     expect(hash(EPUB)).toBe(before);
@@ -71,7 +71,7 @@ describe("grimmory_set_cover", () => {
     const result = await as.call("editor", "grimmory_set_cover", { bookId: bookId(EPUB), source: "url", url: IMAGE });
 
     expect(result.isError, result.text).toBe(false);
-    expect(result.text).toContain('Grimmory also writes it into "Northanger Abbey.epub", replacing the cover inside the file.');
+    expect(result.json<{ message: string }>().message).toContain('Grimmory also writes it into "Northanger Abbey.epub", replacing the cover inside the file.');
     expect(await cover(EPUB)).not.toBe(before.cover);
     expect(hash(EPUB)).not.toBe(before.hash);
   });
@@ -82,7 +82,7 @@ describe("grimmory_set_cover", () => {
     const result = await as.call("editor", "grimmory_set_cover", { bookId: bookId(CBZ), source: "generated" });
 
     expect(result.isError, result.text).toBe(false);
-    expect(result.text).toContain('Grimmory writes no cover into comic files, so "Little Nemo in Slumberland 001.cbz" stays as it was.');
+    expect(result.json<{ message: string }>().message).toContain('Grimmory writes no cover into comic files, so "Little Nemo in Slumberland 001.cbz" stays as it was.');
     expect(await cover(CBZ)).not.toBe(before.cover);
     expect(hash(CBZ)).toBe(before.hash);
   });
@@ -93,8 +93,8 @@ describe("grimmory_set_cover", () => {
     const result = await as.call("editor", "grimmory_set_cover", { bookId: bookId(MP3), source: "generated" });
 
     expect(result.isError, result.text).toBe(false);
-    expect(result.text).toContain(`Set the audiobook cover of "The Tell-Tale Heart" (book ${bookId(MP3)})`);
-    expect(result.text).toContain('Grimmory also writes it into "The Tell-Tale Heart.mp3"');
+    expect(result.json<{ message: string }>().message).toContain(`Set the audiobook cover of "The Tell-Tale Heart" (book ${bookId(MP3)})`);
+    expect(result.json<{ message: string }>().message).toContain('Grimmory also writes it into "The Tell-Tale Heart.mp3"');
     expect(hash(MP3)).not.toBe(before);
   });
 
@@ -138,7 +138,7 @@ describe("grimmory_regenerate_covers", () => {
     const result = await as.call("admin", "grimmory_regenerate_covers", { ...args, confirm: confirmToken(preview) });
 
     expect(result.isError, result.text).toBe(false);
-    expect(result.text).toContain('Grimmory started to regenerate the covers of 5 books in "Workbench" from their files.');
+    expect(result.json<{ message: string }>().message).toContain('Grimmory started to regenerate the covers of 5 books in "Workbench" from their files.');
     // Grimmory works through them in the background.
     await expect.poll(() => cover(CBZ), { timeout: 30_000, interval: 1_000 }).not.toBe(before);
   });
@@ -147,9 +147,9 @@ describe("grimmory_regenerate_covers", () => {
     const result = await as.call("admin", "grimmory_regenerate_covers", { bookIds: [bookId(CBZ), 999_999], source: "generated" });
 
     expect(result.isError, result.text).toBe(false);
-    expect(result.text).toContain("Grimmory started to replace the covers of 1 book with generated ones.");
-    expect(result.text).toContain("Grimmory also writes them into EPUB files up to 50 MB and audio files up to 50 MB");
-    expect(result.text).toContain("Not found, or not visible to this account: IDs 999999.");
+    expect(result.json<{ message: string }>().message).toContain("Grimmory started to replace the covers of 1 book with generated ones.");
+    expect(result.json<{ message: string }>().message).toContain("Grimmory also writes them into EPUB files up to 50 MB and audio files up to 50 MB");
+    expect(result.json<{ message: string }>().message).toContain("Not found, or not visible to this account: IDs 999999.");
   });
 
   it("is left out without the Bulk Regenerate Cover permission, which Grimmory requires", async () => {
@@ -168,7 +168,7 @@ describe("grimmory_update_book_metadata with coverUrl", () => {
     });
 
     expect(result.isError, result.text).toBe(false);
-    expect(result.text).toContain(
+    expect(result.json<{ notes: string[] }>().notes.join("\n")).toContain(
       'Set the audiobook cover from coverUrl. By its Metadata Persistence settings, Grimmory also writes it into "The Tell-Tale Heart.mp3"',
     );
     expect(await audiobookCover(MP3)).not.toBe(before.cover);

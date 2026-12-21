@@ -172,6 +172,12 @@ describe("grimmory_find_path_collisions", () => {
         },
       ],
       unpredicted: [],
+      notes: [
+        "\"Auto-Move Files on Metadata Update\" is on: Grimmory moves a book's files at each metadata change.",
+        "Files that would meet at their next metadata change (collisions): Grimmory would replace the file already at such a " +
+          "path. Tell the books apart in metadata the pattern uses, such as an edition in the title, or use a pattern that " +
+          "tells them apart, such as one with {year}.",
+      ],
     });
     const list = h.fake.apiRequests.find((request) => request.path === "/api/v1/books");
     expect(list?.query.get("stripForListView")).toBe("false");
@@ -384,7 +390,10 @@ describe("grimmory_move_files", () => {
     const result = await h.call("grimmory_move_files", { bookIds: [1] });
 
     expect(result.isError).toBe(false);
-    expect(result.text).toBe("Nothing to move: every file of this book is already where the naming pattern puts it.");
+    expect(result.json()).toEqual({
+      message: "Nothing to move: every file of this book is already where the naming pattern puts it.",
+      changed: false,
+    });
   });
 
   it("asks Grimmory to move ten books at a time", async () => {
@@ -532,7 +541,7 @@ describe("grimmory_move_files", () => {
 
       const result = await h.call("grimmory_move_files", { libraryId: 1 });
 
-      expect(result.text).toBe('Nothing to move: every file of library "Reading" is already where its naming pattern puts it.');
+      expect(result.json<{ message: string }>().message).toBe('Nothing to move: every file of library "Reading" is already where its naming pattern puts it.');
     });
 
     it("refuses a library together with books or a target, and a library it cannot see", async () => {

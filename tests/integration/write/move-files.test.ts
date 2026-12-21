@@ -150,6 +150,9 @@ describe("grimmory_move_files for a whole library", () => {
     for (const file of files) expect(await place(file)).toEqual(seeded(file));
 
     const again = await as.call("admin", "grimmory_move_files", { libraryId: Workbench.id });
-    expect(again.text).toBe('Nothing to move: every file of library "Workbench" is already where its naming pattern puts it.');
+    expect(again.json()).toEqual({
+      message: 'Nothing to move: every file of library "Workbench" is already where its naming pattern puts it.',
+      changed: false,
+    });
   });
 });

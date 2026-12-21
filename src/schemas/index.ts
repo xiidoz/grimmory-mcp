@@ -89,7 +89,7 @@ export function idArraySchema(field: string, max: number) {
 export const ResponseFormatSchema = z
   .enum(['json', 'markdown'], { error: 'response_format must be "json" or "markdown"' })
   .default('json')
-  .describe('Output format: "json" (default, compact) or "markdown" (readable summary)');
+  .describe('Format of the text: "json" (default) or "markdown" (a readable summary); the structured content is the same either way');
 
 /** The token of a preview, which confirms the same call; see src/confirmation.ts. */
 const confirmField = z

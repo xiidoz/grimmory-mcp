@@ -84,7 +84,7 @@ export function registerNotesTools(server: ToolServer, client: GrimmoryClient, f
       if (!result.success) {
         return failure(formatter, result, { notFound: `No note with ID ${args.noteId} belongs to this account` });
       }
-      return formatter.text(`Deleted note ${args.noteId}.`);
+      return formatter.message(`Deleted note ${args.noteId}.`, args.response_format, { noteId: args.noteId });
     },
   );
 }

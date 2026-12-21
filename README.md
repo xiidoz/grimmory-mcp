@@ -10,17 +10,31 @@ Tested with **Grimmory v3.6.0 and v3.7.0**.
 
 - **67 tools** for books, libraries, shelves, authors, reading status, notes, reviews, metadata, metadata fetch jobs, covers, file moves, sidecar files and statistics
 - **Write tools are marked as such**, so clients that honour MCP tool annotations can ask before each change. Turn them all off with one setting, or single tools by name
-- **Signs in with a session you store once in a terminal**, so that no password sits in the client's configuration, or with username and password, or through the proxy in front of Grimmory. Renews the session on its own. Starts even when the sign-in fails, and says why in every tool's answer
+- **Checks before risky changes**: a change to many books first shows what it would change and waits for a confirmation, and the server refuses metadata changes that would make Grimmory move one book's file onto another's. See [Safety](#safety)
+- **Signs in with a session you store once in a terminal**, also through Grimmory's single sign-on, so that no password sits in the client's configuration; or with username and password, or through the proxy in front of Grimmory. Renews the session on its own. Starts even when the sign-in fails, and says why in every tool's answer
 - **Structured content**: each result is an object of the shape its tool's output schema declares, with a text that holds the same data as JSON or, on request, a Markdown summary, both kept within a size limit
 - **Progress** for clients that ask for it, from tools that go through books, authors or ISBNs one at a time and from those that wait on Grimmory's searches and matches
-- **Stdio and HTTP**: MCP clients such as Claude Code and Claude Desktop start the server themselves, or reach it over the network with a token (see [Over HTTP](#over-http)) or, like claude.ai, after their user signed in with OAuth, as their own Grimmory account (see [Signing in with OAuth](#signing-in-with-oauth)). Speaks MCP protocol version 2026-07-28 as well as the earlier 2024 and 2025 versions
+- **Local or remote**: MCP clients such as Claude Code and Claude Desktop start the server themselves, over stdio. Over HTTP, it serves clients on other computers that have a token, and clients such as claude.ai, whose users sign in with OAuth and then act as their own Grimmory accounts. Speaks MCP protocol version 2026-07-28 as well as the earlier 2024 and 2025 versions
+- **A Docker image** for amd64 and arm64, as an alternative to Node.js
 
 ## Requirements
 
-- Node.js 24 or later, or Docker (see [Docker](#docker))
-- A Grimmory account. Use one made for the assistant, with only the permissions it needs (see [Permissions](#permissions)).
+- Node.js 24 or later, or Docker
+- A Grimmory account for the server, made for the assistant, with only the permissions it needs (see [Permissions](#permissions)). Where every client signs in with OAuth, each user signs in with their own account, and the server needs none.
+
+## Choosing a setup
+
+Where your MCP client runs decides how it reaches the server:
+
+| Client | How it reaches the server | Steps |
+|---|---|---|
+| Claude Code, Claude Desktop or another MCP client, on a computer that reaches Grimmory | It starts the server itself, over stdio | [Installation](#installation), [Signing in to Grimmory](#signing-in-to-grimmory), [Adding the server to a client](#adding-the-server-to-a-client) |
+| Clients on other computers, and agents in containers next to Grimmory | Over HTTP, with a token | [Installation](#installation), [Signing in to Grimmory](#signing-in-to-grimmory), [Over HTTP](#over-http) |
+| claude.ai, and connectors added in Claude Desktop | Over HTTP at an https address, where each user signs in with OAuth | [Installation](#installation), [Over HTTP](#over-http), [Signing in with OAuth](#signing-in-with-oauth) |
 
 ## Installation
+
+### From source
 
 ```bash
 git clone https://github.com/xiidoz/grimmory-mcp.git
@@ -29,35 +43,33 @@ npm ci
 npm run build
 ```
 
-This creates `dist/index.js`, which your MCP client starts.
+This creates `dist/index.js`: the server, and its commands, which `node dist/index.js help` lists. MCP clients start it by its absolute path.
 
-## Configuration
+### Docker image
 
-The server reads its settings from environment variables, which you set in your MCP client's configuration.
+Instead of Node.js, you can run the server in a container. The image `ghcr.io/xiidoz/grimmory-mcp` is built for amd64 and arm64. Its tag `edge` follows `main`, and `latest` will follow a release. It takes the same commands, such as `docker run --rm ghcr.io/xiidoz/grimmory-mcp:edge help`, and runs them as user 1000. Docker pulls the image the first time it runs.
 
-| Variable | Required | Meaning |
-|---|---|---|
-| `GRIMMORY_URL` | yes | Address of your Grimmory, for example `https://books.example.org`. A trailing `/api/v1` is ignored. |
-| `GRIMMORY_USERNAME` | with a password | Your Grimmory **username**. Grimmory does not sign in with the e-mail address. |
-| `GRIMMORY_PASSWORD` | see below | The account's password. |
-| `GRIMMORY_PASSWORD_FILE` | see below | A file that holds the password, such as a Docker secret, in place of `GRIMMORY_PASSWORD`. A line break at its end is not part of the password. |
-| `GRIMMORY_HEADERS` | no | Headers for a proxy in front of Grimmory, one per line as `Name: value`. See [A proxy in front of Grimmory](#a-proxy-in-front-of-grimmory). |
-| `GRIMMORY_HEADERS_FILE` | no | A file that holds these headers, in place of `GRIMMORY_HEADERS`. |
-| `GRIMMORY_MCP_SESSION_FILE` | no | Where the `login` command keeps sessions. See [Signing in once](#signing-in-once). |
-| `GRIMMORY_MCP_SSO_LISTEN_ADDRESS` | no | The address `login --sso` listens on for the provider's answer. Default `127.0.0.1`. The Docker image sets `0.0.0.0`, since a published port does not reach a container's own `127.0.0.1`. |
-| `GRIMMORY_EMAIL` | no | Old name of `GRIMMORY_USERNAME`; still read, but set it to the username. |
-| `GRIMMORY_TIMEOUT_MS` | no | How long to wait for Grimmory, in milliseconds. Default `30000`. |
-| `GRIMMORY_LONG_TIMEOUT_MS` | no | Limit for slow calls such as provider searches and library-wide jobs. Default `50000`. |
-| `GRIMMORY_MCP_READ_ONLY` | no | `true` turns off every tool that changes something, so that only reading tools remain. Default `false`. See [Turning tools off](#turning-tools-off). |
-| `GRIMMORY_MCP_DISABLE_TOOLS` | no | Tools to turn off, separated by commas, for example `delete_authors,delete_note`. The `grimmory_` prefix is optional. See [Turning tools off](#turning-tools-off). |
+The container keeps the session that `login` stores, and the grants of OAuth clients, in `/config`. Mount a volume there, such as the named volume `grimmory-mcp` in the examples, so that they outlast the container. A named volume works as it is; a folder of the host has to be writable by user 1000.
 
-The server signs in with the first of these that it has:
+Inside the container, `localhost` is the container itself. If Grimmory runs on the same computer, use `http://host.docker.internal:<port>` with Docker Desktop. On Linux, add `--network host` to the `docker run` options, before the image name (in a client's JSON: `"--network", "host"` after `"run"`).
+
+To build the image yourself, clone the repository as above, skip the npm steps, build it in the clone, and use `grimmory-mcp` in place of `ghcr.io/xiidoz/grimmory-mcp:edge`:
+
+```bash
+docker build -t grimmory-mcp .
+```
+
+The build needs BuildKit, Docker's default builder since Docker Engine 23 (with the buildx plugin, which Docker Desktop and Docker's own packages include). If the build stops with "failed to parse platform", BuildKit is off.
+
+## Signing in to Grimmory
+
+The server signs in to Grimmory as one account, with the first of these that it has:
 
 1. `GRIMMORY_PASSWORD` or `GRIMMORY_PASSWORD_FILE`, with `GRIMMORY_USERNAME`. Set one of the two, not both.
 2. A session that the `login` command stored for `GRIMMORY_URL`; see [Signing in once](#signing-in-once). With `GRIMMORY_USERNAME`, it has to be that account's.
 3. The proxy in front of Grimmory, where Grimmory's remote authentication is on; see [A proxy in front of Grimmory](#a-proxy-in-front-of-grimmory).
 
-Your MCP client keeps these values in its configuration file, a password included. Keep that file private, or sign in once with `login` so that no password needs to be there.
+A password sits in the MCP client's configuration file, or in the environment of a server over HTTP. Keep it private, or sign in once with `login`, so that no password needs to be there.
 
 The server signs in to Grimmory when it starts. If a setting is wrong or the sign-in fails, it starts anyway and logs why on stderr: every tool then answers with the reason, and `grimmory_get_sign_in_status` shows how the server signs in and what went wrong. Fix a wrong setting in the client's configuration and restart the server. A sign-in that failed for another reason is tried again with the next tool call, but after a refused password not for 15 minutes, so that Grimmory does not block the account.
 
@@ -78,7 +90,13 @@ In PowerShell, set the address first with `$env:GRIMMORY_URL = 'https://books.ex
 - **`status`** shows how the server signs in and whether that works, as `grimmory_get_sign_in_status` does.
 - **`logout`** deletes the stored session. Its refresh token stays valid at Grimmory until it runs out, but nothing holds it any more. `logout --everywhere` first signs the account out at Grimmory, which ends every session of the account: the web app's and other programs' too. Grimmory has no way to end only one.
 
-With several accounts on one Grimmory, set `GRIMMORY_USERNAME` for `logout` and for the server, to choose the account. `help` lists the commands. Each exits with 0 on success and 1 on failure.
+In Docker, run `login` with `-it`, since it asks questions, and keep the session in the volume at `/config`:
+
+```bash
+docker run -it --rm -v grimmory-mcp:/config -e GRIMMORY_URL=https://books.example.org ghcr.io/xiidoz/grimmory-mcp:edge login
+```
+
+`logout` and `status` run the same way. With several accounts on one Grimmory, set `GRIMMORY_USERNAME` for `logout` and for the server, to choose the account. `help` lists the commands. Each exits with 0 on success and 1 on failure.
 
 ### Single sign-on
 
@@ -91,6 +109,8 @@ Two settings, made once by whoever runs them:
 
 `--port` sets another port, for example if 53640 is in use; the provider has to allow the address with that port, and `ALLOWED_ORIGINS` to list its origin. `--no-browser` only prints the address.
 
+In Docker, publish the port that the provider sends the browser back to, on `127.0.0.1` only, and open the address that `login` prints, since no browser runs in the container: `docker run -it --rm -p 127.0.0.1:53640:53640 -v grimmory-mcp:/config -e GRIMMORY_URL=https://books.example.org ghcr.io/xiidoz/grimmory-mcp:edge login --sso`.
+
 Grimmory v3.6.0 and v3.7.0 accept a sign-in that comes back to a program on the user's computer, but do not document it, so a later version may refuse it. Without the redirect address at the provider, or if Grimmory refuses, `login --refresh-token` signs in with the web app's session instead:
 
 1. Sign in to Grimmory's web app in a private browser window.
@@ -99,17 +119,32 @@ Grimmory v3.6.0 and v3.7.0 accept a sign-in that comes back to a program on the 
 
 Grimmory accepts each refresh token once, so the web app in that window is signed out at its next renewal. A token is accepted only from 2 minutes after it was issued: `login` waits until then.
 
+### A proxy in front of Grimmory
+
+Some proxies in front of Grimmory, such as an access gateway, let a request through only with credentials of their own. `GRIMMORY_HEADERS` sends headers with every request to Grimmory, sign-in included: one per line, `Name: value`, as `curl -H` takes them. Put them in a file and use `GRIMMORY_HEADERS_FILE` to keep them out of the client's configuration. The server refuses `Authorization`, which carries Grimmory's own token, and the headers it sets itself: `Host`, `Origin`, `Content-Type` and `Content-Length`. It shows the names of the headers it sends, never their values.
+
+Where Grimmory's remote authentication is on (`REMOTE_AUTH_ENABLED=true` in Grimmory's environment), the proxy names the user, and Grimmory signs in whoever it names. Leave out the password then: the server asks Grimmory's public settings whether remote authentication is on, and signs in by the proxy if it is. A password, if set, is used instead.
+
+What the proxies' documentation says about programs:
+
+- **Cloudflare Access**: a service token in `CF-Access-Client-Id` and `CF-Access-Client-Secret`. It identifies the token, not a user, so set the password too.
+- **Authelia**: `Proxy-Authorization: Basic …`, with the user's name and password in Base64, once Authelia's `HeaderProxyAuthorization` strategy is switched on. Authelia then names the user in `Remote-User`, so with remote authentication on, no Grimmory password is needed.
+- **Tailscale Serve** needs no header: it names the user of the device in `Tailscale-User-Login`, which Grimmory's `REMOTE_AUTH_HEADER_USER` can point to.
+- **authentik** and **oauth2-proxy** take a program's credentials only in `Authorization`, which Grimmory's own token needs, so this server cannot pass them.
+
+## Adding the server to a client
+
+The client starts the server and hands it the settings, which [Settings](#settings) lists. The examples sign in with the session that `login` stored, so they need only `GRIMMORY_URL`. To sign in with a password instead, add `GRIMMORY_USERNAME` and `GRIMMORY_PASSWORD`.
+
 ### Claude Code
 
 ```bash
 claude mcp add grimmory --scope user \
   --env GRIMMORY_URL=https://books.example.org \
-  --env GRIMMORY_USERNAME=reader \
-  --env GRIMMORY_PASSWORD='your password' \
   -- node /absolute/path/to/grimmory-mcp/dist/index.js
 ```
 
-The name `grimmory` comes first, because `--env` takes every value up to the `--`. In PowerShell, put the command on one line, or end each line with a backtick (`` ` ``) instead of a backslash. If you installed Claude Code with npm, also write the double dash as `'--'`: PowerShell drops a bare `--` when it runs npm's wrapper script.
+With a password, add `--env GRIMMORY_USERNAME=reader --env GRIMMORY_PASSWORD='your password'` before the `--`. The name `grimmory` comes first, because `--env` takes every value up to the `--`. In PowerShell, put the command on one line, or end each line with a backtick (`` ` ``) instead of a backslash. If you installed Claude Code with npm, also write the double dash as `'--'`: PowerShell drops a bare `--` when it runs npm's wrapper script.
 
 To turn tools off, add for example `--env GRIMMORY_MCP_READ_ONLY=true` or `--env GRIMMORY_MCP_DISABLE_TOOLS=delete_authors,delete_note` before the `--`. Check the server with `claude mcp list`, or with `/mcp` in a session.
 
@@ -124,66 +159,42 @@ Clients that read a JSON configuration take an entry like this one. For Claude D
       "command": "node",
       "args": ["/absolute/path/to/grimmory-mcp/dist/index.js"],
       "env": {
-        "GRIMMORY_URL": "https://books.example.org",
-        "GRIMMORY_USERNAME": "reader",
-        "GRIMMORY_PASSWORD": "your password"
+        "GRIMMORY_URL": "https://books.example.org"
       }
     }
   }
 }
 ```
 
-On Windows, write the path with forward slashes or doubled backslashes, for example `C:/tools/grimmory-mcp/dist/index.js`.
+With a password, add `"GRIMMORY_USERNAME": "reader"` and `"GRIMMORY_PASSWORD": "your password"` to `env`. On Windows, write the path with forward slashes or doubled backslashes, for example `C:/tools/grimmory-mcp/dist/index.js`.
 
-### Docker
+### With Docker
 
-Instead of Node.js, you can run the server in a container. The image `ghcr.io/xiidoz/grimmory-mcp` is built for amd64 and arm64. Its tag `edge` follows `main`, and `latest` will follow a release. Docker pulls the image the first time the client starts it.
-
-The client starts the container itself, with `-i` so that it can talk to the server over stdin and stdout. Never add `-t` (or `-it`): the client's stdin is a pipe, not a terminal, so Docker would refuse to start the container. `-e NAME` without a value hands the container the variable from the client's `env`, so the password does not appear in the command line:
+The client starts the container itself, with `-i` so that it can talk to the server over stdin and stdout. Never add `-t` (or `-it`): the client's stdin is a pipe, not a terminal, so Docker would refuse to start the container. Give it the volume that holds the session:
 
 ```json
 {
   "mcpServers": {
     "grimmory": {
       "command": "docker",
-      "args": ["run", "-i", "--rm", "-e", "GRIMMORY_URL", "-e", "GRIMMORY_USERNAME", "-e", "GRIMMORY_PASSWORD", "ghcr.io/xiidoz/grimmory-mcp:edge"],
+      "args": ["run", "-i", "--rm", "-v", "grimmory-mcp:/config", "-e", "GRIMMORY_URL", "ghcr.io/xiidoz/grimmory-mcp:edge"],
       "env": {
-        "GRIMMORY_URL": "https://books.example.org",
-        "GRIMMORY_USERNAME": "reader",
-        "GRIMMORY_PASSWORD": "your password"
+        "GRIMMORY_URL": "https://books.example.org"
       }
     }
   }
 }
 ```
 
-With Claude Code, replace `-- node ...` at the end of the `claude mcp add` command above with `-- docker run -i --rm -e GRIMMORY_URL -e GRIMMORY_USERNAME -e GRIMMORY_PASSWORD ghcr.io/xiidoz/grimmory-mcp:edge`. Further variables, such as `GRIMMORY_MCP_READ_ONLY`, need both a value in the client's configuration and `-e NAME` in the `docker run` arguments.
+`-e NAME` without a value hands the container the variable from the client's `env`. So with a password, add `"-e", "GRIMMORY_USERNAME", "-e", "GRIMMORY_PASSWORD"` to the arguments and the two values to `env`: the password then does not appear in the command line. Further variables, such as `GRIMMORY_MCP_READ_ONLY`, need both too.
 
-To sign in once instead of passing the password, keep the session in a Docker volume, here `grimmory-mcp`, mounted at `/config`. Run `login` in a terminal, with `-it` this time, since it asks questions:
-
-```bash
-docker run -it --rm -v grimmory-mcp:/config -e GRIMMORY_URL=https://books.example.org ghcr.io/xiidoz/grimmory-mcp:edge login
-```
-
-Then give the client the same volume, and leave out the username and the password: `"args": ["run", "-i", "--rm", "-v", "grimmory-mcp:/config", "-e", "GRIMMORY_URL", "ghcr.io/xiidoz/grimmory-mcp:edge"]`. `logout` and `status` run like `login`.
-
-For `login --sso`, publish the port that the provider sends the browser back to, on `127.0.0.1` only, and open the address that `login` prints, since no browser runs in the container: `docker run -it --rm -p 127.0.0.1:53640:53640 -v grimmory-mcp:/config -e GRIMMORY_URL=https://books.example.org ghcr.io/xiidoz/grimmory-mcp:edge login --sso`.
+With Claude Code, replace `-- node ...` at the end of the `claude mcp add` command above with `-- docker run -i --rm -v grimmory-mcp:/config -e GRIMMORY_URL ghcr.io/xiidoz/grimmory-mcp:edge`.
 
 A file named in `GRIMMORY_PASSWORD_FILE` or `GRIMMORY_HEADERS_FILE` has to be inside the container: mount it, for example with `-v /path/to/password:/run/secrets/grimmory-password:ro`, and set `GRIMMORY_PASSWORD_FILE` to `/run/secrets/grimmory-password`. The server runs as user 1000, which must be able to read the file.
 
-Inside the container, `localhost` is the container itself. If Grimmory runs on the same computer, use `http://host.docker.internal:<port>` with Docker Desktop. On Linux, add `--network host` to the `docker run` options, before the image name (in the JSON above: `"--network", "host"` after `"run"`).
+## Over HTTP
 
-To build the image yourself, clone the repository as in [Installation](#installation), skip the npm steps, build it in the clone, and use `grimmory-mcp` in place of `ghcr.io/xiidoz/grimmory-mcp:edge` above:
-
-```bash
-docker build -t grimmory-mcp .
-```
-
-The build needs BuildKit, Docker's default builder since Docker Engine 23 (with the buildx plugin, which Docker Desktop and Docker's own packages include). If the build stops with "failed to parse platform", BuildKit is off.
-
-### Over HTTP
-
-`http` serves MCP over Streamable HTTP at `/mcp`, for clients that do not start the server themselves: Claude Code on another computer, or agents in containers next to Grimmory. Every request needs a token, and every client that has it acts as the Grimmory account the server signs in with, as set above. Clients that sign in with OAuth, such as claude.ai, act as the account their user signs in with instead; see [Signing in with OAuth](#signing-in-with-oauth).
+`http` serves MCP over Streamable HTTP at `/mcp`, for clients that do not start the server themselves: Claude Code on another computer, or agents in containers next to Grimmory. Every request needs a token, and every client that has it acts as the Grimmory account the server signs in with (see [Signing in to Grimmory](#signing-in-to-grimmory)). Clients that sign in with OAuth, such as claude.ai, act as the account their user signs in with instead; see [Signing in with OAuth](#signing-in-with-oauth).
 
 Make a token, and start the server with it:
 
@@ -210,7 +221,7 @@ claude mcp add --transport http grimmory http://127.0.0.1:6061/mcp --header "Aut
 
 Other clients that take a URL and headers, such as VS Code and Cursor, take the same address and header. claude.ai and the connectors of Claude Desktop send no header of their own: they sign in with OAuth, which needs [Signing in with OAuth](#signing-in-with-oauth). The server serves clients of MCP 2026-07-28, and those of 2025 without sessions: it answers GET and DELETE on `/mcp` with 405. When the account's permissions change, clients of 2026-07-28 that listen for changes hear that the tools changed; others see it at their next `tools/list`.
 
-**Docker.** Publish the port on `127.0.0.1` only. Here the server signs in with the session that `login` stored in the volume (see [Docker](#docker)), and takes the token from the shell's `GRIMMORY_MCP_HTTP_TOKEN`:
+**Docker.** Publish the port on `127.0.0.1` only. Here the server signs in with the session that `login` stored in the volume (see [Signing in once](#signing-in-once)), and takes the token from the shell's `GRIMMORY_MCP_HTTP_TOKEN`:
 
 ```bash
 docker run -d --name grimmory-mcp -p 127.0.0.1:6061:6061 -v grimmory-mcp:/config \
@@ -297,20 +308,27 @@ The provider may skip its own consent page for Grimmory's client; the server's p
 
 **How long a sign-in lasts.** A client gets an access token for an hour, and a refresh token that it exchanges for new tokens; each exchange renews the Grimmory session that the server holds for the grant. A grant that its client does not use for 30 days lapses. When the account signs out everywhere in Grimmory, as `logout --everywhere` does, Grimmory refuses to renew the grant's session, and the grant ends within about an hour.
 
-**Grants.** `grants` lists every grant: its ID, its client, the account, what it may do and how long it lasts. `grants revoke <id>` ends one, and the client has to sign in again; a running server notices within 30 seconds. In Docker, run them in the running container, for example `docker exec grimmory-mcp node /app/dist/index.js grants`. The grants file holds the Grimmory session of every grant, so the server makes it readable by its own user only. One server process serves one grants file: a second one that finds it in use does not start.
+**Grants.** `grants` lists every grant: its ID, its client, the account, what it may do and how long it lasts. `grants revoke <id>` ends one, and the client has to sign in again; a running server notices within 30 seconds. In Docker, run them in the running container, for example `docker exec grimmory-mcp node /app/dist/index.js grants`, and keep `/config`, where the grants file lies, in a volume: otherwise every client has to sign in again when the container is replaced. The grants file holds the Grimmory session of every grant, so the server makes it readable by its own user only. One server process serves one grants file: a second one that finds it in use does not start.
 
-### A proxy in front of Grimmory
+## Settings
 
-Some proxies in front of Grimmory, such as an access gateway, let a request through only with credentials of their own. `GRIMMORY_HEADERS` sends headers with every request to Grimmory, sign-in included: one per line, `Name: value`, as `curl -H` takes them. Put them in a file and use `GRIMMORY_HEADERS_FILE` to keep them out of the client's configuration. The server refuses `Authorization`, which carries Grimmory's own token, and the headers it sets itself: `Host`, `Origin`, `Content-Type` and `Content-Length`. It shows the names of the headers it sends, never their values.
+The server and its commands read these environment variables, which the MCP client, the shell or Docker sets. Those of `http` are in [Over HTTP](#over-http) and [Signing in with OAuth](#signing-in-with-oauth).
 
-Where Grimmory's remote authentication is on (`REMOTE_AUTH_ENABLED=true` in Grimmory's environment), the proxy names the user, and Grimmory signs in whoever it names. Leave out the password then: the server asks Grimmory's public settings whether remote authentication is on, and signs in by the proxy if it is. A password, if set, is used instead.
-
-What the proxies' documentation says about programs:
-
-- **Cloudflare Access**: a service token in `CF-Access-Client-Id` and `CF-Access-Client-Secret`. It identifies the token, not a user, so set the password too.
-- **Authelia**: `Proxy-Authorization: Basic …`, with the user's name and password in Base64, once Authelia's `HeaderProxyAuthorization` strategy is switched on. Authelia then names the user in `Remote-User`, so with remote authentication on, no Grimmory password is needed.
-- **Tailscale Serve** needs no header: it names the user of the device in `Tailscale-User-Login`, which Grimmory's `REMOTE_AUTH_HEADER_USER` can point to.
-- **authentik** and **oauth2-proxy** take a program's credentials only in `Authorization`, which Grimmory's own token needs, so this server cannot pass them.
+| Variable | Required | Meaning |
+|---|---|---|
+| `GRIMMORY_URL` | yes | Address of your Grimmory, for example `https://books.example.org`. A trailing `/api/v1` is ignored. |
+| `GRIMMORY_USERNAME` | with a password | Your Grimmory **username**. Grimmory does not sign in with the e-mail address. |
+| `GRIMMORY_PASSWORD` | see [Signing in](#signing-in-to-grimmory) | The account's password. |
+| `GRIMMORY_PASSWORD_FILE` | see [Signing in](#signing-in-to-grimmory) | A file that holds the password, such as a Docker secret, in place of `GRIMMORY_PASSWORD`. A line break at its end is not part of the password. |
+| `GRIMMORY_HEADERS` | no | Headers for a proxy in front of Grimmory, one per line as `Name: value`. See [A proxy in front of Grimmory](#a-proxy-in-front-of-grimmory). |
+| `GRIMMORY_HEADERS_FILE` | no | A file that holds these headers, in place of `GRIMMORY_HEADERS`. |
+| `GRIMMORY_MCP_SESSION_FILE` | no | Where the `login` command keeps sessions. See [Signing in once](#signing-in-once). |
+| `GRIMMORY_MCP_SSO_LISTEN_ADDRESS` | no | The address `login --sso` listens on for the provider's answer. Default `127.0.0.1`. The Docker image sets `0.0.0.0`, since a published port does not reach a container's own `127.0.0.1`. |
+| `GRIMMORY_EMAIL` | no | Old name of `GRIMMORY_USERNAME`; still read, but set it to the username. |
+| `GRIMMORY_TIMEOUT_MS` | no | How long to wait for Grimmory, in milliseconds. Default `30000`. |
+| `GRIMMORY_LONG_TIMEOUT_MS` | no | Limit for slow calls such as provider searches and library-wide jobs. Default `50000`. |
+| `GRIMMORY_MCP_READ_ONLY` | no | `true` turns off every tool that changes something, so that only reading tools remain. Default `false`. See [Turning tools off](#turning-tools-off). |
+| `GRIMMORY_MCP_DISABLE_TOOLS` | no | Tools to turn off, separated by commas, for example `delete_authors,delete_note`. The `grimmory_` prefix is optional. See [Turning tools off](#turning-tools-off). |
 
 ## Permissions
 
@@ -509,23 +527,34 @@ What these notes say Grimmory does holds for the versions the server is tested w
 
 ## Troubleshooting
 
+### Signing in
+
 - **Every tool answers with an error about the sign-in or the settings.** Ask for `grimmory_get_sign_in_status`: it shows how the server signs in, the last sign-in and why it failed. After fixing a setting, restart the server.
 - **"Sign-in failed (401)".** Check `GRIMMORY_USERNAME`: it must be the username, not the e-mail address. After 5 failed sign-ins, Grimmory blocks the username and your address for 15 minutes.
 - **"no session … is stored".** The server has no password and finds no session for `GRIMMORY_URL`. Run `login` with the same `GRIMMORY_URL` and, if you changed it, the same `GRIMMORY_MCP_SESSION_FILE`; in Docker, with the same volume. See [Signing in once](#signing-in-once).
 - **"The session stored for … has ended".** It went 30 days without use, or the account signed out everywhere. Run `login` again.
+- **"Sign-in by the proxy failed".** The server has no password and no stored session, so it asked the proxy in front of Grimmory to sign it in. Run `login`, or see [A proxy in front of Grimmory](#a-proxy-in-front-of-grimmory).
+- **Single sign-on.** If your Grimmory allows only OIDC sign-in, a password works only for admin accounts. Other accounts sign in with `login --sso` or `login --refresh-token`; see [Single sign-on](#single-sign-on).
 - **`login --sso`: the provider shows an error about the redirect address.** Its admin has to allow `http://127.0.0.1:53640/oauth2-callback` for Grimmory's client; see [Single sign-on](#single-sign-on). Until then, `login --refresh-token` works.
 - **`login --sso`: "Grimmory refused the sign-in from http://127.0.0.1:53640".** Grimmory's `ALLOWED_ORIGINS` leaves out that address: add it, or use `login --refresh-token`.
-- **"Sign-in by the proxy failed".** The server has no password and no stored session, so it asked the proxy in front of Grimmory to sign it in. Run `login`, or see [A proxy in front of Grimmory](#a-proxy-in-front-of-grimmory).
-- **"answered with its web page".** `GRIMMORY_URL` points somewhere other than Grimmory, or your Grimmory version lacks this route. The server is tested with the Grimmory versions named at the top.
-- **403 or "Access denied".** The library is not assigned to the account, or an admin took away a permission since the server last read them; see [Permissions](#permissions).
-- **Single sign-on.** If your Grimmory allows only OIDC sign-in, a password works only for admin accounts. Other accounts sign in with `login --sso` or `login --refresh-token`; see [Single sign-on](#single-sign-on).
+
+### Using the tools
+
 - **A tool is missing.** The account may lack its permission (see [Permissions](#permissions)), or `GRIMMORY_MCP_READ_ONLY` or `GRIMMORY_MCP_DISABLE_TOOLS` turned it off (see [Turning tools off](#turning-tools-off)).
+- **403 or "Access denied".** The library is not assigned to the account, or an admin took away a permission since the server last read them; see [Permissions](#permissions).
+- **"answered with its web page".** `GRIMMORY_URL` points somewhere other than Grimmory, or your Grimmory version lacks this route. The server is tested with the Grimmory versions named at the top.
+
+### Over HTTP and OAuth
+
 - **Over HTTP, 401.** The client sends no `Authorization: Bearer <token>` header, or another token than `GRIMMORY_MCP_HTTP_TOKEN`. The server's log names the reason.
+- **Over HTTP, 403 "Origin not allowed".** A browser-based client sends an origin that `GRIMMORY_MCP_HTTP_ORIGINS` does not list; see [Over HTTP](#over-http).
 - **OAuth: the client says it cannot find how to sign in.** The reverse proxy does not pass the two `/.well-known/` addresses on to the server, or `GRIMMORY_MCP_PUBLIC_URL` is not the address the client uses; see [Signing in with OAuth](#signing-in-with-oauth).
 - **OAuth: the provider refuses the redirect address.** The provider's admin has not added `https://grimmory.example.com/mcp/oauth2-callback`, with your server's address, to Grimmory's client; see [Signing in with OAuth](#signing-in-with-oauth).
 - **OAuth: the sign-in page says that `ALLOWED_ORIGINS` has to list the server's address.** Grimmory refused the provider's answer from the server's address. Add it to Grimmory's `ALLOWED_ORIGINS`, or leave that setting at `*`.
 - **OAuth: a client that worked has to sign in again.** Its grant lapsed after 30 days without use, someone ended it with `grants revoke`, the account signed out everywhere in Grimmory, or the client sent a refresh token a second time, which ends a grant. The server logs the last two with the grant's ID.
-- **Over HTTP, 403 "Origin not allowed".** A browser-based client sends an origin that `GRIMMORY_MCP_HTTP_ORIGINS` does not list; see [Over HTTP](#over-http).
+
+### Other
+
 - **No answers to requests piped in by hand.** The server stops as soon as its input closes, as MCP clients expect, and drops the requests it has not answered yet. With `echo ... | node dist/index.js`, the input closes at once. Keep it open until the answers arrive, or try the server with an MCP client such as the MCP Inspector.
 
 ## Development
@@ -544,26 +573,34 @@ npm run check:docs        # compare the README and the skills with the registere
 npm run check             # lint, typecheck, test:coverage, build, smoke and check:docs
 ```
 
-The tests replace `fetch` with a fake Grimmory, so they need no server. The fake answers as a real Grimmory answered in the integration tests (the recordings in `tests/fixtures/grimmory/`), and the tests check the method, path, query and body of every request. The smoke test starts `dist/index.js` against a small fake Grimmory on 127.0.0.1 and checks the protocol, both the 2026-07-28 opening and the 2025 one, the tool list, also for an account without permissions, sign-in failure and shutdown, over stdio and with `http`. `SMOKE_IMAGE=grimmory-mcp npm run smoke` runs it against a Docker image instead; with Docker Desktop, also set `SMOKE_DOCKER_HOST=host.docker.internal`.
+The tests replace `fetch` with a fake Grimmory, so they need no server. The fake answers as a real Grimmory answered in the integration tests (the recordings in `tests/fixtures/grimmory/`), and the tests check the method, path, query and body of every request. The smoke test starts `dist/index.js` against a small fake Grimmory on 127.0.0.1 and checks the protocol, both the 2026-07-28 opening and the 2025 one, the tool list, also for an account without permissions, sign-in failure and shutdown, over stdio and with `http`, and OAuth's sign-in page with single sign-on. `SMOKE_IMAGE=grimmory-mcp npm run smoke` runs it against a Docker image instead; with Docker Desktop, also set `SMOKE_DOCKER_HOST=host.docker.internal`.
 
-The integration tests need Docker. `npm run test:integration` builds the server, starts the newest of the tested Grimmory versions and MariaDB with `integration/compose.yaml`, seeds them with two libraries, five accounts with different permissions, shelves, reading state, notes and reviews, and calls the tools through the built server as a client would: first the tools that only read, then those that write. A proxy between the server and Grimmory records the requests and the answers, and the recordings that the fake answers from must still match them: a difference fails the run, and `npm run test:integration -- -u` writes the new answers into the recordings. Grimmory stays off the internet: the seed switches off everything in it that reaches out, and its container gets a DNS server that answers nothing, for the author searches that no setting covers. The libraries hold a fixed test set of public-domain books, committed under `integration/library/`: EPUBs from [Standard Ebooks](https://standardebooks.org), and comics, a PDF and audiobooks made by `integration/build-library.mjs`. `integration/library/library.json` lists them, with the metadata Grimmory stores for each, which the tests compare against. The tests use a copy of the set, and everything is removed afterwards; `npm run test:integration -- --keep` leaves the instance running, as the tests left it, and `node integration/run.mjs --down` removes it. `GRIMMORY_IT_IMAGE` runs them against another Grimmory image, named with its tag, and `GRIMMORY_IT_TRANSPORT=http` talks to the server over HTTP instead of stdio. CI runs them over both, and also against the older tested version, without comparing the recordings, which hold the newest version's answers.
+The integration tests need Docker. `npm run test:integration` builds the server and starts, with `integration/compose.yaml`, the newest of the tested Grimmory versions, MariaDB, and Dex as Grimmory's OIDC provider. It seeds them with two libraries, five accounts with different permissions and one that signs in through Dex, shelves, reading state, notes and reviews, and calls the tools through the built server as a client would: first the tools that only read, then those that write. A proxy between the server and Grimmory records the requests and the answers, and the recordings that the fake answers from must still match them: a difference fails the run, and `npm run test:integration -- -u` writes the new answers into the recordings. Grimmory stays off the internet: the seed switches off everything in it that reaches out, and its container gets a DNS server that answers nothing, for the author searches that no setting covers. The libraries hold a fixed test set of public-domain books, committed under `integration/library/`: EPUBs from [Standard Ebooks](https://standardebooks.org), and comics, a PDF and audiobooks made by `integration/build-library.mjs`. `integration/library/library.json` lists them, with the metadata Grimmory stores for each, which the tests compare against. The tests use a copy of the set, and everything is removed afterwards; `npm run test:integration -- --keep` leaves the instance running, as the tests left it, and `node integration/run.mjs --down` removes it. `GRIMMORY_IT_IMAGE` runs them against another Grimmory image, named with its tag, and `GRIMMORY_IT_TRANSPORT=http` talks to the server over HTTP instead of stdio. CI runs them over both, and also against the older tested version, without comparing the recordings, which hold the newest version's answers.
 
 GitHub Actions runs `npm ci`, these checks and `npm pack --dry-run` on Linux and Windows with Node.js 24 and 26, runs the integration tests on Linux and smoke-tests the Docker image. Every day it also runs the integration tests against Grimmory's newest release and nightly image, if they are new, and keeps an issue open while they fail.
 
 ```
 src/
 ├── index.ts                   # command-line entry: configuration, sign-in, stdio or HTTP, shutdown
-├── cli.ts                     # the commands: login, logout, status, token, help
+├── cli.ts                     # the commands: login, logout, status, token, grants, help
 ├── http.ts                    # MCP over Streamable HTTP: the token, the checks, the shutdown
 ├── lib.ts                     # library entry: what other programs import
 ├── server.ts                  # builds the MCP server and registers the tools
+├── permissions.ts             # Grimmory's permissions, and the tools each one unlocks
+├── confirmation.ts            # the signed tokens that confirm a large change
+├── naming-pattern.ts          # where Grimmory puts a book's files
 ├── constants.ts, enums.ts     # limits and Grimmory's enum values
 ├── utils.ts                   # logging to stderr, HTML stripping, output limits
 ├── types.ts                   # Grimmory's request and response shapes
 ├── schemas/                   # tool inputs (index.ts) and outputs (output.ts), in Zod
+├── oauth/                     # OAuth for clients of `http`: the endpoints, the sign-in page, clients and grants
 ├── services/
 │   ├── grimmory-client.ts     # HTTP client: sign-in, refresh, timeouts, event streams
-│   └── response-formatter.ts  # Structured content, and its text as JSON or Markdown
+│   ├── session-store.ts       # the sessions that login stores
+│   ├── sso.ts                 # single sign-on through Grimmory's identity provider
+│   ├── grant-store.ts         # the grants file of OAuth clients
+│   ├── locked-file.ts         # files that several processes change
+│   └── response-formatter.ts  # structured content, and its text as JSON or Markdown
 └── tools/                     # one file per tool group; common.ts holds what they share
 tests/                         # Vitest tests against a fake Grimmory
 tests/integration/             # Vitest tests against a real Grimmory

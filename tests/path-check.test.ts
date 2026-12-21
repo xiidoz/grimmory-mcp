@@ -514,6 +514,21 @@ describe("the writes that move files", () => {
     expect(h.fake.find("POST", "/api/v1/books/1/sidecar/import")).toBeDefined();
   });
 
+  it("grimmory_import_sidecar answers with a preview when it cannot check, and imports once confirmed", async () => {
+    serve([bookAt(1, "Pride and Prejudice.epub"), emma()], { pattern: "{unknown}" });
+    h.fake.on("GET", "/api/v1/books/1/sidecar", { version: "1.0", metadata: { title: "Emma" } });
+    h.fake.on("POST", "/api/v1/books/1/sidecar/import", { message: "Imported" });
+
+    const preview = await h.call("grimmory_import_sidecar", { bookId: 1 });
+    expect(preview.json<{ changed: boolean }>().changed).toBe(false);
+    expect(preview.json<{ note: string }>().note).toContain("This server could not check where Grimmory will move the files");
+    expect(h.fake.find("POST", "/api/v1/books/1/sidecar/import")).toBeUndefined();
+
+    const result = await h.confirmed("grimmory_import_sidecar", { bookId: 1 });
+    expect(result.isError, result.text).toBe(false);
+    expect(result.json()).toMatchObject({ message: "Imported", bookId: 1 });
+  });
+
   it("grimmory_bulk_import_sidecar reads every sidecar file of the library, and refuses a collision", async () => {
     serve([bookAt(1, "Pride and Prejudice.epub"), emma()]);
     h.fake.on("GET", "/api/v1/libraries/1", createLibrary());

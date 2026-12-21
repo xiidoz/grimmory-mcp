@@ -37,17 +37,20 @@ const pageInfo = z.strictObject({
   totalBooks: z.number().optional(),
 });
 
-/** A list: its items, the page they are on, and how many the size limit left out. */
+/** A list: its items, and how many the size limit left out. */
 function list(item: z.ZodType, fields: z.ZodRawShape = {}) {
   return z.strictObject({
     content: z.array(item),
-    page: pageInfo.optional(),
-    hasNext: z.boolean().optional(),
     omitted: z.number().optional(),
     omittedNote: z.string().optional(),
     note: z.string().optional(),
     ...fields,
   });
+}
+
+/** A list that Grimmory pages, with the page its items are on. */
+function pagedList(item: z.ZodType) {
+  return list(item, { page: pageInfo, hasNext: z.boolean() });
 }
 
 /** A sentence, such as a confirmation, with what the tool knows of what it did. */
@@ -84,8 +87,12 @@ const bookSummary = z.looseObject({
   library: z.looseObject({ id: z.number(), name: z.string().optional() }).optional(),
 });
 
-/** A list of books, paged or not. */
-const bookList = list(bookSummary);
+/** What a write tells of the files Grimmory moved, books that now share a file, and books it could not read again. */
+const moves = {
+  movedFiles: z.array(z.strictObject({ bookId: z.number(), from: z.string(), to: z.string() })).optional(),
+  sharedPaths: z.array(z.strictObject({ path: z.string(), bookIds: z.array(z.number()) })).optional(),
+  notReadAgain: z.array(z.number()).optional(),
+};
 
 // ---------------------------------------------------------------------------
 // Grimmory's objects
@@ -110,6 +117,19 @@ const shelf = z.looseObject({ id: z.number(), name: text, publicShelf: z.boolean
 
 const note = z.looseObject({ id: z.number(), bookId: num, title: text, content: text, createdAt: text, updatedAt: text });
 
+const bookMetadata = z.looseObject({
+  title: text,
+  authors: strings,
+  publisher: text,
+  publishedDate: text,
+  isbn13: text,
+  seriesName: text,
+  seriesNumber: num,
+});
+
+/** Metadata, or `{metadata: null, note}` when there is none. */
+const metadataOrNone = z.union([z.strictObject({ metadata: z.null(), note: z.string() }), bookMetadata]);
+
 const author = z.looseObject({ id: z.number(), name: text, description: text, asin: text });
 
 const review = z.looseObject({ id: num, metadataProvider: text, reviewerName: text, title: text, rating: num, date: text, body: text });
@@ -123,7 +143,7 @@ const distribution = z.looseObject({
 // Books
 // ---------------------------------------------------------------------------
 
-export const ListBooksOutputSchema = bookList;
+export const ListBooksOutputSchema = pagedList(bookSummary);
 
 export const ListFacetsOutputSchema = z.union([
   z.strictObject({
@@ -191,7 +211,7 @@ export const ListShelvesOutputSchema = z.strictObject({
   notes,
 });
 
-export const GetShelfBooksOutputSchema = bookList;
+export const GetShelfBooksOutputSchema = pagedList(bookSummary);
 
 // ---------------------------------------------------------------------------
 // Statistics and the notebook
@@ -199,9 +219,9 @@ export const GetShelfBooksOutputSchema = bookList;
 
 export const GetStatsOutputSchema = z.record(z.enum(READING_DISTRIBUTION_DIMENSIONS), distribution);
 
-export const GetSimilarBooksOutputSchema = bookList;
+export const GetSimilarBooksOutputSchema = list(bookSummary);
 
-export const GetNotebookOutputSchema = list(
+export const GetNotebookOutputSchema = pagedList(
   z.looseObject({
     id: z.number(),
     type: text,
@@ -238,7 +258,7 @@ export const UpdateProgressOutputSchema = message({ bookId: z.number(), progress
 /** What became of an author's photo, as its thumbnail before and after shows it. */
 export const AUTHOR_PHOTO_OUTCOMES = ['unknown', 'none', 'added', 'unchanged', 'replaced'] as const;
 
-export const ListAuthorsOutputSchema = list(
+export const ListAuthorsOutputSchema = pagedList(
   z.looseObject({ id: z.number(), name: text, asin: text, bookCount: num, hasPhoto: z.boolean().nullish() }),
 );
 
@@ -317,3 +337,64 @@ export const GetSignInStatusOutputSchema = z.strictObject({
   account: z.strictObject({ permissions: z.array(z.string()), libraries: z.array(z.string()) }).optional(),
   notes,
 });
+
+// ---------------------------------------------------------------------------
+// Metadata
+// ---------------------------------------------------------------------------
+
+export const ListMetadataProvidersOutputSchema = list(z.strictObject({ name: text, enabled: z.boolean() }));
+
+export const LookupIsbnOutputSchema = metadataOrNone;
+
+export const BatchIsbnLookupOutputSchema = list(
+  z.strictObject({ isbn: z.string(), found: z.boolean(), metadata: bookMetadata.optional(), error: z.string().optional() }),
+);
+
+export const UpdateBookMetadataOutputSchema = withPreview(
+  z.strictObject({ metadata: bookMetadata.nullable(), note: z.string().optional(), kept: z.array(z.string()).optional(), ...moves, notes }),
+);
+
+export const GetFileMetadataOutputSchema = metadataOrNone;
+
+export const GetComicInfoOutputSchema = metadataOrNone;
+
+export const BulkEditMetadataOutputSchema = withPreview(message({ bookIds: z.array(z.number()), ...moves }));
+
+export const ToggleAllLocksOutputSchema = withPreview(message({ bookIds: z.array(z.number()), locked: z.boolean() }));
+
+export const ToggleFieldLocksOutputSchema = withPreview(
+  message({ bookIds: z.array(z.number()), fields: z.array(z.string()), locked: z.boolean() }),
+);
+
+export const RecalculateMatchScoresOutputSchema = withPreview(message({}));
+
+export const GetLockFieldsOutputSchema = list(z.string());
+
+export const ConsolidateMetadataOutputSchema = withPreview(
+  message({ metadataType: z.string(), valuesToMerge: z.array(z.string()), targetValues: z.array(z.string()), ...moves }),
+);
+
+export const DeleteMetadataValuesOutputSchema = withPreview(
+  message({ metadataType: z.string(), valuesToDelete: z.array(z.string()) }),
+);
+
+export const ProspectiveMetadataOutputSchema = list(bookMetadata);
+
+// ---------------------------------------------------------------------------
+// Sidecar files
+// ---------------------------------------------------------------------------
+
+export const GetSidecarOutputSchema = z.union([
+  message({ bookId: z.number(), sidecar: z.null() }),
+  z.looseObject({ version: text, metadata: z.looseObject({ title: text, authors: strings }).nullish() }),
+]);
+
+export const GetSidecarStatusOutputSchema = z.looseObject({ status: text });
+
+export const ExportSidecarOutputSchema = message({ bookId: z.number(), status: z.string().optional() });
+
+export const ImportSidecarOutputSchema = withPreview(message({ bookId: z.number(), ...moves }));
+
+export const BulkExportSidecarOutputSchema = withPreview(message({ libraryId: z.number(), exported: z.number().optional() }));
+
+export const BulkImportSidecarOutputSchema = withPreview(message({ libraryId: z.number(), imported: z.number().optional() }));

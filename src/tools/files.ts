@@ -7,7 +7,7 @@ import type { ApiResponse, GrimmoryClient } from '../services/grimmory-client.js
 import {
   bookTitle,
   leftOutText,
-  PATTERN_SOURCES,
+  PATTERN_SOURCE_WORDS,
   type FileMoveReport,
   type FilePreview,
   type FormattedResponse,
@@ -15,6 +15,11 @@ import {
   type ResponseFormatter,
 } from '../services/response-formatter.js';
 import { FindPathCollisionsInputSchema, MoveFilesInputSchema, PreviewFileMovesInputSchema } from '../schemas/index.js';
+import {
+  FindPathCollisionsOutputSchema,
+  MoveFilesOutputSchema,
+  PreviewFileMovesOutputSchema,
+} from '../schemas/output.js';
 import { changedMetadata, effectivePattern, pathsInCommon, planBookMoves, type BookMoves, type PatternSource } from '../naming-pattern.js';
 import type { AppSettingsSubset, Book, Library } from '../types.js';
 import { andList } from '../utils.js';
@@ -331,6 +336,7 @@ export function registerFileTools(server: ToolServer, client: GrimmoryClient, fo
         'checked. Patterns with parts this server cannot resolve as Grimmory would, and books kept as a folder, ' +
         'are reported as not predicted.',
       inputSchema: PreviewFileMovesInputSchema,
+      outputSchema: PreviewFileMovesOutputSchema,
       annotations: READ_ONLY,
     },
     async (args, ctx) => {
@@ -397,6 +403,7 @@ export function registerFileTools(server: ToolServer, client: GrimmoryClient, fo
         'Grimmory did not move. grimmory_preview_file_moves shows where files go after a metadata change. ' +
         RETRY_NOTE,
       inputSchema: MoveFilesInputSchema,
+      outputSchema: MoveFilesOutputSchema,
       annotations: writeHints({ destructive: true, idempotent: true }),
       // Grimmory checks Manage Library; its web app offers Organize Files to accounts with Move/Organize Files.
       permission: ['canManageLibrary', 'canMoveOrganizeFiles'],
@@ -470,7 +477,7 @@ export function registerFileTools(server: ToolServer, client: GrimmoryClient, fo
       if (!confirm.confirmed) {
         const lines = planned.flatMap(previewLines);
         const patterns = [...new Map(planned.map((move) => [move.library.id, move])).values()].map(
-          (move) => `Naming pattern of ${place(move.library, undefined)}: \`${move.pattern}\` (${PATTERN_SOURCES[move.patternSource]}).`,
+          (move) => `Naming pattern of ${place(move.library, undefined)}: \`${move.pattern}\` (${PATTERN_SOURCE_WORDS[move.patternSource]}).`,
         );
         const notes = [
           lines.length > MOVE_LIST_LIMIT ? `The list shows the first ${MOVE_LIST_LIMIT} of ${lines.length} moves.` : undefined,
@@ -579,6 +586,7 @@ export function registerFileTools(server: ToolServer, client: GrimmoryClient, fo
         "server cannot resolve, are listed as not predicted. It reads Grimmory's full book list, with every file, " +
         'in one request.',
       inputSchema: FindPathCollisionsInputSchema,
+      outputSchema: FindPathCollisionsOutputSchema,
       annotations: READ_ONLY,
     },
     async (args, ctx) => {

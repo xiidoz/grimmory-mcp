@@ -147,32 +147,13 @@ describe("annotations", () => {
 });
 
 describe("output schemas", () => {
-  const WITH_OUTPUT_SCHEMA = [
-    "grimmory_list_books", "grimmory_list_facets", "grimmory_get_books", "grimmory_get_series", "grimmory_get_book",
-    "grimmory_list_libraries", "grimmory_get_library", "grimmory_find_duplicates", "grimmory_list_shelves",
-    "grimmory_get_shelf_books", "grimmory_get_stats", "grimmory_get_similar_books", "grimmory_get_recommendations",
-    "grimmory_get_notebook", "grimmory_list_notes", "grimmory_create_note", "grimmory_delete_note",
-    "grimmory_update_read_status", "grimmory_update_rating", "grimmory_update_progress", "grimmory_list_authors",
-    "grimmory_get_author", "grimmory_find_author_by_name", "grimmory_get_book_authors", "grimmory_update_author",
-    "grimmory_search_author_metadata", "grimmory_match_author", "grimmory_quick_match_author", "grimmory_unmatch_authors",
-    "grimmory_search_author_photos", "grimmory_set_author_photo_url", "grimmory_delete_authors",
-    "grimmory_auto_match_authors", "grimmory_list_reviews", "grimmory_refresh_reviews", "grimmory_delete_review",
-    "grimmory_delete_all_book_reviews", "grimmory_set_cover", "grimmory_regenerate_covers", "grimmory_get_sign_in_status",
-    "grimmory_list_metadata_providers", "grimmory_lookup_isbn", "grimmory_batch_isbn_lookup",
-    "grimmory_update_book_metadata", "grimmory_get_file_metadata", "grimmory_get_comic_info",
-    "grimmory_bulk_edit_metadata", "grimmory_toggle_all_locks", "grimmory_toggle_field_locks",
-    "grimmory_recalculate_match_scores", "grimmory_get_lock_fields", "grimmory_consolidate_metadata",
-    "grimmory_delete_metadata_values", "grimmory_prospective_metadata", "grimmory_get_sidecar",
-    "grimmory_get_sidecar_status", "grimmory_export_sidecar", "grimmory_import_sidecar", "grimmory_bulk_export_sidecar",
-    "grimmory_bulk_import_sidecar",
-  ];
-
-  it("lists an object output schema for the tools that have one", async () => {
+  it("lists an object output schema for every tool", async () => {
     h = await createHarness();
     const tools = await listTools(h);
 
-    expect(tools.filter((t) => t.outputSchema).map((t) => t.name).sort()).toEqual([...WITH_OUTPUT_SCHEMA].sort());
-    for (const tool of tools.filter((t) => t.outputSchema)) {
+    expect(tools).toHaveLength(67);
+    expect(tools.filter((t) => !t.outputSchema).map((t) => t.name)).toEqual([]);
+    for (const tool of tools) {
       const schema = tool.outputSchema as { type?: string; anyOf?: Array<{ type?: string }> };
       const types = schema.anyOf ? schema.anyOf.map((member) => member.type) : [schema.type];
       expect(new Set(types), tool.name).toEqual(new Set(["object"]));

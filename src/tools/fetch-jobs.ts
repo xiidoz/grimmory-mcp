@@ -11,6 +11,12 @@ import {
   ReviewMetadataFetchInputSchema,
   StartMetadataFetchInputSchema,
 } from '../schemas/index.js';
+import {
+  CancelMetadataFetchOutputSchema,
+  GetMetadataFetchOutputSchema,
+  ReviewMetadataFetchOutputSchema,
+  StartMetadataFetchOutputSchema,
+} from '../schemas/output.js';
 import { apiPath, type GrimmoryClient } from '../services/grimmory-client.js';
 import { bookTitle, type Extras, type FormattedResponse, type ResponseFormatter } from '../services/response-formatter.js';
 import type {
@@ -339,6 +345,7 @@ export function registerFetchJobTools(server: ToolServer, client: GrimmoryClient
         `or a library, needs the "${PERMISSION_LABELS.canBulkAutoFetchMetadata}" permission too, and, when the fetch ` +
         `settings apply results without review, "${PERMISSION_LABELS.canBulkCustomFetchMetadata}". ${RETRY_NOTE}`,
       inputSchema: StartMetadataFetchInputSchema,
+      outputSchema: StartMetadataFetchOutputSchema,
       annotations: writeHints({ destructive: false, idempotent: false, external: true }),
       permission: 'canAccessTaskManager',
     },
@@ -512,6 +519,7 @@ export function registerFetchJobTools(server: ToolServer, client: GrimmoryClient
         "jobs with proposals left; read a running or stopped job by its ID. Grimmory's clean-up task removes jobs " +
         'that finished more than three days before.',
       inputSchema: GetMetadataFetchInputSchema,
+      outputSchema: GetMetadataFetchOutputSchema,
       annotations: READ_ONLY,
       permission: 'canEditMetadata',
     },
@@ -617,6 +625,7 @@ export function registerFetchJobTools(server: ToolServer, client: GrimmoryClient
         `${FILE_NOTE} ${PATH_CHECK_NOTE} ` +
         `${confirmWhenNote(`With more than ${CONFIRM_ABOVE} books to change, or when ${PATH_RISK}`)} ${RETRY_NOTE}`,
       inputSchema: ReviewMetadataFetchInputSchema,
+      outputSchema: ReviewMetadataFetchOutputSchema,
       annotations: writeHints({ destructive: true, idempotent: true, external: true }),
       permission: 'canEditMetadata',
     },
@@ -838,6 +847,7 @@ export function registerFetchJobTools(server: ToolServer, client: GrimmoryClient
         'of the books done stay for review with grimmory_get_metadata_fetch. It reads the job first, which needs the ' +
         `"${PERMISSION_LABELS.canEditMetadata}" permission too. ${RETRY_NOTE}`,
       inputSchema: CancelMetadataFetchInputSchema,
+      outputSchema: CancelMetadataFetchOutputSchema,
       annotations: writeHints({ destructive: false, idempotent: true }),
       permission: 'canAccessTaskManager',
     },

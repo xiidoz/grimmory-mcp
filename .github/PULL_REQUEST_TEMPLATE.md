@@ -15,5 +15,5 @@ repository.
 - [ ] `npm run check` passes
 - [ ] Title and commit messages follow Conventional Commits; a breaking change is marked with `!` and a `BREAKING CHANGE:` footer
 - [ ] A new or changed tool has tests against the fake Grimmory, and the README's tool tables and the skills are updated
-- [ ] Every write tool is annotated, and a tool that deletes or replaces data is opt-in
+- [ ] Every write tool is annotated: `readOnlyHint: false`, and `destructiveHint: true` when it replaces or deletes data
 - [ ] Nothing ran against a real library, only against the fake Grimmory or a throwaway instance

@@ -9,7 +9,7 @@
       "id": "grimmory",
       "name": "Grimmory",
       "secret": "grimmory-mcp-it",
-      "redirectURIs": ["http://127.0.0.1:53640/oauth2-callback"]
+      "redirectURIs": ["http://127.0.0.1:53640/oauth2-callback", "http://127.0.0.1:53641/mcp/oauth2-callback"]
     }
   ],
   "staticPasswords": [

@@ -1,7 +1,8 @@
 /**
  * The sign-in page of the authorization endpoint, and its error page: plain HTML with one stylesheet, no scripts and
  * nothing from elsewhere. The page names the client, says where its name comes from, shows prominently where the
- * browser goes afterwards, and says what the client will be able to do. Signing in there is the consent.
+ * browser goes afterwards, and says what the client will be able to do. The user signs in with a Grimmory password,
+ * or with Grimmory's single sign-on, and chooses what the client may do: that is the consent.
  */
 
 import { createHash } from 'node:crypto';
@@ -11,6 +12,7 @@ const STYLE = `
 body{font:16px/1.5 system-ui,sans-serif;margin:0;background:#f4f4f5;color:#18181b}
 main{max-width:30rem;margin:2rem auto;background:#fff;border-radius:.5rem;padding:1.5rem 2rem;box-shadow:0 1px 3px #0002}
 h1{font-size:1.4rem;margin:0 0 1rem}
+h2{font-size:1.05rem;margin:1.6rem 0 0}
 .where{border:2px solid #b45309;background:#fffbeb;border-radius:.4rem;padding:.6rem .8rem;margin:1rem 0}
 .where strong{font-size:1.15rem;word-break:break-all}
 .error{border:2px solid #b91c1c;background:#fef2f2;border-radius:.4rem;padding:.6rem .8rem;margin:1rem 0}
@@ -75,6 +77,12 @@ export interface SignInPage {
   username?: string;
   /** The server's own address, as the user should see it in the browser. */
   publicUrl: string;
+  /** Whether the page takes Grimmory passwords. */
+  passwords: boolean;
+  /** Grimmory's identity provider, when Grimmory offers single sign-on: its name, and the host the browser goes to. */
+  sso?: { name: string; host: string };
+  /** Whether Grimmory has single sign-on on, but the server cannot use it just now. */
+  ssoUnavailable?: boolean;
 }
 
 /** Where a client's name comes from, as the page says it. */
@@ -85,6 +93,38 @@ function nameSource(client: OAuthClient): string {
 
 export function signInPage(view: SignInPage): string {
   const redirect = new URL(view.redirectUri);
+  const hidden = `<input type="hidden" name="request" value="${escapeHtml(view.request)}">
+<input type="hidden" name="csrf" value="${escapeHtml(view.csrf)}">`;
+  const allow = `<div class="buttons">
+<button type="submit" name="access" value="read" class="allow">Allow reading</button>
+<button type="submit" name="access" value="read-write" class="allow">Allow reading and changes</button>
+</div>`;
+  const ways: string[] = [];
+  if (view.passwords) {
+    ways.push(`<h2>With your Grimmory password</h2>
+<form method="post" action="authorize">
+${hidden}
+<label for="username">Grimmory username</label>
+<input type="text" id="username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" value="${escapeHtml(view.username ?? '')}">
+<label for="password">Password</label>
+<input type="password" id="password" name="password" autocomplete="current-password">
+${allow}
+</form>`);
+  }
+  if (view.sso) {
+    ways.push(`<h2>With ${escapeHtml(view.sso.name)}</h2>
+<form method="post" action="authorize">
+${hidden}
+<input type="hidden" name="method" value="sso">
+<p class="small">Your browser goes to ${escapeHtml(view.sso.host)} to sign in, and comes back here.</p>
+${allow}
+</form>`);
+  }
+  if (view.ssoUnavailable) ways.push(`<p class="small">Single sign-on is unavailable just now. The server's log says why.</p>`);
+  if (!view.passwords && !view.sso && !view.ssoUnavailable) {
+    ways.push(`<div class="error" role="alert">No one can sign in here just now: Grimmory has single sign-on off, and this server takes no passwords. Tell the server's admin.</div>`);
+  }
+  const footer = view.passwords ? ' It passes your password to Grimmory and keeps it nowhere.' : '';
   return page(
     'Sign in to Grimmory',
     `<h1>Sign in to Grimmory</h1>
@@ -93,20 +133,14 @@ export function signInPage(view: SignInPage): string {
 <div class="where">After you sign in, your browser goes to<br><strong>${escapeHtml(redirect.host)}</strong><br>Sign in only if you trust that address.</div>
 <p class="small">With reading, the client reads your books, libraries, shelves, notes, reviews, reading status and statistics. With changes, it can also change metadata, covers, shelves, notes, reviews and reading status, delete some of them, and move and rename book files. It can never do more than your Grimmory account may do.</p>
 ${view.error ? `<div class="error" role="alert">${escapeHtml(view.error)}</div>` : ''}
+${ways.join('\n')}
 <form method="post" action="authorize">
-<input type="hidden" name="request" value="${escapeHtml(view.request)}">
-<input type="hidden" name="csrf" value="${escapeHtml(view.csrf)}">
-<label for="username">Grimmory username</label>
-<input type="text" id="username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" value="${escapeHtml(view.username ?? '')}">
-<label for="password">Password</label>
-<input type="password" id="password" name="password" autocomplete="current-password">
+${hidden}
 <div class="buttons">
-<button type="submit" name="access" value="read" class="allow">Allow reading</button>
-<button type="submit" name="access" value="read-write" class="allow">Allow reading and changes</button>
 <button type="submit" name="access" value="deny">Cancel</button>
 </div>
 </form>
-<p class="small">This page belongs to grimmory-mcp at ${escapeHtml(view.publicUrl)}. It passes your password to Grimmory and keeps it nowhere.</p>`,
+<p class="small">This page belongs to grimmory-mcp at ${escapeHtml(view.publicUrl)}.${footer}</p>`,
   );
 }
 

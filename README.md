@@ -256,7 +256,7 @@ Streamed answers carry `X-Accel-Buffering: no` and a keep-alive comment every 15
 
 ### Signing in with OAuth
 
-With `GRIMMORY_MCP_PUBLIC_URL`, `http` also signs clients in with OAuth, as claude.ai, the connectors of Claude Desktop and other clients that send no header of their own expect. When you add the server to such a client, your browser opens the server's sign-in page. There you sign in with your Grimmory username and password, and choose whether the client may only read or also make changes. The client then acts as your account, with its permissions and libraries, not as the account the server signs in with. Each client's sign-in is a grant, which lasts until it lapses, the client revokes it, or you end it.
+With `GRIMMORY_MCP_PUBLIC_URL`, `http` also signs clients in with OAuth, as claude.ai, the connectors of Claude Desktop and other clients that send no header of their own expect. When you add the server to such a client, your browser opens the server's sign-in page. There you sign in with your Grimmory username and password, or with Grimmory's single sign-on, and choose whether the client may only read or also make changes. The client then acts as your account, with its permissions and libraries, not as the account the server signs in with. Each client's sign-in is a grant, which lasts until it lapses, the client revokes it, or you end it.
 
 ```bash
 GRIMMORY_URL=https://books.example.org GRIMMORY_MCP_PUBLIC_URL=https://grimmory.example.com node dist/index.js http
@@ -267,6 +267,7 @@ GRIMMORY_URL=https://books.example.org GRIMMORY_MCP_PUBLIC_URL=https://grimmory.
 | `GRIMMORY_MCP_PUBLIC_URL` | The https address where clients reach the server, without a path, such as `https://grimmory.example.com`; MCP is at `/mcp` below it. Turns OAuth on. |
 | `GRIMMORY_MCP_ALLOWED_USERS` | The Grimmory usernames that may sign in, separated by commas; case does not matter. Without it, every account of your Grimmory may. |
 | `GRIMMORY_MCP_TRUSTED_PROXIES` | The addresses or networks of reverse proxies in front of the server, such as `172.18.0.0/16`, separated by commas. From these, the server takes a visitor's address from `X-Forwarded-For`, for the limit on failed sign-ins and for its log. Without it, all visitors share the proxy's address. |
+| `GRIMMORY_MCP_PASSWORD_SIGN_IN` | `false` takes passwords off the sign-in page, which then offers only single sign-on. Default `true`. |
 | `GRIMMORY_MCP_GRANTS_FILE` | Where the server keeps grants and the clients that registered. Default `grants.json` next to the session file; in the Docker image `/config/grants.json`. |
 
 With OAuth on, `GRIMMORY_MCP_HTTP_TOKEN` is optional. Without it, the server has no account of its own and signs in to nothing at start: only clients that signed in with OAuth get in. With it, clients that send the token act as the server's account, as before, next to the OAuth clients.
@@ -285,7 +286,14 @@ location ~ ^/\.well-known/oauth-(protected-resource|authorization-server)/mcp$ {
 
 **Adding the server to a client.** In claude.ai, add a custom connector with the address `https://grimmory.example.com/mcp`; Claude Desktop takes its connectors from there. In Claude Code, `claude mcp add --transport http grimmory https://grimmory.example.com/mcp`, then sign in with `/mcp`. The sign-in page names the client and, prominently, the address your browser goes to afterwards; sign in only for a client you are adding yourself. "Allow reading" gives the client the reading tools only, as `GRIMMORY_MCP_READ_ONLY=true` does; "Allow reading and changes" gives it every tool that the account's permissions allow. `GRIMMORY_MCP_READ_ONLY` and `GRIMMORY_MCP_DISABLE_TOOLS` apply to every client too.
 
-**Failed sign-ins.** Anyone who reaches the page can try passwords of your Grimmory accounts there, as on Grimmory's own sign-in page. After 3 failed sign-ins from one address within 15 minutes, the page asks Grimmory no more for that address until they are older than 15 minutes. Grimmory itself refuses an address or a username for 15 minutes after 5 failures; the page then says so. Name the accounts that need the server in `GRIMMORY_MCP_ALLOWED_USERS`, and set `GRIMMORY_MCP_TRUSTED_PROXIES`, so that one visitor's failures do not lock out everyone behind the proxy.
+**Single sign-on.** When Grimmory has single sign-on (OIDC) on, the sign-in page offers it next to passwords, under the provider's name. Once you chose what the client may do, your browser goes to the provider, which sends it back to `https://grimmory.example.com/mcp/oauth2-callback`. Two settings outside the server make that work:
+
+- At the provider, add that address to the redirect addresses of Grimmory's client, next to Grimmory's own `/oauth2-callback`.
+- Grimmory takes the provider's answer only from the server's address: its `ALLOWED_ORIGINS` has to list `https://grimmory.example.com`, unless it is `*`, its default.
+
+The provider may skip its own consent page for Grimmory's client; the server's page, where you chose, is then the only one. Grimmory's settings for single sign-on apply as in its web app, such as which accounts it creates. Where everyone signs in with single sign-on, `GRIMMORY_MCP_PASSWORD_SIGN_IN=false` takes passwords off the page, so that no one can try passwords through it.
+
+**Failed sign-ins.** Anyone who reaches the page can try passwords of your Grimmory accounts there, as on Grimmory's own sign-in page. After 3 failed sign-ins from one address within 15 minutes, the page asks Grimmory no more for that address until they are older than 15 minutes. Grimmory itself refuses an address or a username for 15 minutes after 5 failures; the page then says so, and single sign-on keeps working. Name the accounts that need the server in `GRIMMORY_MCP_ALLOWED_USERS`, and set `GRIMMORY_MCP_TRUSTED_PROXIES`, so that one visitor's failures do not lock out everyone behind the proxy.
 
 **How long a sign-in lasts.** A client gets an access token for an hour, and a refresh token that it exchanges for new tokens; each exchange renews the Grimmory session that the server holds for the grant. A grant that its client does not use for 30 days lapses. When the account signs out everywhere in Grimmory, as `logout --everywhere` does, Grimmory refuses to renew the grant's session, and the grant ends within about an hour.
 
@@ -514,6 +522,8 @@ What these notes say Grimmory does holds for the versions the server is tested w
 - **A tool is missing.** The account may lack its permission (see [Permissions](#permissions)), or `GRIMMORY_MCP_READ_ONLY` or `GRIMMORY_MCP_DISABLE_TOOLS` turned it off (see [Turning tools off](#turning-tools-off)).
 - **Over HTTP, 401.** The client sends no `Authorization: Bearer <token>` header, or another token than `GRIMMORY_MCP_HTTP_TOKEN`. The server's log names the reason.
 - **OAuth: the client says it cannot find how to sign in.** The reverse proxy does not pass the two `/.well-known/` addresses on to the server, or `GRIMMORY_MCP_PUBLIC_URL` is not the address the client uses; see [Signing in with OAuth](#signing-in-with-oauth).
+- **OAuth: the provider refuses the redirect address.** The provider's admin has not added `https://grimmory.example.com/mcp/oauth2-callback`, with your server's address, to Grimmory's client; see [Signing in with OAuth](#signing-in-with-oauth).
+- **OAuth: the sign-in page says that `ALLOWED_ORIGINS` has to list the server's address.** Grimmory refused the provider's answer from the server's address. Add it to Grimmory's `ALLOWED_ORIGINS`, or leave that setting at `*`.
 - **OAuth: a client that worked has to sign in again.** Its grant lapsed after 30 days without use, someone ended it with `grants revoke`, the account signed out everywhere in Grimmory, or the client sent a refresh token a second time, which ends a grant. The server logs the last two with the grant's ID.
 - **Over HTTP, 403 "Origin not allowed".** A browser-based client sends an origin that `GRIMMORY_MCP_HTTP_ORIGINS` does not list; see [Over HTTP](#over-http).
 - **No answers to requests piped in by hand.** The server stops as soon as its input closes, as MCP clients expect, and drops the requests it has not answered yet. With `echo ... | node dist/index.js`, the input closes at once. Keep it open until the answers arrive, or try the server with an MCP client such as the MCP Inspector.

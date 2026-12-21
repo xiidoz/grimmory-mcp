@@ -131,6 +131,19 @@ describe("planBookMoves", () => {
     });
   });
 
+  it("moves every file into another library folder, also those whose path inside it stays", () => {
+    const book = createBook({ supplementaryFiles: [file("Covers/Pride and Prejudice.jpg")] });
+    const plan = planBookMoves(book, { title: "Pride and Prejudice" }, "{title}", { elsewhere: true });
+    expect(plan).toEqual({
+      ok: true,
+      moves: true,
+      files: [
+        { from: "Pride and Prejudice.epub", to: "Pride and Prejudice.epub" },
+        { from: "Covers/Pride and Prejudice.jpg", to: "Pride and Prejudice.jpg" },
+      ],
+    });
+  });
+
   it("does not predict books kept as a folder, or files without a name", () => {
     const folder = createBook({ primaryFile: file("Audiobook", { folderBased: true }) });
     expect(planBookMoves(folder, { title: "T" }, "{title}").ok).toBe(false);

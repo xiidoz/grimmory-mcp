@@ -6,6 +6,7 @@
   {"query": "Export sidecars for all books in library 333", "should_trigger": true},
   {"query": "Preview what metadata matches would look like for book 444", "should_trigger": true},
   {"query": "Fetch metadata for the whole library and let me review the results", "should_trigger": true},
+  {"query": "Rename the files of my books to the library's naming pattern", "should_trigger": true},
   {"query": "Consolidate metadata for all books to merge duplicates", "should_trigger": true},
   {"query": "Delete the subtitle and series fields from books 555, 556, 557", "should_trigger": true},
   {"query": "Look up these ISBNs in batch: 9781234567890, 9780987654321", "should_trigger": true},

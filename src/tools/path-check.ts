@@ -42,6 +42,8 @@ export const PATH_RISK = 'a new path differs from another file only in case or a
 export interface BookChange {
   book: Book;
   metadata: PatternMetadata;
+  /** The library folder the files move into, when it is not the one they are in. */
+  target?: { libraryId: number; root: string };
 }
 
 /** A file that would land where another book's file is, or will be. */
@@ -78,14 +80,19 @@ interface Place {
   moves: boolean;
 }
 
+/** A library folder's path as the check compares it: with `/` between folders and none at the end. */
+export function folderRoot(path: string): string {
+  return path.replace(/\\/g, '/').replace(/(?<=.)\/+$/, '');
+}
+
 /**
  * The library folder a book's files are in, as Grimmory's absolute path of the primary file shows it. A library can
  * have several folders; books whose answer gives no absolute path are placed in their library as a whole.
  */
-function rootOf(book: Book): string {
+export function rootOf(book: Book): string {
   const file = book.primaryFile;
   const inside = file && libraryPath(file);
-  const full = file?.filePath?.replace(/\\/g, '/');
+  const full = file?.filePath && folderRoot(file.filePath);
   if (inside && full?.endsWith(`/${inside}`)) return full.slice(0, -inside.length - 1);
   return `library ${book.libraryId}`;
 }
@@ -114,15 +121,17 @@ export async function checkPaths(
   const changed = new Set(changes.map((change) => change.book.id));
   const occupied: Place[] = [];
   const targets: (Place & { from: string })[] = [];
-  for (const { book, metadata } of changes) {
-    if (!patterns.has(book.libraryId)) return { kind: 'unchecked', reason: `the library of book ${book.id} could not be read` };
-    const { pattern } = effectivePattern(patterns.get(book.libraryId), uploadPattern);
-    const plan = planBookMoves(book, metadata, pattern);
+  for (const { book, metadata, target } of changes) {
+    const libraryId = target?.libraryId ?? book.libraryId;
+    if (!patterns.has(libraryId)) return { kind: 'unchecked', reason: `the library of book ${book.id} could not be read` };
+    const { pattern } = effectivePattern(patterns.get(libraryId), uploadPattern);
+    const from = rootOf(book);
+    const root = target?.root ?? from;
+    const plan = planBookMoves(book, metadata, pattern, { elsewhere: target !== undefined });
     if (!plan.ok) return { kind: 'unchecked', reason: `the new paths of book ${book.id} cannot be worked out: ${plan.reason}` };
-    const root = rootOf(book);
     for (const file of plan.files) {
-      occupied.push({ bookId: book.id!, root, path: file.from, moves: false });
-      if (file.to !== file.from) targets.push({ bookId: book.id!, root, path: file.to, from: file.from, moves: true });
+      occupied.push({ bookId: book.id!, root: from, path: file.from, moves: false });
+      if (target !== undefined || file.to !== file.from) targets.push({ bookId: book.id!, root, path: file.to, from: file.from, moves: true });
     }
   }
   if (targets.length === 0) return CLEAR;
@@ -130,7 +139,9 @@ export async function checkPaths(
   // The other books of each library a file moves in; their other files only where a file moves into their folder.
   const folders = new Set(targets.map((target) => foldPath(`${target.root}\u0000${folderOf(target.path)}`)));
   const movers = new Set(targets.map((target) => target.bookId));
-  const libraryIds = new Set(changes.filter(({ book }) => movers.has(book.id!)).map(({ book }) => book.libraryId));
+  const libraryIds = new Set(
+    changes.filter(({ book }) => movers.has(book.id!)).map(({ book, target }) => target?.libraryId ?? book.libraryId),
+  );
   const toRead: number[] = [];
   for (const libraryId of libraryIds) {
     for (let page = 0; ; page++) {
@@ -495,29 +506,42 @@ export function collisionLines(collisions: readonly Collision[]): string[] {
   });
 }
 
+/**
+ * What moves the files: auto-move after a metadata change, or grimmory_move_files, which moves them whatever that
+ * setting says.
+ */
+export type MoveCause = 'auto-move' | 'move';
+
+const REPLACES: Record<MoveCause, string> = {
+  'auto-move': 'With "Auto-Move Files on Metadata Update" on, Grimmory replaces any file already at a new path.',
+  move: 'Grimmory replaces any file already at a new path.',
+};
+
 /** The refusal of a write that would move a file onto another book's file; undefined when there is none. */
-export function pathRefusal(formatter: ResponseFormatter, check: PathCheck): FormattedResponse | undefined {
+export function pathRefusal(formatter: ResponseFormatter, check: PathCheck, cause: MoveCause = 'auto-move'): FormattedResponse | undefined {
   if (check.kind !== 'collides') return undefined;
   const exact = check.collisions.filter((collision) => collision.exact);
   if (exact.length === 0) return undefined;
   return formatter.formatError(
     [
-      'Refused: with "Auto-Move Files on Metadata Update" on, Grimmory would move files onto those of other books, ' +
-        'and Grimmory replaces a file already at a new path, so a book would lose its file. Nothing was changed.',
+      cause === 'auto-move'
+        ? 'Refused: with "Auto-Move Files on Metadata Update" on, Grimmory would move files onto those of other books, ' +
+          'and Grimmory replaces a file already at a new path, so a book would lose its file. Nothing was changed.'
+        : 'Refused: Grimmory would move files onto those of other books, and it replaces a file already at a new path, ' +
+          'so a book would lose its file. Nothing was moved.',
       ...collisionLines(exact).map((line) => `- ${line}`),
-      'Give the books metadata that leads to different paths; grimmory_preview_file_moves shows where the files would go.',
+      cause === 'auto-move'
+        ? 'Give the books metadata that leads to different paths; grimmory_preview_file_moves shows where the files would go.'
+        : 'Give the books metadata that leads to different paths, or move them into another folder.',
     ].join('\n'),
   );
 }
 
 /** For a preview: why the new paths need the user's agreement, with the files concerned; undefined when they do not. */
-export function pathRiskNote(check: PathCheck): string | undefined {
+export function pathRiskNote(check: PathCheck, cause: MoveCause = 'auto-move'): string | undefined {
   if (check.kind === 'clear') return undefined;
   if (check.kind === 'unchecked') {
-    return (
-      `This server could not check where Grimmory will move the files: ${check.reason}. With "Auto-Move Files on ` +
-      'Metadata Update" on, Grimmory replaces any file already at a new path.'
-    );
+    return `This server could not check where Grimmory will move the files: ${check.reason}. ${REPLACES[cause]}`;
   }
   return [
     'These new paths differ from other files only in case or accent encoding. Whether they are one file depends on ' +

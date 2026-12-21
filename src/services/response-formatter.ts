@@ -85,6 +85,22 @@ export interface FilePreview {
   sharedPaths: { path: string; bookIds: number[] }[];
 }
 
+/** What grimmory_move_files did, as it read the books again afterwards. */
+export interface FileMoveReport {
+  /** The books whose files moved; `from` and `to` name the library, or library folder, when the book changed it. */
+  moved: Array<{ bookId: number; title: string; from?: string; to?: string; files: Array<{ from: string; to: string }> }>;
+  /** Books Grimmory was asked to move, and left as they were. */
+  notMoved: Array<{ bookId: number; title: string }>;
+  /** Books asked to move that could not be read again. */
+  unread: number[];
+  /** Books that were not sent, after a request failed. */
+  notSent: number[];
+  /** Paths that files of several of the books now point at. */
+  sharedPaths: Array<{ path: string; bookIds: number[] }>;
+  /** Why the tool sent no further requests. */
+  stopped?: string;
+}
+
 /** What grimmory_find_path_collisions found, with the libraries it went through. */
 export interface PathCollisionReport extends PathCollisions {
   /** "Auto-Move Files on Metadata Update": on, off, or undefined when Grimmory's answer does not say. */
@@ -94,7 +110,8 @@ export interface PathCollisionReport extends PathCollisions {
   books: number;
 }
 
-const PATTERN_SOURCES: Record<PatternSource, string> = {
+/** Where a naming pattern comes from, as the file tools say it. */
+export const PATTERN_SOURCES: Record<PatternSource, string> = {
   library: "the library's own pattern",
   default: 'the default pattern',
   none: 'no pattern: files keep their names',
@@ -205,6 +222,11 @@ function pageInfoFrom(page: BrowsePage<unknown>['page']): PageInfo {
     totalPages: page.totalPages,
     ...(page.totalMembers === undefined ? {} : { totalBooks: page.totalMembers }),
   };
+}
+
+/** "Book 7", "Books 7 and 8". */
+function someBooks(ids: readonly number[]): string {
+  return ids.length === 1 ? `Book ${ids[0]}` : `Books ${andList(ids)}`;
 }
 
 function books(n: number): string {
@@ -908,6 +930,42 @@ export class ResponseFormatter {
     });
   }
 
+  formatFileMoves(report: FileMoveReport, format: ResponseFormat): FormattedResponse {
+    const data = { changed: report.moved.length > 0, ...report };
+    const markdown = () => {
+      const out = [report.moved.length > 0 ? `# Moved the files of ${books(report.moved.length)}` : '# No file moved'];
+      for (const book of report.moved) {
+        const name = `book ${book.bookId} "${book.title}"${book.from && book.to ? `, from ${book.from} to ${book.to}` : ''}`;
+        if (book.files.length === 0) out.push(`- ${name}: it has no files`);
+        else out.push(...book.files.map((file) => `- ${name}: \`${file.from}\` → \`${file.to}\``));
+      }
+      if (report.notMoved.length > 0) {
+        out.push(
+          '',
+          `Grimmory did not move ${andList(report.notMoved.map((book) => `book ${book.bookId} "${book.title}"`))}. Its log says ` +
+            'why, for example a file that was missing, or a move that failed and was undone.',
+        );
+      }
+      if (report.unread.length > 0) {
+        out.push('', `${someBooks(report.unread)} could not be read again; grimmory_get_book shows where the files are now.`);
+      }
+      if (report.stopped) out.push('', report.stopped);
+      if (report.notSent.length > 0) {
+        const one = report.notSent.length === 1;
+        out.push('', `${someBooks(report.notSent)} ${one ? 'was' : 'were'} not sent; call this tool again for ${one ? 'it' : 'them'}.`);
+      }
+      for (const shared of report.sharedPaths) {
+        out.push(
+          '',
+          `Books ${andList(shared.bookIds)} now point at the same file, \`${shared.path}\`: Grimmory replaced the file of ` +
+            'one with another. Restore the lost file from a backup, and give the books metadata that leads to different paths.',
+        );
+      }
+      return out.join('\n');
+    };
+    return this.format(data, format, { markdown, isError: report.moved.length === 0 && report.stopped !== undefined });
+  }
+
   formatPathCollisions(report: PathCollisionReport, format: ResponseFormat): FormattedResponse {
     const setting = '"Auto-Move Files on Metadata Update"';
     const move =
@@ -1053,7 +1111,7 @@ export class ResponseFormatter {
       `# ${lib.name ?? `Library ${lib.id}`}`,
       '',
       line('ID', lib.id),
-      line('Folders', lib.paths?.map((p) => p.path ?? `#${p.id}`)),
+      line('Folders', lib.paths?.map((p) => (p.id === undefined ? p.path : `${p.path ?? 'unknown path'} (folder ID ${p.id})`))),
       line('Watched for changes', lib.watch == null ? undefined : lib.watch ? 'yes' : 'no'),
       line('Allowed formats', lib.allowedFormats),
       line('Format priority', lib.formatPriority),

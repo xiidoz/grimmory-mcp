@@ -303,8 +303,11 @@ export function changedMetadata(
  * Where Grimmory would put the files of a book with this metadata. Grimmory resolves the pattern for the primary
  * file first: when that gives its current path, no file moves. Otherwise each file in a book format goes to the
  * pattern's path with its own extension, and the other files go into the new folder under their own names.
+ *
+ * With `elsewhere`, the files go into another library folder, so every file moves, also one whose path inside the
+ * folder stays the same.
  */
-export function planBookMoves(book: Book, metadata: PatternMetadata, pattern: string): BookMoves {
+export function planBookMoves(book: Book, metadata: PatternMetadata, pattern: string, options: { elsewhere?: boolean } = {}): BookMoves {
   const primary = book.primaryFile;
   const formats = [primary, ...(book.alternativeFormats ?? [])].filter((file): file is BookFile => file !== undefined);
   const others = book.supplementaryFiles ?? [];
@@ -317,7 +320,7 @@ export function planBookMoves(book: Book, metadata: PatternMetadata, pattern: st
   }
   const target = resolvePattern(pattern, metadata, primary.fileName!);
   if (!target.ok) return target;
-  if (target.path === from(primary)) {
+  if (!options.elsewhere && target.path === from(primary)) {
     return { ok: true, moves: false, files: [...formats, ...others].map((file) => ({ from: from(file)!, to: from(file)! })) };
   }
 
@@ -330,7 +333,7 @@ export function planBookMoves(book: Book, metadata: PatternMetadata, pattern: st
     files.push({ from: from(file)!, to: to.path });
   }
   for (const file of others) files.push({ from: from(file)!, to: `${folder}${file.fileName}` });
-  return { ok: true, moves: files.some((file) => file.from !== file.to), files };
+  return { ok: true, moves: options.elsewhere === true || files.some((file) => file.from !== file.to), files };
 }
 
 /** A path as many volumes compare names: without regard to case or to how accented letters are encoded. */

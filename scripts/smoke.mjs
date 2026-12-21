@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
  * Smoke test of the built server, end to end: starts dist/index.js, or a Docker image, against a small fake
- * Grimmory on 127.0.0.1 and talks MCP to it over stdio. Exits 1 if a check fails. Uses only Node built-ins.
+ * Grimmory on 127.0.0.1 and talks MCP to it over stdio, and over HTTP with `http`. Exits 1 if a check fails. Uses
+ * only Node built-ins.
  *
  *   npm run build && node scripts/smoke.mjs
  *   SMOKE_IMAGE=grimmory-mcp node scripts/smoke.mjs
@@ -16,15 +17,15 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { createServer, get } from 'node:http';
+import { createServer, get, request as httpRequest } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
 // Before anything loads dist/: should importing it start the server, it finds no real Grimmory to sign in to, and
-// every process started from here inherits the clean environment. This script itself sends no HTTP request; the
-// servers under test run as child processes, with their own fetch.
+// every process started from here inherits the clean environment. This script sends HTTP requests only with Node's
+// own client, to the servers under test; they run as child processes, with their own fetch.
 for (const key of Object.keys(process.env)) {
   if (key.toUpperCase().startsWith('GRIMMORY_')) delete process.env[key];
 }
@@ -1011,6 +1012,147 @@ async function checkSingleSignOn() {
   }
 }
 
+/** A request with Node's own client; resolves with the status, the headers and the body. */
+function send(url, { method = 'GET', headers = {}, body } = {}) {
+  return new Promise((resolve, reject) => {
+    const sent = httpRequest(url, { method, headers }, (response) => {
+      let text = '';
+      response.setEncoding('utf8');
+      response.on('data', (chunk) => (text += chunk));
+      response.on('end', () => resolve({ status: response.statusCode, headers: response.headers, body: text }));
+    });
+    sent.on('error', reject);
+    sent.end(body);
+  });
+}
+
+/** The JSON-RPC answer in an HTTP answer: a JSON body, or the event of a stream that carries it. */
+function rpcAnswer(answer, id) {
+  if (!String(answer.headers['content-type']).startsWith('text/event-stream')) return JSON.parse(answer.body);
+  for (const line of answer.body.split(/\r?\n/)) {
+    if (!line.startsWith('data:')) continue;
+    const message = JSON.parse(line.slice(5));
+    if (message.id === id) return message;
+  }
+  throw new Error(`no answer in the stream: ${excerpt(answer.body)}`);
+}
+
+/** `grimmory-mcp http` without a token does not start, and says how to make one. */
+async function checkHttpWithoutToken() {
+  const fake = await startFake('accept');
+  const server = new ServerProcess(fake, {}, ['http']);
+  try {
+    await check('http without a token', async () => {
+      const exit = await server.waitExit(REPLY_LIMIT_MS);
+      if (exit.code !== 1) throw new Error(`exited with ${describeExit(exit)}`);
+      if (!server.stderr.includes('grimmory-mcp token')) throw new Error(`stderr does not say how to make one: ${excerpt(server.stderr)}`);
+      if (fake.requests.length > 0) throw new Error(`the server sent ${fake.requests.length} request(s) to Grimmory`);
+      return 'exit 1 before signing in, naming `grimmory-mcp token`';
+    });
+  } finally {
+    server.kill();
+    await server.closed;
+    await fake.close();
+  }
+}
+
+/**
+ * `grimmory-mcp http`, in the image through a published port: the health check, the token, a client of 2026-07-28
+ * and one of 2025, and SIGTERM.
+ */
+async function checkHttp(tools) {
+  const fake = await startFake('accept');
+  const port = await freePort();
+  const token = randomBytes(32).toString('base64url');
+  // On the host network, the container listens on the host already.
+  const publish = IMAGE && DOCKER_HOST ? ['-p', `127.0.0.1:${port}:${port}`] : [];
+  const env = { GRIMMORY_MCP_HTTP_TOKEN: token, GRIMMORY_MCP_HTTP_PORT: String(port) };
+  const server = new ServerProcess(fake, env, ['http'], publish);
+  const base = `http://127.0.0.1:${port}`;
+  let nextId = 1;
+  const rpc = async (method, params, headers = {}) => {
+    const id = nextId++;
+    const answer = await send(`${base}/mcp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', Authorization: `Bearer ${token}`, ...headers },
+      body: JSON.stringify({ jsonrpc: '2.0', id, method, params }),
+    });
+    if (answer.status !== 200) throw new Error(`${method} answered HTTP ${answer.status}: ${excerpt(answer.body)}`);
+    const message = rpcAnswer(answer, id);
+    if (message.error) throw new Error(`${method} answered with error ${message.error.code}: ${message.error.message}`);
+    return message.result;
+  };
+  const modern = (method, params = {}) =>
+    rpc(method, { ...params, _meta: ENVELOPE }, { 'Mcp-Protocol-Version': '2026-07-28', 'Mcp-Method': method, ...(params.name ? { 'Mcp-Name': params.name } : {}) });
+  const failedBefore = failed;
+  try {
+    let serving = false;
+    await check('http: start and /health', async () => {
+      await within(
+        new Promise((resolve) => {
+          const look = () => (/Serving MCP at /.test(server.stderr) ? resolve() : setTimeout(look, 50));
+          look();
+        }),
+        REPLY_LIMIT_MS,
+        `the server did not say where it serves: ${excerpt(server.stderr)}`,
+      );
+      const health = await send(`${base}/health`);
+      if (health.status !== 200) throw new Error(`/health answered ${health.status}`);
+      serving = true;
+      return `serving on port ${port}; /health answers 200 without a token`;
+    });
+    if (!serving) return;
+    await check('http: the token', async () => {
+      const body = JSON.stringify({ jsonrpc: '2.0', id: 0, method: 'initialize', params: INITIALIZE });
+      const headers = { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' };
+      const missing = await send(`${base}/mcp`, { method: 'POST', headers, body });
+      const wrong = await send(`${base}/mcp`, { method: 'POST', headers: { ...headers, Authorization: 'Bearer wrong-token-0123456789-0123456789' }, body });
+      if (missing.status !== 401 || wrong.status !== 401) throw new Error(`answered ${missing.status} without and ${wrong.status} with a wrong token`);
+      if (!String(missing.headers['www-authenticate']).startsWith('Bearer')) throw new Error('no WWW-Authenticate: Bearer');
+      if (server.stderr.includes(token)) throw new Error('the token is in the log');
+      return '401 without the token and with a wrong one; the token is not logged';
+    });
+    await check('http: tools/list and tools/call (2026-07-28)', async () => {
+      if (tools instanceof Error) throw new Error(`no expected tool list: ${tools.message}`);
+      const discovered = await modern('server/discover');
+      if (!discovered?.supportedVersions?.includes('2026-07-28')) throw new Error(`supportedVersions is ${JSON.stringify(discovered?.supportedVersions)}`);
+      const names = [];
+      let cursor;
+      do {
+        const page = await modern('tools/list', cursor === undefined ? {} : { cursor });
+        names.push(...page.tools.map((tool) => tool.name));
+        cursor = page.nextCursor;
+      } while (cursor !== undefined);
+      expectNames(names, tools.all);
+      expectLibraryListed(await modern('tools/call', { name: 'grimmory_list_libraries', arguments: {} }));
+      return `all ${names.length} tools; grimmory_list_libraries lists the fake library`;
+    });
+    await check('http: initialize and tools/call (2025)', async () => {
+      const result = await rpc('initialize', INITIALIZE);
+      if (result?.protocolVersion !== INITIALIZE.protocolVersion) throw new Error(`initialize agreed on ${result?.protocolVersion}`);
+      const headers = { 'Mcp-Protocol-Version': INITIALIZE.protocolVersion };
+      expectLibraryListed(await rpc('tools/call', { name: 'grimmory_list_libraries', arguments: {} }, headers));
+      return `a ${result.protocolVersion} client without a session`;
+    });
+    if (process.platform === 'win32') {
+      report('skip', 'http: SIGTERM', 'Node cannot deliver SIGTERM gracefully on Windows');
+      return;
+    }
+    await check('http: SIGTERM', async () => {
+      const since = Date.now();
+      server.child.kill('SIGTERM');
+      const exit = await server.waitExit(EXIT_LIMIT_MS, since);
+      if (exit.code !== 0) throw new Error(`exited with ${describeExit(exit)}`);
+      return `exit 0 after ${exit.ms} ms`;
+    });
+  } finally {
+    server.kill();
+    await server.closed;
+    await fake.close();
+    if (failed > failedBefore) server.showStderr();
+  }
+}
+
 // ---------------------------------------------------------------------------
 
 const target = IMAGE
@@ -1036,6 +1178,8 @@ try {
   await checkWrongSettings();
   await checkStoredSession();
   await checkSingleSignOn();
+  await checkHttpWithoutToken();
+  await checkHttp(tools);
 } catch (error) {
   report('FAIL', 'smoke test', error instanceof Error ? (error.stack ?? error.message) : String(error));
   failed += 1;

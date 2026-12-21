@@ -2,8 +2,9 @@
  * Grimmory MCP Server - Commands
  *
  * `login` signs in once in a terminal and stores the session, so that the server needs no password in the MCP
- * client's configuration; `logout` deletes it; `status` shows how the server signs in. Without a command, index.ts
- * serves MCP over stdio. Prompts and errors go to stderr, results to stdout.
+ * client's configuration; `logout` deletes it; `status` shows how the server signs in; `token` makes a token for the
+ * HTTP server. Without a command, index.ts serves MCP over stdio, and with `http` over HTTP (see http.ts). Prompts
+ * and errors go to stderr, results to stdout.
  */
 
 import { createInterface, type Interface } from 'node:readline';
@@ -30,11 +31,12 @@ import {
   type SessionSource,
   type StoredSession,
 } from './services/session-store.js';
+import { newToken } from './http.js';
 import { DEFAULT_SSO_PORT, SsoError, signInWithSso } from './services/sso.js';
 import { describeSignInStatus } from './tools/sign-in.js';
 import { setLogging } from './utils.js';
 
-export const COMMANDS = ['login', 'logout', 'status', 'help'] as const;
+export const COMMANDS = ['login', 'logout', 'status', 'token', 'help'] as const;
 /** Where login --sso listens for the provider's answer; the image sets every address (see the README). */
 export const SSO_LISTEN_ENV = 'GRIMMORY_MCP_SSO_LISTEN_ADDRESS';
 
@@ -43,6 +45,9 @@ const USAGE = `Usage: grimmory-mcp [command]
 Without a command, the server serves MCP over stdio: MCP clients start it that way.
 
 Commands:
+  http       Serve MCP over HTTP at /mcp, for clients that cannot start the server. Needs a token
+             in GRIMMORY_MCP_HTTP_TOKEN or GRIMMORY_MCP_HTTP_TOKEN_FILE.
+  token      Print a new random token for GRIMMORY_MCP_HTTP_TOKEN.
   login      Sign in to Grimmory and store the session, so that the server needs no password.
                --sso                   through Grimmory's single sign-on provider, in the browser
                  --port <port>         the port the provider sends the browser back to
@@ -283,6 +288,12 @@ async function logout(args: string[], io: CommandIo, prompter: Prompter): Promis
   return 0;
 }
 
+function token(args: string[], io: CommandIo): number {
+  parseArgs({ args, options: {}, strict: true, allowPositionals: false });
+  say(io, newToken());
+  return 0;
+}
+
 async function status(args: string[], io: CommandIo): Promise<number> {
   parseArgs({ args, options: {}, strict: true, allowPositionals: false });
   let client: GrimmoryClient;
@@ -312,6 +323,7 @@ export async function runCommand(command: string, args: string[], io: CommandIo)
   try {
     if (command === 'login') return await login(args, io, prompter);
     if (command === 'logout') return await logout(args, io, prompter);
+    if (command === 'token') return token(args, io);
     return await status(args, io);
   } catch (error) {
     const known =

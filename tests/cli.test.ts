@@ -204,9 +204,25 @@ describe("status", () => {
   });
 });
 
+describe("token", () => {
+  it("prints a new random token for the HTTP server each time, and stores nothing", async () => {
+    const first = await run(["token"]);
+    const second = await run(["token"]);
+
+    expect(first).toMatchObject({ code: 0, errors: "" });
+    expect(first.output).toMatch(/^[A-Za-z0-9_-]{43}\n$/);
+    expect(second.output).not.toBe(first.output);
+    expect(existsSync(file)).toBe(false);
+    expect(await run(["token", "--nope"])).toMatchObject({ code: 1 });
+  });
+});
+
 describe("commands", () => {
   it("shows the usage for help, and refuses an unknown command or option", async () => {
-    expect(await run(["help"])).toMatchObject({ code: 0, output: expect.stringContaining("Usage: grimmory-mcp [command]") as string });
+    const help = await run(["help"]);
+    expect(help).toMatchObject({ code: 0, output: expect.stringContaining("Usage: grimmory-mcp [command]") as string });
+    expect(help.output).toMatch(/^ {2}http\s/m);
+    expect(help.output).toMatch(/^ {2}token\s/m);
     expect(await run(["nope"])).toMatchObject({ code: 1, errors: expect.stringContaining('Unknown command "nope".') as string });
     expect(await run(["logout", "--nope"])).toMatchObject({ code: 1, errors: expect.stringContaining("Unknown option '--nope'") as string });
   });

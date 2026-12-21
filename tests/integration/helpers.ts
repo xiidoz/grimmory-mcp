@@ -1,13 +1,15 @@
 /**
- * Helpers for the integration tests: they read what the seed wrote and talk to the built server over stdio, as
- * any MCP client does, or to a server in this process for what the built one does not do. integration/run.mjs sets
- * GRIMMORY_IT_SEED to the seed's file before the tests start.
+ * Helpers for the integration tests: they read what the seed wrote and talk to the built server as any MCP client
+ * does, over stdio, or over HTTP with GRIMMORY_IT_TRANSPORT=http, or to a server in this process for what the built
+ * one does not do. integration/run.mjs sets GRIMMORY_IT_SEED to the seed's file before the tests start.
  */
 
+import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import { Client, InMemoryTransport, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { expect, inject } from "vitest";
 import { TESTED_GRIMMORY_VERSIONS } from "../../src/constants.js";
@@ -211,27 +213,73 @@ export interface Connection {
   close(): Promise<void>;
 }
 
-/** Starts dist/index.js signed in as one of the seed's accounts and connects to it. */
+/** How the tests reach the built server: over stdio, as by default, or over HTTP. */
+const TRANSPORT = process.env.GRIMMORY_IT_TRANSPORT === "http" ? "http" : "stdio";
+
+/** Starts dist/index.js signed in as one of the seed's accounts and connects to it, over stdio or HTTP. */
 export async function connectAs(account: AccountName, env: Record<string, string> = {}): Promise<Connection> {
   const { accounts } = readSeed();
+  const serverEnv = {
+    PATH: process.env.PATH ?? "",
+    GRIMMORY_URL: inject("grimmoryUrl"),
+    GRIMMORY_USERNAME: accounts[account].username,
+    GRIMMORY_PASSWORD: accounts[account].password,
+    // A file no test writes, so that no server signs in with a session that someone stored on this computer.
+    GRIMMORY_MCP_SESSION_FILE: join(ROOT, "integration", ".run", "no-session.json"),
+    ...env,
+  };
+  if (TRANSPORT === "http") return connectOverHttp(serverEnv);
   const transport = new StdioClientTransport({
     command: process.execPath,
     args: [join(ROOT, "dist", "index.js")],
     cwd: ROOT,
-    env: {
-      PATH: process.env.PATH ?? "",
-      GRIMMORY_URL: inject("grimmoryUrl"),
-      GRIMMORY_USERNAME: accounts[account].username,
-      GRIMMORY_PASSWORD: accounts[account].password,
-      // A file no test writes, so that no server signs in with a session that someone stored on this computer.
-      GRIMMORY_MCP_SESSION_FILE: join(ROOT, "integration", ".run", "no-session.json"),
-      ...env,
-    },
+    env: serverEnv,
     stderr: "pipe",
   });
   const client = new Client({ name: "grimmory-mcp-integration", version: "0.0.0" });
   await client.connect(transport);
   return connection(client);
+}
+
+/**
+ * Starts `dist/index.js http` on a free port with a token of its own, and connects to it as a client of 2026-07-28;
+ * the tests over stdio use the 2025 opening. Closing the connection stops the server.
+ */
+async function connectOverHttp(env: Record<string, string>): Promise<Connection> {
+  const token = randomBytes(32).toString("base64url");
+  const child = spawn(process.execPath, [join(ROOT, "dist", "index.js"), "http"], {
+    cwd: ROOT,
+    env: { ...env, GRIMMORY_MCP_HTTP_TOKEN: token, GRIMMORY_MCP_HTTP_PORT: "0" },
+    stdio: ["ignore", "ignore", "pipe"],
+  });
+  const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));
+  const url = await new Promise<string>((resolve, reject) => {
+    let log = "";
+    child.stderr.setEncoding("utf8");
+    child.stderr.on("data", (text: string) => {
+      log += text;
+      const serving = /Serving MCP at (\S+)/.exec(log);
+      if (serving) resolve(serving[1]!);
+    });
+    child.once("exit", (code) => reject(new Error(`The HTTP server exited with ${code} before it served: ${log}`)));
+  });
+  const client = new Client({ name: "grimmory-mcp-integration", version: "0.0.0" }, { versionNegotiation: { mode: { pin: "2026-07-28" } } });
+  const transport = new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers: { Authorization: `Bearer ${token}` } } });
+  try {
+    await client.connect(transport);
+  } catch (error) {
+    child.kill();
+    throw error;
+  }
+  const connected = connection(client);
+  return {
+    ...connected,
+    async close() {
+      await connected.close();
+      child.kill();
+      await exited;
+    },
+  };
 }
 
 /**

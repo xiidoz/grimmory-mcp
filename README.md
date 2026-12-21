@@ -13,7 +13,7 @@ Tested with **Grimmory v3.6.0 and v3.7.0**.
 - **Signs in with a session you store once in a terminal**, so that no password sits in the client's configuration, or with username and password, or through the proxy in front of Grimmory. Renews the session on its own. Starts even when the sign-in fails, and says why in every tool's answer
 - **Structured content**: each result is an object of the shape its tool's output schema declares, with a text that holds the same data as JSON or, on request, a Markdown summary, both kept within a size limit
 - **Progress** for clients that ask for it, from tools that go through books, authors or ISBNs one at a time and from those that wait on Grimmory's searches and matches
-- **Stdio transport**, for Claude Code, Claude Desktop and other MCP clients. Speaks MCP protocol version 2026-07-28 as well as the earlier 2024 and 2025 versions
+- **Stdio and HTTP**: MCP clients such as Claude Code and Claude Desktop start the server themselves, or reach it over the network with a token (see [Over HTTP](#over-http)). Speaks MCP protocol version 2026-07-28 as well as the earlier 2024 and 2025 versions
 
 ## Requirements
 
@@ -180,6 +180,79 @@ docker build -t grimmory-mcp .
 ```
 
 The build needs BuildKit, Docker's default builder since Docker Engine 23 (with the buildx plugin, which Docker Desktop and Docker's own packages include). If the build stops with "failed to parse platform", BuildKit is off.
+
+### Over HTTP
+
+`http` serves MCP over Streamable HTTP at `/mcp`, for clients that do not start the server themselves: Claude Code on another computer, or agents in containers next to Grimmory. Every request needs a token, and every client that has it acts as the Grimmory account the server signs in with, as set above.
+
+Make a token, and start the server with it:
+
+```bash
+node dist/index.js token
+GRIMMORY_URL=https://books.example.org GRIMMORY_MCP_HTTP_TOKEN=<token> node dist/index.js http
+```
+
+| Variable | Meaning |
+|---|---|
+| `GRIMMORY_MCP_HTTP_TOKEN` | The token that clients send as `Authorization: Bearer <token>`, of at least 32 characters. `token` prints a new one. Without it, `http` does not start. |
+| `GRIMMORY_MCP_HTTP_TOKEN_FILE` | A file that holds the token, such as a Docker secret, in place of `GRIMMORY_MCP_HTTP_TOKEN`. |
+| `GRIMMORY_MCP_HTTP_HOST` | The address the server listens on. Default `127.0.0.1`, so that only this computer reaches it. The Docker image sets `0.0.0.0`. |
+| `GRIMMORY_MCP_HTTP_PORT` | Default `6061`. |
+| `GRIMMORY_MCP_HTTP_ORIGINS` | The origins of browser-based clients, such as the MCP Inspector at `http://localhost:6274`, separated by commas. A request from a browser page whose origin is not listed gets 403. Clients that are not browsers send no origin. |
+
+The other settings work as over stdio: the sign-in, `GRIMMORY_MCP_READ_ONLY` and `GRIMMORY_MCP_DISABLE_TOOLS`. Since everyone with the token gets the account's tools, consider an account with few permissions, or `GRIMMORY_MCP_READ_ONLY=true`. A wrong Grimmory setting or a refused sign-in does not stop the server, as over stdio, but a missing or short token does: it exits with 1 and says why.
+
+**Clients.** With Claude Code:
+
+```bash
+claude mcp add --transport http grimmory http://127.0.0.1:6061/mcp --header "Authorization: Bearer <token>"
+```
+
+Other clients that take a URL and headers, such as VS Code and Cursor, take the same address and header. claude.ai and the connectors of Claude Desktop sign in with OAuth and send no header of their own, so they cannot use this server. The server serves clients of MCP 2026-07-28, and those of 2025 without sessions: it answers GET and DELETE on `/mcp` with 405. When the account's permissions change, clients of 2026-07-28 that listen for changes hear that the tools changed; others see it at their next `tools/list`.
+
+**Docker.** Publish the port on `127.0.0.1` only. Here the server signs in with the session that `login` stored in the volume (see [Docker](#docker)), and takes the token from the shell's `GRIMMORY_MCP_HTTP_TOKEN`:
+
+```bash
+docker run -d --name grimmory-mcp -p 127.0.0.1:6061:6061 -v grimmory-mcp:/config \
+  -e GRIMMORY_URL=https://books.example.org -e GRIMMORY_MCP_HTTP_TOKEN \
+  ghcr.io/xiidoz/grimmory-mcp:edge http
+```
+
+With Docker Compose, next to Grimmory's service `grimmory`, the server reaches Grimmory by that name, and the password and the token are Docker secrets, which user 1000 must be able to read:
+
+```yaml
+services:
+  grimmory-mcp:
+    image: ghcr.io/xiidoz/grimmory-mcp:edge
+    command: http
+    environment:
+      GRIMMORY_URL: http://grimmory:6060
+      GRIMMORY_USERNAME: assistant
+      GRIMMORY_PASSWORD_FILE: /run/secrets/grimmory-password
+      GRIMMORY_MCP_HTTP_TOKEN_FILE: /run/secrets/grimmory-mcp-token
+    secrets: [grimmory-password, grimmory-mcp-token]
+    ports: ["127.0.0.1:6061:6061"]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:6061/health"]
+      interval: 30s
+secrets:
+  grimmory-password:
+    file: ./grimmory-password
+  grimmory-mcp-token:
+    file: ./grimmory-mcp-token
+```
+
+`GET /health` answers 200 without a token; it says nothing about Grimmory. The image itself has no health check, since it serves stdio too. On SIGTERM, as `docker stop` sends it, the server accepts no more requests and gives running ones 5 seconds.
+
+**Behind a reverse proxy.** The server speaks plain HTTP. Beyond the computer it runs on, put a reverse proxy with TLS in front of it: without TLS, anyone on the way can read the token. Grimmory uses no path under `/mcp`, so the proxy can serve the server at `/mcp` on Grimmory's own address, such as `https://grimmory.example.com/mcp`. It passes the path on as it is. With nginx:
+
+```nginx
+location /mcp {
+    proxy_pass http://grimmory-mcp:6061;
+}
+```
+
+Streamed answers carry `X-Accel-Buffering: no` and a keep-alive comment every 15 seconds, so nginx neither holds them back nor ends them after its 60-second timeout, and needs no further settings. The server does not check the `Host` header, which a proxy may set to its own name. It logs each refused request with its reason and the client's address, never with the token; behind a proxy, that address is the proxy's.
 
 ### A proxy in front of Grimmory
 
@@ -402,6 +475,8 @@ What these notes say Grimmory does holds for the versions the server is tested w
 - **403 or "Access denied".** The library is not assigned to the account, or an admin took away a permission since the server last read them; see [Permissions](#permissions).
 - **Single sign-on.** If your Grimmory allows only OIDC sign-in, a password works only for admin accounts. Other accounts sign in with `login --sso` or `login --refresh-token`; see [Single sign-on](#single-sign-on).
 - **A tool is missing.** The account may lack its permission (see [Permissions](#permissions)), or `GRIMMORY_MCP_READ_ONLY` or `GRIMMORY_MCP_DISABLE_TOOLS` turned it off (see [Turning tools off](#turning-tools-off)).
+- **Over HTTP, 401.** The client sends no `Authorization: Bearer <token>` header, or another token than `GRIMMORY_MCP_HTTP_TOKEN`. The server's log names the reason.
+- **Over HTTP, 403 "Origin not allowed".** A browser-based client sends an origin that `GRIMMORY_MCP_HTTP_ORIGINS` does not list; see [Over HTTP](#over-http).
 - **No answers to requests piped in by hand.** The server stops as soon as its input closes, as MCP clients expect, and drops the requests it has not answered yet. With `echo ... | node dist/index.js`, the input closes at once. Keep it open until the answers arrive, or try the server with an MCP client such as the MCP Inspector.
 
 ## Development
@@ -420,15 +495,17 @@ npm run check:docs        # compare the README and the skills with the registere
 npm run check             # lint, typecheck, test:coverage, build, smoke and check:docs
 ```
 
-The tests replace `fetch` with a fake Grimmory, so they need no server. The fake answers as a real Grimmory answered in the integration tests (the recordings in `tests/fixtures/grimmory/`), and the tests check the method, path, query and body of every request. The smoke test starts `dist/index.js` against a small fake Grimmory on 127.0.0.1 and checks the protocol, both the 2026-07-28 opening and the 2025 one, the tool list, also for an account without permissions, sign-in failure and shutdown. `SMOKE_IMAGE=grimmory-mcp npm run smoke` runs it against a Docker image instead; with Docker Desktop, also set `SMOKE_DOCKER_HOST=host.docker.internal`.
+The tests replace `fetch` with a fake Grimmory, so they need no server. The fake answers as a real Grimmory answered in the integration tests (the recordings in `tests/fixtures/grimmory/`), and the tests check the method, path, query and body of every request. The smoke test starts `dist/index.js` against a small fake Grimmory on 127.0.0.1 and checks the protocol, both the 2026-07-28 opening and the 2025 one, the tool list, also for an account without permissions, sign-in failure and shutdown, over stdio and with `http`. `SMOKE_IMAGE=grimmory-mcp npm run smoke` runs it against a Docker image instead; with Docker Desktop, also set `SMOKE_DOCKER_HOST=host.docker.internal`.
 
-The integration tests need Docker. `npm run test:integration` builds the server, starts the newest of the tested Grimmory versions and MariaDB with `integration/compose.yaml`, seeds them with two libraries, five accounts with different permissions, shelves, reading state, notes and reviews, and calls the tools through the built server as a client would: first the tools that only read, then those that write. A proxy between the server and Grimmory records the requests and the answers, and the recordings that the fake answers from must still match them: a difference fails the run, and `npm run test:integration -- -u` writes the new answers into the recordings. Grimmory stays off the internet: the seed switches off everything in it that reaches out, and its container gets a DNS server that answers nothing, for the author searches that no setting covers. The libraries hold a fixed test set of public-domain books, committed under `integration/library/`: EPUBs from [Standard Ebooks](https://standardebooks.org), and comics, a PDF and audiobooks made by `integration/build-library.mjs`. `integration/library/library.json` lists them, with the metadata Grimmory stores for each, which the tests compare against. The tests use a copy of the set, and everything is removed afterwards; `npm run test:integration -- --keep` leaves the instance running, as the tests left it, and `node integration/run.mjs --down` removes it. `GRIMMORY_IT_IMAGE` runs them against another Grimmory image, named with its tag. CI also runs them against the older tested version, without comparing the recordings, which hold the newest version's answers.
+The integration tests need Docker. `npm run test:integration` builds the server, starts the newest of the tested Grimmory versions and MariaDB with `integration/compose.yaml`, seeds them with two libraries, five accounts with different permissions, shelves, reading state, notes and reviews, and calls the tools through the built server as a client would: first the tools that only read, then those that write. A proxy between the server and Grimmory records the requests and the answers, and the recordings that the fake answers from must still match them: a difference fails the run, and `npm run test:integration -- -u` writes the new answers into the recordings. Grimmory stays off the internet: the seed switches off everything in it that reaches out, and its container gets a DNS server that answers nothing, for the author searches that no setting covers. The libraries hold a fixed test set of public-domain books, committed under `integration/library/`: EPUBs from [Standard Ebooks](https://standardebooks.org), and comics, a PDF and audiobooks made by `integration/build-library.mjs`. `integration/library/library.json` lists them, with the metadata Grimmory stores for each, which the tests compare against. The tests use a copy of the set, and everything is removed afterwards; `npm run test:integration -- --keep` leaves the instance running, as the tests left it, and `node integration/run.mjs --down` removes it. `GRIMMORY_IT_IMAGE` runs them against another Grimmory image, named with its tag, and `GRIMMORY_IT_TRANSPORT=http` talks to the server over HTTP instead of stdio. CI runs them over both, and also against the older tested version, without comparing the recordings, which hold the newest version's answers.
 
 GitHub Actions runs `npm ci`, these checks and `npm pack --dry-run` on Linux and Windows with Node.js 24 and 26, runs the integration tests on Linux and smoke-tests the Docker image. Every day it also runs the integration tests against Grimmory's newest release and nightly image, if they are new, and keeps an issue open while they fail.
 
 ```
 src/
-├── index.ts                   # command-line entry: configuration, sign-in, stdio, shutdown
+├── index.ts                   # command-line entry: configuration, sign-in, stdio or HTTP, shutdown
+├── cli.ts                     # the commands: login, logout, status, token, help
+├── http.ts                    # MCP over Streamable HTTP: the token, the checks, the shutdown
 ├── lib.ts                     # library entry: what other programs import
 ├── server.ts                  # builds the MCP server and registers the tools
 ├── constants.ts, enums.ts     # limits and Grimmory's enum values

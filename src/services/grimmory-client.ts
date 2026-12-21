@@ -230,7 +230,7 @@ function readSettingFile(key: string, path: string): string {
 }
 
 /** A setting given directly or as a file, such as GRIMMORY_PASSWORD and GRIMMORY_PASSWORD_FILE. */
-function readValueOrFile(env: NodeJS.ProcessEnv, key: string, fileKey: string): { value: string; from: 'environment' | 'file' } | undefined {
+export function readValueOrFile(env: NodeJS.ProcessEnv, key: string, fileKey: string): { value: string; from: 'environment' | 'file' } | undefined {
   const value = env[key] || undefined;
   const file = env[fileKey]?.trim() || undefined;
   if (value !== undefined && file !== undefined) throw new ConfigurationError(`Set ${key} or ${fileKey}, not both.`);

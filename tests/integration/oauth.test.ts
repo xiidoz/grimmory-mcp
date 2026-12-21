@@ -1,13 +1,13 @@
 // ============================================================================
 // OAuth for `grimmory-mcp http` against a real Grimmory, as integration/run.mjs starts and seeds it: accounts sign in
-// on the server's page with their passwords, each client acts as its own account, a refresh renews the grant's
-// Grimmory session, and signing out everywhere ends a grant. The last test waits until Grimmory accepts the grants'
-// refresh tokens: 2 minutes after the sign-in. The server goes to Grimmory directly, not through record.ts's proxy.
+// on the server's page with their passwords or with single sign-on through Dex, each client acts as its own account,
+// a refresh renews the grant's Grimmory session, and signing out everywhere ends a grant. The last test waits until
+// Grimmory accepts the grants' refresh tokens: 2 minutes after the sign-in. The server goes to Grimmory directly, not
+// through record.ts's proxy, on the port whose callback integration/dex.json allows.
 // ============================================================================
 
 import { randomBytes } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Client } from "@modelcontextprotocol/client";
@@ -15,11 +15,22 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { readHttpSettings, startHttpServer, type HttpServer } from "../../src/http.js";
 import type { GrantFile } from "../../src/services/grant-store.js";
 import { GrimmoryClient } from "../../src/services/grimmory-client.js";
-import { TestProvider, admitted, authorizeClient, location, connectClient, refresh, signInOnPage } from "../helpers/oauth-client.js";
-import { asAdmin, readSeed } from "./helpers.js";
+import {
+  TestProvider,
+  admitted,
+  authorizeClient,
+  connectClient,
+  location,
+  refresh,
+  signInOnPage,
+  signInWithSsoOnPage,
+} from "../helpers/oauth-client.js";
+import { asAdmin, readSeed, signInAtDex } from "./helpers.js";
 
 /** Grimmory accepts a refresh token from 2 minutes after it issued it. */
 const REFRESH_DELAY_MS = 2 * 60_000;
+/** Dex sends the browser back only to an address it knows: http://127.0.0.1:53641/mcp/oauth2-callback. */
+const PORT = 53641;
 
 const dir = mkdtempSync(join(tmpdir(), "grimmory-mcp-it-oauth-"));
 const grantsFile = join(dir, "grants.json");
@@ -32,14 +43,6 @@ let publicUrl: string;
 let ending: { provider: TestProvider; since: number };
 let renewing: { provider: TestProvider; since: number } | undefined;
 const clients: Client[] = [];
-
-async function freePort(): Promise<number> {
-  const probe = createServer();
-  await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve));
-  const { port } = probe.address() as AddressInfo;
-  await new Promise((resolve) => probe.close(resolve));
-  return port;
-}
 
 async function signIn(username: string, password: string, access = "read-write"): Promise<{ client: Client; provider: TestProvider }> {
   const provider = new TestProvider();
@@ -69,14 +72,13 @@ beforeAll(async () => {
     email: `${account.username}@example.com`,
     selectedLibraries: [readSeed().libraries.Reading.id],
   });
-  const port = await freePort();
-  publicUrl = `http://127.0.0.1:${port}`;
+  publicUrl = `http://127.0.0.1:${PORT}`;
   // The server has no account of its own: it signs accounts in on its page.
   server = await startHttpServer({
     client: new GrimmoryClient({ baseUrl: readSeed().url }),
     readOnly: false,
     disabled: new Set(),
-    settings: readHttpSettings({ GRIMMORY_MCP_PUBLIC_URL: publicUrl, GRIMMORY_MCP_HTTP_PORT: String(port), GRIMMORY_MCP_GRANTS_FILE: grantsFile }),
+    settings: readHttpSettings({ GRIMMORY_MCP_PUBLIC_URL: publicUrl, GRIMMORY_MCP_HTTP_PORT: String(PORT), GRIMMORY_MCP_GRANTS_FILE: grantsFile }),
   });
   // First, so that Grimmory accepts its refresh token as early as possible.
   ending = { provider: (await signIn(account.username, account.password)).provider, since: Date.now() };
@@ -119,6 +121,16 @@ describe("OAuth with password sign-in", () => {
     expect(page.html).toContain("Wrong username or password");
     // The right password still works on the same page's next form.
     expect(location(await signInOnPage(provider.authorizationUrl!, account)).searchParams.get("code")).toBeTruthy();
+  });
+
+  it("lets an account sign in with Grimmory's single sign-on through Dex, and act as itself", async () => {
+    const client = await authorizeClient(server.url, new TestProvider(), (url) => signInWithSsoOnPage(url, signInAtDex, { access: "read" }));
+    clients.push(client);
+    const status = (await client.callTool({ name: "grimmory_get_sign_in_status", arguments: {} })).structuredContent;
+    expect(status).toMatchObject({ method: "grant", signedInAs: readSeed().sso.username, grant: { access: "read", signedInWith: "oidc" } });
+    // The account Grimmory made for the single sign-on user, as the seed set it up, with read access only.
+    expect(await libraryNames(client)).toEqual(["Reading"]);
+    expect(await toolNames(client)).not.toContain("grimmory_update_book_metadata");
   });
 
   it(

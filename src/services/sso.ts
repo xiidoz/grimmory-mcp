@@ -1,8 +1,9 @@
 /**
- * Single sign-on for the login command. Grimmory's web app sends the browser to the identity provider and hands
- * the code it gets back to Grimmory, which exchanges it for its own tokens; this does the same from the user's
- * computer: the provider sends the browser back to a listener on the loopback address, and the code goes to
- * Grimmory with that address as its origin.
+ * Single sign-on through Grimmory's identity provider. Grimmory's web app sends the browser to the provider and hands
+ * the code it gets back to Grimmory, which exchanges it for its own tokens. The login command does the same from the
+ * user's computer: the provider sends the browser back to a listener on the loopback address, and the code goes to
+ * Grimmory with that address as its origin. The sign-in page of `grimmory-mcp http` does it with the server's own
+ * address (src/oauth/server.ts).
  */
 
 import { spawn } from 'node:child_process';
@@ -46,6 +47,31 @@ export interface SsoTokens {
 
 /** A sign-in that failed, in words for the user. */
 export class SsoError extends Error {}
+
+/** Where Grimmory is, and the headers for the proxy in front of it. */
+export interface GrimmoryAddress {
+  baseUrl: string;
+  headers: Record<string, string>;
+}
+
+/** Grimmory's identity provider, as Grimmory's settings and the provider's own describe it. */
+export interface SsoProvider {
+  /** Its name for the user: Grimmory's setting, or "the identity provider". */
+  name: string;
+  clientId: string;
+  scopes: string;
+  /** Where the browser signs in. */
+  authorizationEndpoint: URL;
+}
+
+/** One sign-in at the provider: what the provider gets, and what goes to Grimmory with its code. */
+export interface SsoAttempt {
+  redirectUri: string;
+  state: string;
+  /** The PKCE verifier; the provider gets its S256 challenge. */
+  verifier: string;
+  nonce: string;
+}
 
 interface ProviderDetails {
   providerName?: string;
@@ -117,31 +143,71 @@ function codeFrom(params: URLSearchParams, state: string): { code?: string; refu
   return code ? { code } : {};
 }
 
-/** Signs in through Grimmory's identity provider, and returns Grimmory's tokens. */
-export async function signInWithSso(options: SsoOptions): Promise<SsoTokens> {
-  const api = `${options.baseUrl}${API_BASE_PATH}`;
-  const grimmoryHeaders = { ...options.headers, Accept: 'application/json' };
+function grimmoryApi(grimmory: GrimmoryAddress): { api: string; headers: Record<string, string> } {
+  return { api: `${grimmory.baseUrl}${API_BASE_PATH}`, headers: { ...grimmory.headers, Accept: 'application/json' } };
+}
 
+/** Grimmory's identity provider; undefined while Grimmory has single sign-on off. Throws an SsoError. */
+export async function readSsoProvider(grimmory: GrimmoryAddress): Promise<SsoProvider | undefined> {
+  const { api, headers } = grimmoryApi(grimmory);
   const settings = await readJson<{ oidcEnabled?: boolean; oidcProviderDetails?: ProviderDetails }>(
     `${api}/public-settings`,
-    { headers: grimmoryHeaders },
+    { headers },
     'Grimmory',
   );
   const details = settings.oidcProviderDetails;
-  if (!settings.oidcEnabled || !details?.clientId || !details.issuerUri) {
-    throw new SsoError(`Single sign-on (OIDC) is not on in the Grimmory at ${options.baseUrl}.`);
-  }
-  const provider = details.providerName?.trim() || 'the identity provider';
+  if (!settings.oidcEnabled || !details?.clientId || !details.issuerUri) return undefined;
+  const name = details.providerName?.trim() || 'the identity provider';
   const discovery = await readJson<{ authorization_endpoint?: unknown }>(
     `${details.issuerUri.replace(/\/+$/, '')}/.well-known/openid-configuration`,
     { headers: { Accept: 'application/json' } },
-    `${provider}'s settings`,
+    `${name}'s settings`,
   );
   const endpoint = typeof discovery.authorization_endpoint === 'string' ? URL.parse(discovery.authorization_endpoint) : null;
   // The address goes to the browser: nothing but a web page.
   if (!endpoint || (endpoint.protocol !== 'https:' && endpoint.protocol !== 'http:')) {
-    throw new SsoError(`${provider}'s settings give no usable sign-in address (authorization_endpoint).`);
+    throw new SsoError(`${name}'s settings give no usable sign-in address (authorization_endpoint).`);
   }
+  return { name, clientId: details.clientId, scopes: details.scopes?.trim() || DEFAULT_SCOPES, authorizationEndpoint: endpoint };
+}
+
+/** A state for one sign-in from Grimmory, which accepts it once, within 5 minutes. Throws an SsoError. */
+export async function newSsoState(grimmory: GrimmoryAddress): Promise<string> {
+  const { api, headers } = grimmoryApi(grimmory);
+  const state = (await readJson<{ state?: string }>(`${api}/auth/oidc/state`, { headers }, 'Grimmory')).state ?? '';
+  if (!state) throw new SsoError('Grimmory sent no state for the sign-in.');
+  return state;
+}
+
+/** A new PKCE verifier and nonce for a sign-in. */
+export function newSsoSecrets(): { verifier: string; nonce: string } {
+  return { verifier: base64Url(randomBytes(32)), nonce: base64Url(randomBytes(32)) };
+}
+
+/** The provider's address for a sign-in, where the browser goes. */
+export function ssoAddress(provider: SsoProvider, attempt: SsoAttempt): URL {
+  const address = new URL(provider.authorizationEndpoint);
+  for (const [name, value] of Object.entries({
+    response_type: 'code',
+    client_id: provider.clientId,
+    redirect_uri: attempt.redirectUri,
+    scope: provider.scopes,
+    code_challenge: base64Url(createHash('sha256').update(attempt.verifier).digest()),
+    code_challenge_method: 'S256',
+    state: attempt.state,
+    nonce: attempt.nonce,
+  })) {
+    address.searchParams.set(name, value);
+  }
+  return address;
+}
+
+/** Signs in through Grimmory's identity provider, and returns Grimmory's tokens. */
+export async function signInWithSso(options: SsoOptions): Promise<SsoTokens> {
+  const grimmory = { baseUrl: options.baseUrl, headers: options.headers };
+  const details = await readSsoProvider(grimmory);
+  if (!details) throw new SsoError(`Single sign-on (OIDC) is not on in the Grimmory at ${options.baseUrl}.`);
+  const provider = details.name;
 
   let answered: (answer: Answer) => void = () => undefined;
   let failed: (error: Error) => void = () => undefined;
@@ -184,22 +250,9 @@ export async function signInWithSso(options: SsoOptions): Promise<SsoTokens> {
   const redirectUri = `${origin}${CALLBACK_PATH}`;
 
   try {
-    state = (await readJson<{ state?: string }>(`${api}/auth/oidc/state`, { headers: grimmoryHeaders }, 'Grimmory')).state ?? '';
-    if (!state) throw new SsoError('Grimmory sent no state for the sign-in.');
-    const verifier = base64Url(randomBytes(32));
-    const nonce = base64Url(randomBytes(16));
-    for (const [name, value] of Object.entries({
-      response_type: 'code',
-      client_id: details.clientId,
-      redirect_uri: redirectUri,
-      scope: details.scopes?.trim() || DEFAULT_SCOPES,
-      code_challenge: base64Url(createHash('sha256').update(verifier).digest()),
-      code_challenge_method: 'S256',
-      state,
-      nonce,
-    })) {
-      endpoint.searchParams.set(name, value);
-    }
+    state = await newSsoState(grimmory);
+    const attempt = { redirectUri, state, ...newSsoSecrets() };
+    const endpoint = ssoAddress(details, attempt);
 
     options.tell(
       `Sign in to ${provider} in the browser${options.openBrowser ? ', which opens now' : ''}. If it does not open, ` +
@@ -234,7 +287,7 @@ export async function signInWithSso(options: SsoOptions): Promise<SsoTokens> {
     ]).finally(() => clearTimeout(timer));
 
     try {
-      const tokens = await exchange(api, grimmoryHeaders, origin, { code, codeVerifier: verifier, redirectUri, nonce, state });
+      const tokens = await finishSso(grimmory, origin, attempt, code);
       if (response) page(response, 200, 'Signed in to Grimmory. You can close this window.');
       return tokens;
     } catch (error) {
@@ -247,13 +300,13 @@ export async function signInWithSso(options: SsoOptions): Promise<SsoTokens> {
   }
 }
 
-/** Hands the code to Grimmory, which exchanges it with the provider for its own tokens. */
-async function exchange(
-  api: string,
-  headers: Record<string, string>,
-  origin: string,
-  body: { code: string; codeVerifier: string; redirectUri: string; nonce: string; state: string },
-): Promise<{ accessToken: string; refreshToken: string }> {
+/**
+ * Hands the provider's code to Grimmory, which exchanges it with the provider for its own tokens. `origin` is the
+ * origin of the redirect address: Grimmory takes the code only from there. Throws an SsoError.
+ */
+export async function finishSso(grimmory: GrimmoryAddress, origin: string, attempt: SsoAttempt, code: string): Promise<SsoTokens> {
+  const { api, headers } = grimmoryApi(grimmory);
+  const body = { code, codeVerifier: attempt.verifier, redirectUri: attempt.redirectUri, nonce: attempt.nonce, state: attempt.state };
   let response: Response;
   try {
     response = await fetch(`${api}/auth/oidc/callback`, {
@@ -269,7 +322,7 @@ async function exchange(
   const text = await response.text().catch(() => '');
   if (response.status === 403 && text.includes('Invalid CORS request')) {
     throw new SsoError(
-      `Grimmory refused the sign-in from ${origin}: its ALLOWED_ORIGINS setting has to list that address, or be *.`,
+      `Grimmory refused the sign-in from ${origin}: its ALLOWED_ORIGINS setting has to list ${origin}, or be *.`,
     );
   }
   let tokens: { accessToken?: string; refreshToken?: string } | undefined;

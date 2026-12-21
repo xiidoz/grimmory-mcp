@@ -144,22 +144,21 @@ function formOrigin(page: URL, target: URL, referrerPolicy: string | null): stri
 }
 
 /**
- * Opens the sign-in page at `authorizationUrl` and sends its form as a browser does: with the Origin header that the
- * page's Referrer-Policy lets the browser send, unless `origin` says otherwise. The answer to the form.
+ * Opens the sign-in page at `authorizationUrl` and sends one of its forms, with these fields, as a browser does: with
+ * the page's cookie, and the Origin header that the page's Referrer-Policy lets the browser send, unless `origin` says
+ * otherwise. The answer to the form, and the cookie.
  */
-export async function signInOnPage(authorizationUrl: string | URL, signIn: SignIn, options: { origin?: string } = {}): Promise<Page> {
+async function sendForm(
+  authorizationUrl: string | URL,
+  fields: Record<string, string>,
+  options: { origin?: string } = {},
+): Promise<{ answer: Page; cookie: string }> {
   const page = await browse(authorizationUrl);
   expect(page.status, page.html).toBe(200);
   const cookie = page.headers.get("set-cookie")!.split(";")[0]!;
-  const body = new URLSearchParams({
-    request: field(page.html, "request"),
-    csrf: field(page.html, "csrf"),
-    username: signIn.username,
-    password: signIn.password,
-    access: signIn.access ?? "read-write",
-  });
+  const body = new URLSearchParams({ request: field(page.html, "request"), csrf: field(page.html, "csrf"), ...fields });
   const target = new URL("authorize", authorizationUrl);
-  return browse(target, {
+  const answer = await browse(target, {
     method: "POST",
     headers: {
       "Content-Type": "application/x-www-form-urlencoded",
@@ -168,6 +167,36 @@ export async function signInOnPage(authorizationUrl: string | URL, signIn: SignI
     },
     body: body.toString(),
   });
+  return { answer, cookie };
+}
+
+/** Signs in on the page with a Grimmory password, as a browser does (see sendForm). The answer to the form. */
+export async function signInOnPage(authorizationUrl: string | URL, signIn: SignIn, options: { origin?: string } = {}): Promise<Page> {
+  const fields = { username: signIn.username, password: signIn.password, access: signIn.access ?? "read-write" };
+  return (await sendForm(authorizationUrl, fields, options)).answer;
+}
+
+/** Sends the page's form for single sign-on, as a browser does: the answer, which sends the browser to the provider. */
+export function startSsoOnPage(authorizationUrl: string | URL, access = "read-write"): Promise<{ answer: Page; cookie: string }> {
+  return sendForm(authorizationUrl, { method: "sso", access });
+}
+
+/** What a person does at the provider: signs in there, and gets the address the provider sends the browser back to. */
+export type AtProvider = (providerAddress: URL) => Promise<string>;
+
+/**
+ * Signs in on the page with single sign-on, as a browser does: sends the page's form for it, lets `atProvider` do
+ * what a person does at the provider, and goes to the address the provider sends the browser back to, with the page's
+ * cookie, or `cookie` in its place. The server's answer there.
+ */
+export async function signInWithSsoOnPage(
+  authorizationUrl: string | URL,
+  atProvider: AtProvider,
+  options: { access?: string; cookie?: string } = {},
+): Promise<Page> {
+  const started = await startSsoOnPage(authorizationUrl, options.access);
+  const back = await atProvider(location(started.answer));
+  return browse(back, { headers: { Cookie: options.cookie ?? started.cookie } });
 }
 
 /** Where a page sends the browser. */
@@ -187,12 +216,16 @@ export async function connectClient(mcpUrl: string, provider: TestProvider): Pro
   return client;
 }
 
-/** Lets the SDK's client sign in as a person would, on the page, and connects it. */
-export async function authorizeClient(mcpUrl: string, provider: TestProvider, signIn: SignIn): Promise<Client> {
+/**
+ * Lets the SDK's client sign in as a person would, on the page, and connects it: with a password, or as `onPage` does
+ * on the page at the address it gets, such as signing in with single sign-on.
+ */
+export async function authorizeClient(mcpUrl: string, provider: TestProvider, signIn: SignIn | ((authorizationUrl: URL) => Promise<Page>)): Promise<Client> {
   const first = transport(mcpUrl, provider);
   const client = new Client({ name: "test-client", version: "0.0.1" }, { versionNegotiation: { mode: { pin: MODERN } } });
   await expect(client.connect(first)).rejects.toBeInstanceOf(UnauthorizedError);
-  const back = location(await signInOnPage(provider.authorizationUrl!, signIn));
+  const page = typeof signIn === "function" ? await signIn(provider.authorizationUrl!) : await signInOnPage(provider.authorizationUrl!, signIn);
+  const back = location(page);
   await first.finishAuth(back.searchParams);
   return connectClient(mcpUrl, provider);
 }

@@ -399,3 +399,33 @@ export function accounts(): Accounts {
     },
   };
 }
+
+/**
+ * What the browser does on Dex's pages: follows its redirects and fills in its sign-in form, until Dex sends it to
+ * the redirect address. Returns that address, with the code.
+ */
+export async function signInAtDex(address: URL): Promise<string> {
+  const redirect = address.searchParams.get("redirect_uri")!;
+  const { email, password } = readSeed().sso;
+  let url = address.href;
+  for (let step = 0; step < 10; step++) {
+    let response = await fetch(url, { redirect: "manual" });
+    if (!response.headers.get("location")) {
+      const html = await response.text();
+      const action = /<form[^>]*action="([^"]+)"/.exec(html)?.[1];
+      if (!action) throw new Error(`Dex shows no sign-in form at ${url}: ${html.slice(0, 300)}`);
+      url = new URL(action.replace(/&amp;/g, "&"), url).href;
+      response = await fetch(url, {
+        method: "POST",
+        redirect: "manual",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ login: email, password }),
+      });
+    }
+    const location = response.headers.get("location");
+    if (!location) throw new Error(`Dex refused the sign-in at ${url}: HTTP ${response.status}`);
+    url = new URL(location, url).href;
+    if (url.startsWith(`${redirect}?`)) return url;
+  }
+  throw new Error("Dex did not send the browser back.");
+}

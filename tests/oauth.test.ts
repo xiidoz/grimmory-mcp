@@ -1,10 +1,11 @@
 // ============================================================================
-// OAuth for `grimmory-mcp http`: the server as its own authorization server, with password sign-in on its page
-// (Grimmory is faked; the server, and a client's metadata document, listen on free local ports)
+// OAuth for `grimmory-mcp http`: the server as its own authorization server, with password sign-in and single sign-on
+// on its page (Grimmory and its identity provider are faked; the server, and a client's metadata document, listen on
+// free local ports)
 // ============================================================================
 
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { createServer as createNetServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -23,7 +24,7 @@ import { GrimmoryClient } from "../src/services/grimmory-client.js";
 import { setLogging } from "../src/utils.js";
 import { confirmToken } from "./helpers/confirm-token.js";
 import { createBook } from "./helpers/factories.js";
-import { BASE_URL, FakeGrimmory, apiError, empty, json } from "./helpers/fake-grimmory.js";
+import { BASE_URL, FakeGrimmory, apiError, empty, json, type RecordedRequest } from "./helpers/fake-grimmory.js";
 import {
   CLIENT_METADATA,
   REDIRECT,
@@ -34,6 +35,9 @@ import {
   field,
   location,
   signInOnPage as signInAt,
+  signInWithSsoOnPage,
+  startSsoOnPage,
+  type AtProvider,
   type Page,
 } from "./helpers/oauth-client.js";
 import { recordedAnswer } from "./helpers/recorded.js";
@@ -278,6 +282,20 @@ describe("readOAuthSettings", () => {
     expect(() => readTrustedProxies("172.18.0.0/40")).toThrow(/GRIMMORY_MCP_TRUSTED_PROXIES/);
     expect(() => readTrustedProxies("proxy.example.com")).toThrow(/GRIMMORY_MCP_TRUSTED_PROXIES/);
   });
+
+  it("takes passwords on the page unless GRIMMORY_MCP_PASSWORD_SIGN_IN is false", () => {
+    const read = (value?: string) =>
+      readOAuthSettings({
+        GRIMMORY_MCP_PUBLIC_URL: "https://grimmory.example.com",
+        GRIMMORY_MCP_GRANTS_FILE: join(tmpdir(), "grants.json"),
+        ...(value === undefined ? {} : { GRIMMORY_MCP_PASSWORD_SIGN_IN: value }),
+      });
+    expect(read()?.passwordSignIn).toBe(true);
+    expect(read("true")?.passwordSignIn).toBe(true);
+    expect(read(" False ")?.passwordSignIn).toBe(false);
+    expect(read("0")?.passwordSignIn).toBe(false);
+    expect(() => read("sometimes")).toThrow(/GRIMMORY_MCP_PASSWORD_SIGN_IN must be true or false, not "sometimes"/);
+  });
 });
 
 describe("the OAuth metadata", () => {
@@ -427,7 +445,7 @@ describe("the sign-in page", () => {
     expect(page.headers.get("x-frame-options")).toBe("DENY");
     expect(page.headers.get("cache-control")).toBe("no-store");
     expect(page.headers.get("referrer-policy")).toBe("same-origin");
-    expect(page.headers.get("set-cookie")).toMatch(/^__Host-grimmory-mcp=[\w-]{43}; Path=\/; Secure; HttpOnly; SameSite=Strict$/);
+    expect(page.headers.get("set-cookie")).toMatch(/^__Host-grimmory-mcp=[\w-]{43}; Path=\/; Secure; HttpOnly; SameSite=Lax$/);
     expect(page.html).toContain("Test Client");
     expect(page.html).toContain("127.0.0.1:1");
     expect(page.html).not.toContain("<script");
@@ -510,6 +528,191 @@ describe("the sign-in page", () => {
     expect(refused.html).toContain("this account may not use this server");
     expect(fake.loginCount).toBe(0);
     expect(location(await signInOnPage(authorizeUrl(clientId), { username: "editor" })).searchParams.get("code")).toBeTruthy();
+  });
+});
+
+describe("single sign-on on the page", () => {
+  const PROVIDER = { providerName: "Dex", clientId: "grimmory", issuerUri: `${BASE_URL}/dex`, scopes: "openid profile email offline_access" };
+  const CALLBACK = () => `${publicUrl}/mcp/oauth2-callback`;
+  let states: number;
+  let callbacks: RecordedRequest[];
+  /** Grimmory's answer when the server hands it the provider's code. */
+  let exchanged: () => Response;
+
+  beforeEach(() => {
+    states = 0;
+    callbacks = [];
+    exchanged = () => json({ accessToken: jwt("editor", 7200), refreshToken: jwt("editor", 30 * 86400) });
+    fake.on("GET", "/api/v1/public-settings", { oidcEnabled: true, remoteAuthEnabled: false, oidcProviderDetails: PROVIDER });
+    fake.on("GET", "/dex/.well-known/openid-configuration", { issuer: PROVIDER.issuerUri, authorization_endpoint: `${BASE_URL}/dex/auth` });
+    fake.on("GET", "/api/v1/auth/oidc/state", () => json({ state: `grimmory-state-${++states}` }));
+    fake.on("POST", "/api/v1/auth/oidc/callback", (request) => {
+      callbacks.push(request);
+      return exchanged();
+    });
+  });
+
+  /** What Dex does for a person who signs in there: sends the browser back with a code, or with an error. */
+  function atDex(error?: string): AtProvider {
+    return (address) => {
+      const back = new URL(address.searchParams.get("redirect_uri")!);
+      const state = address.searchParams.get("state")!;
+      back.search = new URLSearchParams(error ? { error, error_description: "The user declined.", state } : { code: "dex-code", state }).toString();
+      return Promise.resolve(back.href);
+    };
+  }
+
+  it("is offered next to passwords, with the provider's name, and the page may send the browser there", async () => {
+    const clientId = await serveDocument();
+    await start();
+    const page = await browse(authorizeUrl(clientId));
+    expect(page.html).toContain("With Dex");
+    expect(page.html).toContain('name="password"');
+    expect(page.headers.get("content-security-policy")).toContain(`form-action 'self' http://127.0.0.1:1 ${BASE_URL}`);
+  });
+
+  it("sends the browser to the provider only once the user chose what the client may do", async () => {
+    const clientId = await serveDocument();
+    await start();
+    const undecided = await startSsoOnPage(authorizeUrl(clientId), "");
+    expect(undecided.answer.status).toBe(200);
+    expect(undecided.answer.html).toContain("Choose what the client may do.");
+    expect(states).toBe(0);
+
+    const address = location((await startSsoOnPage(authorizeUrl(clientId), "read")).answer);
+    expect(`${address.origin}${address.pathname}`).toBe(`${BASE_URL}/dex/auth`);
+    expect(Object.fromEntries(address.searchParams)).toMatchObject({
+      response_type: "code",
+      client_id: "grimmory",
+      redirect_uri: CALLBACK(),
+      scope: PROVIDER.scopes,
+      code_challenge_method: "S256",
+      state: "grimmory-state-1",
+    });
+    expect(address.searchParams.get("code_challenge")).toMatch(/^[\w-]{43}$/);
+    expect(address.searchParams.get("nonce")).toMatch(/^[\w-]{43}$/);
+  });
+
+  it("signs the client in as the account Grimmory signed in, handing Grimmory the code from the server's address", async () => {
+    const clientId = await serveDocument();
+    await start();
+    let address: URL | undefined;
+    const client = await authorizeClient(server!.url, new TestProvider(CLIENT_METADATA, clientId), (url) =>
+      signInWithSsoOnPage(url, (at) => {
+        address = at;
+        return atDex()(at);
+      }),
+    );
+    clients.push(client);
+
+    const status = JSON.parse((await callText(client, "grimmory_get_sign_in_status")).text) as Record<string, unknown>;
+    expect(status).toMatchObject({ method: "grant", signedInAs: "editor", grant: { access: "read-write", signedInWith: "oidc" } });
+    expect(callbacks).toHaveLength(1);
+    expect(callbacks[0]!.headers.get("origin")).toBe(publicUrl);
+    const body = callbacks[0]!.body as Record<string, string>;
+    expect(body).toEqual({
+      code: "dex-code",
+      codeVerifier: expect.stringMatching(/^[\w-]{43}$/) as string,
+      redirectUri: CALLBACK(),
+      nonce: address!.searchParams.get("nonce"),
+      state: "grimmory-state-1",
+    });
+    expect(createHash("sha256").update(body.codeVerifier!).digest("base64url")).toBe(address!.searchParams.get("code_challenge"));
+    expect(readGrants().grants).toEqual([expect.objectContaining({ username: "editor", signedInWith: "oidc" })]);
+    expect(fake.loginCount).toBe(0);
+  });
+
+  it("takes the provider's answer only in the browser that started the sign-in, and only once", async () => {
+    const clientId = await serveDocument();
+    await start();
+    const elsewhere = await signInWithSsoOnPage(authorizeUrl(clientId), atDex(), { cookie: `__Host-grimmory-mcp=${"x".repeat(43)}` });
+    expect(elsewhere.status).toBe(403);
+    expect(elsewhere.html).toContain("started in another browser");
+
+    const started = await startSsoOnPage(authorizeUrl(clientId));
+    const back = await atDex()(location(started.answer));
+    const first = await browse(back, { headers: { Cookie: started.cookie } });
+    expect(location(first).searchParams.get("code")).toBeTruthy();
+    const again = await browse(back, { headers: { Cookie: started.cookie } });
+    expect(again.status).toBe(400);
+    expect(again.html).toContain("This sign-in has ended");
+    expect(callbacks).toHaveLength(1);
+  });
+
+  it("shows the page again when the provider or Grimmory refuses the sign-in", async () => {
+    const clientId = await serveDocument();
+    await start();
+    const declined = await signInWithSsoOnPage(authorizeUrl(clientId), atDex("access_denied"));
+    expect(declined.status).toBe(200);
+    expect(declined.html).toContain("Dex refused the sign-in: access_denied (The user declined.)");
+    expect(declined.html).toContain('name="request"');
+
+    exchanged = () => new Response("Invalid CORS request", { status: 403 });
+    const origins = await signInWithSsoOnPage(authorizeUrl(clientId), atDex());
+    expect(origins.status).toBe(502);
+    expect(origins.html).toContain(`its ALLOWED_ORIGINS setting has to list ${publicUrl}`);
+
+    exchanged = () => apiError(403, "User sso-reader is not provisioned");
+    const unknown = await signInWithSsoOnPage(authorizeUrl(clientId), atDex());
+    expect(unknown.html).toContain("User sso-reader is not provisioned");
+    expect(existsSync(grantsFile) ? readGrants().grants : []).toEqual([]);
+  });
+
+  it("lets only the accounts in GRIMMORY_MCP_ALLOWED_USERS sign in", async () => {
+    const clientId = await serveDocument();
+    await start({ GRIMMORY_MCP_ALLOWED_USERS: "admin" });
+    const page = await signInWithSsoOnPage(authorizeUrl(clientId), atDex());
+    expect(page.status).toBe(200);
+    expect(page.html).toContain("this account may not use this server");
+    expect(existsSync(grantsFile) ? readGrants().grants : []).toEqual([]);
+  });
+
+  it("is the only way in with GRIMMORY_MCP_PASSWORD_SIGN_IN=false, which refuses passwords", async () => {
+    const clientId = await serveDocument();
+    await start({ GRIMMORY_MCP_PASSWORD_SIGN_IN: "false" });
+    const page = await browse(authorizeUrl(clientId));
+    expect(page.html).toContain("With Dex");
+    expect(page.html).not.toContain('name="password"');
+    const password = await signInOnPage(authorizeUrl(clientId));
+    expect(password.status).toBe(403);
+    expect(password.html).toContain("This server takes no passwords");
+    expect(fake.loginCount).toBe(0);
+    expect(location(await signInWithSsoOnPage(authorizeUrl(clientId), atDex())).searchParams.get("code")).toBeTruthy();
+  });
+
+  it("is left out while Grimmory has it off", async () => {
+    fake.on("GET", "/api/v1/public-settings", { oidcEnabled: false, remoteAuthEnabled: false });
+    const clientId = await serveDocument();
+    await start();
+    const page = await browse(authorizeUrl(clientId));
+    expect(page.html).not.toContain("With Dex");
+    expect(page.html).not.toContain("single sign-on");
+    expect(page.html).toContain('name="password"');
+    expect(page.headers.get("content-security-policy")).toContain("form-action 'self' http://127.0.0.1:1;");
+  });
+
+  it("is said to be unavailable when the provider cannot be reached, while passwords still work", async () => {
+    fake.on("GET", "/dex/.well-known/openid-configuration", () => new Response("down", { status: 503 }));
+    const clientId = await serveDocument();
+    await start();
+    const page = await browse(authorizeUrl(clientId));
+    expect(page.html).toContain("Single sign-on is unavailable just now");
+    expect(location(await signInOnPage(authorizeUrl(clientId))).searchParams.get("code")).toBeTruthy();
+  });
+
+  it("leaves only Cancel when Grimmory has it off and the server takes no passwords", async () => {
+    fake.on("GET", "/api/v1/public-settings", { oidcEnabled: false, remoteAuthEnabled: false });
+    const clientId = await serveDocument();
+    await start({ GRIMMORY_MCP_PASSWORD_SIGN_IN: "false" });
+    const page = await browse(authorizeUrl(clientId));
+    expect(page.html).toContain("No one can sign in here just now");
+    expect(page.html).not.toContain('value="read"');
+    const cancel = await browse(`${publicUrl}/mcp/authorize`, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded", Cookie: page.headers.get("set-cookie")!.split(";")[0]!, Origin: publicUrl },
+      body: new URLSearchParams({ request: field(page.html, "request"), csrf: field(page.html, "csrf"), access: "deny" }).toString(),
+    });
+    expect(location(cancel).searchParams.get("error")).toBe("access_denied");
   });
 });
 

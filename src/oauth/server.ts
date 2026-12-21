@@ -8,7 +8,9 @@
  * - /.well-known/oauth-protected-resource/mcp names the resource, <address>/mcp, and this server as its authorization
  *   server (RFC 9728); /.well-known/oauth-authorization-server/mcp describes the issuer <address>/mcp (RFC 8414);
  * - /mcp/authorize checks the client, its redirect address, PKCE and the resource, and shows the sign-in page, where
- *   the user signs in to Grimmory and chooses what the client may do;
+ *   the user signs in to Grimmory, with a password or with Grimmory's single sign-on, and chooses what the client may
+ *   do;
+ * - /mcp/oauth2-callback is where Grimmory's identity provider sends the browser back, for single sign-on;
  * - /mcp/token exchanges a code, or a refresh token, for the server's own tokens;
  * - /mcp/register registers a client (RFC 7591), for clients that do not use Client ID Metadata Documents;
  * - /mcp/revoke ends the grant of a token (RFC 7009).
@@ -18,8 +20,20 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { BlockList } from 'node:net';
 import { bearerAuthChallengeResponse, OAuthError, OAuthErrorCode, verifyBearerToken, type AuthInfo } from '@modelcontextprotocol/server';
-import { ConfigurationError, decodeJWTPayload, GrimmoryClient } from '../services/grimmory-client.js';
-import { GrantStore } from '../services/grant-store.js';
+import { ConfigurationError, decodeJWTPayload, GrimmoryClient, type SessionTokens } from '../services/grimmory-client.js';
+import { GrantStore, type Access } from '../services/grant-store.js';
+import {
+  finishSso,
+  newSsoSecrets,
+  newSsoState,
+  readSsoProvider,
+  ssoAddress,
+  SsoError,
+  type GrimmoryAddress,
+  type SsoAttempt,
+  type SsoProvider,
+  type SsoTokens,
+} from '../services/sso.js';
 import { logError, logInfo } from '../utils.js';
 import { ClientError, ClientMetadataReader, readRegistration, type OAuthClient } from './clients.js';
 import { Grants, hashSecret, newSecret, type GrantDraft } from './grants.js';
@@ -28,6 +42,7 @@ import { AttemptLimit, readTrustedProxies, TRUSTED_PROXIES_ENV, visitorAddress }
 
 export const PUBLIC_URL_ENV = 'GRIMMORY_MCP_PUBLIC_URL';
 export const ALLOWED_USERS_ENV = 'GRIMMORY_MCP_ALLOWED_USERS';
+export const PASSWORD_SIGN_IN_ENV = 'GRIMMORY_MCP_PASSWORD_SIGN_IN';
 
 /** How long a sign-in page stays valid, and a code. */
 const PENDING_TTL_MS = 10 * 60_000;
@@ -39,8 +54,14 @@ const FAILED_SIGN_IN_WINDOW_MS = 15 * 60_000;
 const REGISTRATIONS = 10;
 const REGISTRATION_WINDOW_MS = 60 * 60_000;
 const MAX_BODY_BYTES = 64 * 1024;
-/** The cookie the sign-in form's CSRF token is bound to. */
+/**
+ * The cookie the sign-in form's CSRF token is bound to. SameSite=Lax, not Strict: it has to come back when the
+ * identity provider sends the browser to the callback, a navigation from another site.
+ */
 const COOKIE = '__Host-grimmory-mcp';
+/** How long the server keeps what it read of Grimmory's identity provider, and how long a failure to read it. */
+const PROVIDER_TTL_MS = 5 * 60_000;
+const PROVIDER_RETRY_MS = 30_000;
 
 const WELL_KNOWN_RESOURCE = '/.well-known/oauth-protected-resource/mcp';
 const WELL_KNOWN_SERVER = '/.well-known/oauth-authorization-server/mcp';
@@ -48,7 +69,9 @@ const AUTHORIZE = '/mcp/authorize';
 const TOKEN = '/mcp/token';
 const REGISTER = '/mcp/register';
 const REVOKE = '/mcp/revoke';
-const PATHS = new Set([WELL_KNOWN_RESOURCE, WELL_KNOWN_SERVER, AUTHORIZE, TOKEN, REGISTER, REVOKE]);
+/** Grimmory accepts a redirect address for its identity provider only with a path that ends in /oauth2-callback. */
+const CALLBACK = '/mcp/oauth2-callback';
+const PATHS = new Set([WELL_KNOWN_RESOURCE, WELL_KNOWN_SERVER, AUTHORIZE, TOKEN, REGISTER, REVOKE, CALLBACK]);
 
 const PKCE_VERIFIER = /^[A-Za-z0-9\-._~]{43,128}$/;
 const PKCE_CHALLENGE = /^[A-Za-z0-9\-_]{43}$/;
@@ -61,9 +84,19 @@ export interface OAuthSettings {
   /** The reverse proxies whose X-Forwarded-For the server believes. */
   trustedProxies?: BlockList;
   grantsFile: string;
+  /** Whether the sign-in page takes Grimmory passwords; without, only single sign-on. */
+  passwordSignIn: boolean;
 }
 
 const LOOPBACK = new Set(['127.0.0.1', '[::1]', 'localhost']);
+
+function readSwitch(name: string, raw: string | undefined, fallback: boolean): boolean {
+  const value = (raw ?? '').trim().toLowerCase();
+  if (value === '') return fallback;
+  if (['false', '0', 'no', 'off'].includes(value)) return false;
+  if (['true', '1', 'yes', 'on'].includes(value)) return true;
+  throw new ConfigurationError(`${name} must be true or false, not "${raw}".`);
+}
 
 /** Read the OAuth settings; undefined when GRIMMORY_MCP_PUBLIC_URL is not set. Throws a ConfigurationError. */
 export function readOAuthSettings(env: NodeJS.ProcessEnv = process.env): OAuthSettings | undefined {
@@ -96,6 +129,7 @@ export function readOAuthSettings(env: NodeJS.ProcessEnv = process.env): OAuthSe
     ...(allowedUsers.length > 0 ? { allowedUsers } : {}),
     ...(env[TRUSTED_PROXIES_ENV]?.trim() ? { trustedProxies: readTrustedProxies(env[TRUSTED_PROXIES_ENV]) } : {}),
     grantsFile,
+    passwordSignIn: readSwitch(PASSWORD_SIGN_IN_ENV, env[PASSWORD_SIGN_IN_ENV], true),
   };
 }
 
@@ -107,6 +141,17 @@ interface Pending {
   /** The hash of the browser's cookie, which the form's token has to match. */
   binding: string;
   expires: number;
+  /** The sign-in at the identity provider that the user started on the page, until the provider sends the browser back. */
+  sso?: { attempt: SsoAttempt; access: Access };
+}
+
+/** An account Grimmory signed in on the page, for a pending authorization. */
+interface SignedIn {
+  account: string;
+  access: Access;
+  signedInWith: 'password' | 'oidc';
+  tokens: SessionTokens;
+  visitor: string;
 }
 
 interface Code {
@@ -226,6 +271,7 @@ export class AuthorizationServer {
   private readonly usedCodes = new Map<string, { grant: string; expires: number }>();
   private readonly failedSignIns = new AttemptLimit(FAILED_SIGN_INS, FAILED_SIGN_IN_WINDOW_MS);
   private readonly registrations = new AttemptLimit(REGISTRATIONS, REGISTRATION_WINDOW_MS);
+  private provider?: { value?: SsoProvider; unavailable?: boolean; expires: number };
 
   constructor(options: AuthorizationServerOptions) {
     this.settings = options.settings;
@@ -309,6 +355,10 @@ export class AuthorizationServer {
       if (method === 'GET') return this.authorize(request, response, url.searchParams);
       if (method === 'POST') return this.signIn(request, response);
       return sendPage(response, 405, errorPage('Not allowed', 'This address takes GET and POST only.'));
+    }
+    if (path === CALLBACK) {
+      if (method === 'GET') return this.ssoCallback(request, response, url.searchParams);
+      return sendPage(response, 405, errorPage('Not allowed', 'This address takes GET only.'));
     }
     if (method === 'OPTIONS') return this.preflight(response, 'POST, OPTIONS');
     if (method !== 'POST') return oauthError(response, 405, 'invalid_request', 'Use POST.', { Allow: 'POST, OPTIONS', ...CORS });
@@ -403,11 +453,85 @@ export class AuthorizationServer {
       binding: digest(binding),
       expires: Date.now() + PENDING_TTL_MS,
     });
-    const html = signInPage({ client, redirectUri, request: id, csrf: digest(`${binding}.${id}`), publicUrl: this.publicUrl });
-    sendPage(response, 200, html, {
-      ...pageHeaders([new URL(redirectUri).origin]),
-      'Set-Cookie': `${COOKIE}=${binding}; Path=/; Secure; HttpOnly; SameSite=Strict`,
+    await this.showPage(response, 200, id, this.pending.get(id)!, digest(`${binding}.${id}`), {}, {
+      'Set-Cookie': `${COOKIE}=${binding}; Path=/; Secure; HttpOnly; SameSite=Lax`,
     });
+  }
+
+  private grimmoryAddress(): GrimmoryAddress {
+    return { baseUrl: this.grimmory.config.baseUrl, headers: this.grimmory.config.headers ?? {} };
+  }
+
+  /** Grimmory's identity provider, as the server read it last; unavailable when it could not be read. */
+  private async ssoProvider(): Promise<{ value?: SsoProvider; unavailable?: boolean }> {
+    const now = Date.now();
+    if (!this.provider || this.provider.expires <= now) {
+      try {
+        const value = await readSsoProvider(this.grimmoryAddress());
+        this.provider = { ...(value ? { value } : {}), expires: now + PROVIDER_TTL_MS };
+      } catch (error) {
+        logError(`Reading Grimmory's single sign-on settings failed: ${(error as Error).message}`);
+        this.provider = { unavailable: true, expires: now + PROVIDER_RETRY_MS };
+      }
+    }
+    return this.provider;
+  }
+
+  /** The sign-in page for a pending authorization. */
+  private async showPage(
+    response: ServerResponse,
+    status: number,
+    id: string,
+    pending: Pending,
+    csrf: string,
+    view: { error?: string; username?: string } = {},
+    headers: Record<string, string> = {},
+  ): Promise<void> {
+    const provider = await this.ssoProvider();
+    const sso = provider.value;
+    const formTargets = new Set([new URL(pending.redirectUri).origin, ...(sso ? [sso.authorizationEndpoint.origin] : [])]);
+    const html = signInPage({
+      client: pending.client,
+      redirectUri: pending.redirectUri,
+      request: id,
+      csrf,
+      publicUrl: this.publicUrl,
+      passwords: this.settings.passwordSignIn,
+      ...(sso ? { sso: { name: sso.name, host: sso.authorizationEndpoint.host } } : {}),
+      ...(provider.unavailable ? { ssoUnavailable: true } : {}),
+      ...view,
+    });
+    sendPage(response, status, html, { ...pageHeaders([...formTargets]), ...headers });
+  }
+
+  private allowed(account: string): boolean {
+    return !this.settings.allowedUsers || this.settings.allowedUsers.includes(account.toLowerCase());
+  }
+
+  /** Ends the pending authorization with a code for the account, and sends the browser back to the client. */
+  private issueCode(response: ServerResponse, id: string, pending: Pending, signedIn: SignedIn): void {
+    const { client, redirectUri, state } = pending;
+    this.pending.delete(id);
+    const code = newSecret();
+    this.codes.set(hashSecret(code), {
+      clientId: client.id,
+      redirectUri,
+      codeChallenge: pending.codeChallenge,
+      draft: {
+        client: { id: client.id, name: client.name, source: client.source },
+        username: signedIn.account,
+        access: signedIn.access,
+        signedInWith: signedIn.signedInWith,
+        grimmory: signedIn.tokens,
+      },
+      expires: Date.now() + CODE_TTL_MS,
+    });
+    logInfo(
+      `"${signedIn.account}" signed in for ${client.name} from ${signedIn.visitor}${signedIn.signedInWith === 'oidc' ? ' with single sign-on' : ''}, ` +
+        `allowing ${signedIn.access === 'read' ? 'reading' : 'reading and changes'}.`,
+    );
+    response.writeHead(303, { Location: withParams(redirectUri, { code, state, iss: this.resource }), 'Cache-Control': 'no-store' });
+    response.end();
   }
 
   private prunePending(): void {
@@ -440,12 +564,7 @@ export class AuthorizationServer {
     }
     const { client, redirectUri, state } = pending;
     const again = (error: string, status = 200) =>
-      sendPage(
-        response,
-        status,
-        signInPage({ client, redirectUri, request: id, csrf: form.get('csrf') ?? '', publicUrl: this.publicUrl, error, username: form.get('username') ?? '' }),
-        pageHeaders([new URL(redirectUri).origin]),
-      );
+      this.showPage(response, status, id, pending, form.get('csrf') ?? '', { error, username: form.get('username') ?? '' });
 
     const access = form.get('access');
     if (access === 'deny') {
@@ -458,6 +577,8 @@ export class AuthorizationServer {
       return;
     }
     if (access !== 'read' && access !== 'read-write') return again('Choose what the client may do.');
+    if (form.get('method') === 'sso') return this.startSso(response, pending, access, again);
+    if (!this.settings.passwordSignIn) return again('This server takes no passwords. Sign in with single sign-on.', 403);
     const visitor = visitorAddress(request, this.settings.trustedProxies);
     const blocked = this.failedSignIns.blockedUntil(visitor);
     if (blocked) {
@@ -467,8 +588,7 @@ export class AuthorizationServer {
     const password = form.get('password') ?? '';
     if (!username || !password) return again('Enter your Grimmory username and password.');
     const refused = 'Wrong username or password, or this account may not use this server.';
-    const allowed = (name: string) => !this.settings.allowedUsers || this.settings.allowedUsers.includes(name.toLowerCase());
-    if (!allowed(username)) {
+    if (!this.allowed(username)) {
       this.failedSignIns.record(visitor);
       logInfo(`Refused a sign-in as "${username}" for ${client.name} from ${visitor}: not in ${ALLOWED_USERS_ENV}.`);
       return again(refused);
@@ -488,30 +608,81 @@ export class AuthorizationServer {
       return again('Grimmory could not sign you in just now. Try again later; the server\'s log says why.', 502);
     }
     const account = decodeJWTPayload(answer.data.accessToken)?.sub ?? username;
-    if (!allowed(account)) {
+    if (!this.allowed(account)) {
       this.failedSignIns.record(visitor);
       logInfo(`Refused a sign-in as "${account}" for ${client.name} from ${visitor}: not in ${ALLOWED_USERS_ENV}.`);
       return again(refused);
     }
+    this.issueCode(response, id, pending, { account, access, signedInWith: 'password', tokens: answer.data, visitor });
+  }
 
-    this.pending.delete(id);
-    const code = newSecret();
-    this.codes.set(hashSecret(code), {
-      clientId: client.id,
-      redirectUri,
-      codeChallenge: pending.codeChallenge,
-      draft: {
-        client: { id: client.id, name: client.name, source: client.source },
-        username: account,
-        access,
-        signedInWith: 'password',
-        grimmory: answer.data,
-      },
-      expires: Date.now() + CODE_TTL_MS,
-    });
-    logInfo(`"${account}" signed in for ${client.name} from ${visitor}, allowing ${access === 'read' ? 'reading' : 'reading and changes'}.`);
-    response.writeHead(303, { Location: withParams(redirectUri, { code, state, iss: this.resource }), 'Cache-Control': 'no-store' });
+  /**
+   * Single sign-on, once the user chose what the client may do: a state from Grimmory, and the browser to the
+   * provider, which sends it back to the callback. The page's 10 minutes start again.
+   */
+  private async startSso(response: ServerResponse, pending: Pending, access: Access, again: (error: string, status?: number) => Promise<void>): Promise<void> {
+    const provider = (await this.ssoProvider()).value;
+    if (!provider) return again('Single sign-on is unavailable just now. The server\'s log says why.', 502);
+    let state: string;
+    try {
+      state = await newSsoState(this.grimmoryAddress());
+    } catch (error) {
+      logError(`Starting single sign-on for ${pending.client.name} failed: ${(error as Error).message}`);
+      return again('Grimmory could not start the single sign-on just now. Try again later; the server\'s log says why.', 502);
+    }
+    const attempt: SsoAttempt = { redirectUri: `${this.publicUrl}${CALLBACK}`, state, ...newSsoSecrets() };
+    pending.sso = { attempt, access };
+    pending.expires = Date.now() + PENDING_TTL_MS;
+    response.writeHead(303, { Location: ssoAddress(provider, attempt).href, 'Cache-Control': 'no-store' });
     response.end();
+  }
+
+  /**
+   * Where the provider sends the browser back: in the browser that started the sign-in, once. Grimmory exchanges the
+   * code for its own tokens; the code goes to it from the server's own address, the origin of the redirect address.
+   */
+  private async ssoCallback(request: IncomingMessage, response: ServerResponse, query: URLSearchParams): Promise<void> {
+    const state = query.get('state') ?? '';
+    const found = state ? [...this.pending].find(([, entry]) => entry.sso && same(entry.sso.attempt.state, state)) : undefined;
+    if (!found || found[1].expires <= Date.now()) {
+      return sendPage(response, 400, errorPage('This sign-in has ended', 'This sign-in has expired or was finished already. Start again from the client.'));
+    }
+    const [id, pending] = found;
+    const browser = cookie(request, COOKIE) ?? '';
+    if (!same(digest(browser), pending.binding)) {
+      return sendPage(response, 403, errorPage('Sign-in refused', 'This sign-in was started in another browser. Start again from the client, in this browser.'));
+    }
+    const { attempt, access } = pending.sso!;
+    delete pending.sso;
+    const again = (error: string, status = 200) => this.showPage(response, status, id, pending, digest(`${browser}.${id}`), { error });
+    const name = (await this.ssoProvider()).value?.name ?? 'The identity provider';
+    const refused = query.get('error');
+    if (refused) {
+      const description = query.get('error_description');
+      return again(`${name} refused the sign-in: ${refused}${description ? ` (${description})` : ''}.`);
+    }
+    const code = query.get('code');
+    if (!code) return again(`${name} sent the browser back without a code.`, 400);
+
+    const visitor = visitorAddress(request, this.settings.trustedProxies);
+    let tokens: SsoTokens;
+    try {
+      tokens = await finishSso(this.grimmoryAddress(), this.publicUrl, attempt, code);
+    } catch (error) {
+      const message = error instanceof SsoError ? error.message : 'Grimmory could not sign you in just now.';
+      logError(`Single sign-on for ${pending.client.name} from ${visitor} failed: ${(error as Error).message}`);
+      return again(message, 502);
+    }
+    const account = decodeJWTPayload(tokens.accessToken)?.sub;
+    if (!account) {
+      logError(`Single sign-on for ${pending.client.name} from ${visitor}: Grimmory's token names no account.`);
+      return again('Grimmory could not sign you in just now.', 502);
+    }
+    if (!this.allowed(account)) {
+      logInfo(`Refused a single sign-on as "${account}" for ${pending.client.name} from ${visitor}: not in ${ALLOWED_USERS_ENV}.`);
+      return again(`You signed in as ${account}, but this account may not use this server.`);
+    }
+    this.issueCode(response, id, pending, { account, access, signedInWith: 'oidc', tokens, visitor });
   }
 
   // -------------------------------------------------------------------------

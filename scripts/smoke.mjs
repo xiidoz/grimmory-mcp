@@ -1166,7 +1166,7 @@ async function checkHttpOAuth() {
   const server = new ServerProcess(fake, { GRIMMORY_MCP_PUBLIC_URL: base, GRIMMORY_MCP_HTTP_PORT: String(port) }, ['http'], publish);
   const failedBefore = failed;
   try {
-    await check('http with OAuth: metadata, registration and the sign-in page', async () => {
+    await check('http with OAuth: metadata, registration, the sign-in page and single sign-on', async () => {
       await within(
         new Promise((resolve) => {
           const look = () => (/Serving MCP at /.test(server.stderr) ? resolve() : setTimeout(look, 50));
@@ -1201,10 +1201,30 @@ async function checkHttpOAuth() {
         code_challenge_method: 'S256',
       });
       const page = await send(`${base}/mcp/authorize?${query}`);
-      if (page.status !== 200 || !page.body.includes('Smoke Client') || !page.body.includes('name="password"')) {
+      if (page.status !== 200 || !page.body.includes('Smoke Client') || !page.body.includes('name="password"') || !page.body.includes('With Smoke')) {
         throw new Error(`the sign-in page answered ${page.status}: ${excerpt(page.body)}`);
       }
-      return 'no sign-in at start; both metadata documents; 401 names the resource metadata; a client registers and gets its sign-in page';
+      // Single sign-on, with the fake as Grimmory's provider: the page sends the browser there, and the provider's
+      // answer comes back to the callback in the same browser.
+      const cookie = String(page.headers['set-cookie']?.[0] ?? '').split(';')[0];
+      const field = (name) => new RegExp(`name="${name}" value="([^"]*)"`).exec(page.body)?.[1] ?? '';
+      const started = await send(`${base}/mcp/authorize`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded', Cookie: cookie, Origin: base },
+        body: new URLSearchParams({ request: field('request'), csrf: field('csrf'), method: 'sso', access: 'read' }).toString(),
+      });
+      const provider = URL.parse(String(started.headers.location ?? ''));
+      if (started.status !== 303 || provider?.pathname !== '/dex/auth' || provider.searchParams.get('redirect_uri') !== `${base}/mcp/oauth2-callback`) {
+        throw new Error(`single sign-on answered ${started.status}, to ${started.headers.location}: ${excerpt(started.body)}`);
+      }
+      const back = await send(`${base}/mcp/oauth2-callback?${new URLSearchParams({ code: 'smoke-code', state: SSO_STATE })}`, { headers: { Cookie: cookie } });
+      if (back.status !== 303 || !URL.parse(String(back.headers.location ?? ''))?.searchParams.get('code')) {
+        throw new Error(`the provider's answer got ${back.status}: ${excerpt(back.body)}`);
+      }
+      return (
+        'no sign-in at start; both metadata documents; 401 names the resource metadata; a client registers and gets its ' +
+        'sign-in page; single sign-on through the provider and back'
+      );
     });
   } finally {
     server.kill();

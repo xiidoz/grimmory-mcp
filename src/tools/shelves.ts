@@ -6,6 +6,7 @@ import type { GrimmoryClient } from '../services/grimmory-client.js';
 import { apiPath } from '../services/grimmory-client.js';
 import { magicShelfEntry, type ResponseFormatter } from '../services/response-formatter.js';
 import { GetShelfBooksInputSchema, ListShelvesInputSchema } from '../schemas/index.js';
+import { GetShelfBooksOutputSchema, ListShelvesOutputSchema } from '../schemas/output.js';
 import type { Book, BrowsePage, FacetGroupsResponse, MagicShelf, Shelf } from '../types.js';
 import { sortParam } from './books.js';
 import { asArray, failure, READ_ONLY, type ToolServer } from './common.js';
@@ -32,6 +33,7 @@ export function registerShelfTools(server: ToolServer, client: GrimmoryClient, f
         'apart from them the magic shelves, own and public, with their rules and book counts. A magic shelf holds ' +
         'the books that match its rules; its ID is of its own, for grimmory_get_shelf_books as magicShelfId.',
       inputSchema: ListShelvesInputSchema,
+      outputSchema: ListShelvesOutputSchema,
       annotations: READ_ONLY,
     },
     async (args, ctx) => {
@@ -68,6 +70,7 @@ export function registerShelfTools(server: ToolServer, client: GrimmoryClient, f
         'libraries this account can see are listed, so a shared shelf may show fewer books than its count. A ' +
         'magic shelf holds the books that match its rules.',
       inputSchema: GetShelfBooksInputSchema,
+      outputSchema: GetShelfBooksOutputSchema,
       annotations: READ_ONLY,
     },
     async (args, ctx) => {

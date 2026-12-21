@@ -10,6 +10,7 @@ import type { GrimmoryClient } from '../services/grimmory-client.js';
 import { apiPath } from '../services/grimmory-client.js';
 import type { ResponseFormatter } from '../services/response-formatter.js';
 import { CreateBookNoteInputSchema, DeleteNoteInputSchema, ListNotesInputSchema } from '../schemas/index.js';
+import { CreateNoteOutputSchema, DeleteNoteOutputSchema, ListNotesOutputSchema } from '../schemas/output.js';
 import type { Book, BookNote } from '../types.js';
 import { asArray, failure, READ_ONLY, readBookFirst, RETRY_NOTE, type ToolServer, writeHints } from './common.js';
 
@@ -26,6 +27,7 @@ export function registerNotesTools(server: ToolServer, client: GrimmoryClient, f
         "List this account's book notes (title and text) on one book. Notes and highlights made in Grimmory's " +
         'reader are not included: use grimmory_get_notebook for those.',
       inputSchema: ListNotesInputSchema,
+      outputSchema: ListNotesOutputSchema,
       annotations: READ_ONLY,
     },
     async (args, ctx) => {
@@ -57,6 +59,7 @@ export function registerNotesTools(server: ToolServer, client: GrimmoryClient, f
         'Add a book note with optional title. It is a note on the whole book, not on a text position, and ' +
         `does not appear in grimmory_get_notebook. ${RETRY_NOTE}`,
       inputSchema: CreateBookNoteInputSchema,
+      outputSchema: CreateNoteOutputSchema,
       annotations: writeHints({ destructive: false, idempotent: false }),
     },
     async (args, ctx) => {
@@ -77,6 +80,7 @@ export function registerNotesTools(server: ToolServer, client: GrimmoryClient, f
     {
       description: `Delete one of this account's book notes. This cannot be undone. ${RETRY_NOTE}`,
       inputSchema: DeleteNoteInputSchema,
+      outputSchema: DeleteNoteOutputSchema,
       annotations: writeHints({ destructive: true, idempotent: true }),
     },
     async (args, ctx) => {

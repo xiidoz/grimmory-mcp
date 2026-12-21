@@ -10,6 +10,7 @@ import {
   UpdateRatingInputSchema,
   UpdateReadStatusInputSchema,
 } from '../schemas/index.js';
+import { UpdateProgressOutputSchema, UpdateRatingOutputSchema, UpdateReadStatusOutputSchema } from '../schemas/output.js';
 import type {
   BookStatusUpdateResponse,
   PersonalRatingUpdateResponse,
@@ -30,6 +31,7 @@ export function registerReadingTools(server: ToolServer, client: GrimmoryClient,
         "Set this account's read status of a book. READ sets the finish date to now, also when the book is " +
         `already READ; every other status clears the finish date. UNSET clears the status. ${RETRY_NOTE}`,
       inputSchema: UpdateReadStatusInputSchema,
+      outputSchema: UpdateReadStatusOutputSchema,
       annotations: writeHints({ destructive: true, idempotent: false }),
     },
     async (args, ctx) => {
@@ -61,6 +63,7 @@ export function registerReadingTools(server: ToolServer, client: GrimmoryClient,
         "Set this account's personal rating of a book, a whole number from 1 to 10, replacing the rating that is " +
         `there. ${RETRY_NOTE}`,
       inputSchema: UpdateRatingInputSchema,
+      outputSchema: UpdateRatingOutputSchema,
       annotations: writeHints({ destructive: true, idempotent: true }),
     },
     async (args, ctx) => {
@@ -92,6 +95,7 @@ export function registerReadingTools(server: ToolServer, client: GrimmoryClient,
         'and audiobooks at the start. If the account syncs with Hardcover or KOReader, Grimmory passes the ' +
         `progress on. ${RETRY_NOTE}`,
       inputSchema: UpdateProgressInputSchema,
+      outputSchema: UpdateProgressOutputSchema,
       annotations: writeHints({ destructive: true, idempotent: true, external: true }),
     },
     async (args, ctx) => {

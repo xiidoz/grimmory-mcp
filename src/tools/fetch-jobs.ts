@@ -12,7 +12,7 @@ import {
   StartMetadataFetchInputSchema,
 } from '../schemas/index.js';
 import { apiPath, type GrimmoryClient } from '../services/grimmory-client.js';
-import { bookTitle, type FormattedResponse, type ResponseFormatter } from '../services/response-formatter.js';
+import { bookTitle, type Extras, type FormattedResponse, type ResponseFormatter } from '../services/response-formatter.js';
 import type {
   AppSettingsSubset,
   Book,
@@ -35,7 +35,7 @@ import {
   countBooks,
   failure,
   fileMoves,
-  movesNote,
+  movesExtras,
   PREVIEW_MOVES_NOTE,
   Progress,
   READ_ONLY,
@@ -203,10 +203,19 @@ function describeJob(view: JobView): string {
       else lines.push(`- ${change.field}${locked}: ${inline(change.now)} → ${inline(change.fetched)}`);
     }
   }
-  if (view.proposals.length > 0) {
-    lines.push('', 'Apply or reject them with grimmory_review_metadata_fetch; locked fields are left out unless unlocked first.');
-  }
+  if (view.proposals.length > 0) lines.push('', APPLY_PROPOSALS);
   return lines.join('\n');
+}
+
+const APPLY_PROPOSALS = 'Apply or reject them with grimmory_review_metadata_fetch; locked fields are left out unless unlocked first.';
+
+/** What describeJob advises, for the structured content. */
+function jobNotes(view: JobView): string[] {
+  if (view.proposals.length === 0) return [];
+  const missing = view.proposals.some((proposal) => proposal.missing)
+    ? ['A proposal marked missing is of a book that no longer exists, or that this account cannot see: reject it.']
+    : [];
+  return [...missing, APPLY_PROPOSALS];
 }
 
 interface JobSummary {
@@ -218,13 +227,10 @@ interface JobSummary {
   proposalsLeft: number;
 }
 
+const BY_ID = 'A running or stopped job is read by its ID.';
+
 function describeJobList(jobs: JobSummary[]): string {
-  if (jobs.length === 0) {
-    return (
-      'No finished fetch job of this account has proposals left to review. A running or stopped job is read by its ' +
-      'ID.'
-    );
-  }
+  if (jobs.length === 0) return `No finished fetch job of this account has proposals left to review. ${BY_ID}`;
   return [
     '# Fetch jobs with proposals left',
     '',
@@ -257,7 +263,6 @@ interface ReviewView {
   jobId: string;
   accepted: AcceptedView[];
   rejected: number[];
-  notes: string[];
 }
 
 function describeReview(view: ReviewView): string {
@@ -276,7 +281,7 @@ function describeReview(view: ReviewView): string {
     }
   }
   if (view.rejected.length > 0) lines.push(`Rejected ${count(view.rejected.length, 'proposal')} of job ${view.jobId}: ${view.rejected.join(', ')}.`);
-  return [...lines, ...view.notes].join('\n');
+  return lines.join('\n');
 }
 
 /**
@@ -474,15 +479,19 @@ export function registerFetchJobTools(server: ToolServer, client: GrimmoryClient
         ...(notAsked.length > 0 ? { notEnabled: notAsked } : {}),
         ...(job?.status ? { status: job.status } : {}),
       };
+      const keeps = 'Grimmory keeps what the providers find for review and changes no book.';
+      const follow =
+        'Follow it and review the proposals with grimmory_get_metadata_fetch and this job ID; ' +
+        'grimmory_cancel_metadata_fetch stops it.';
       return formatter.format(data, args.response_format, {
+        extras: { notes: [state, keeps, follow], markdown: [] },
         markdown: () =>
           [
             `Started fetch job ${jobId} for ${books === undefined ? 'the books' : count(books, 'book')} of ${where}, ` +
-              `asking ${andList(providers)} as ${whose} say. Grimmory keeps what they find for review and changes no book.`,
+              `asking ${andList(providers)} as ${whose} say. ${keeps}`,
             notAsked.length > 0 ? `Not enabled, so not asked: ${andList(notAsked)}.` : undefined,
             state,
-            'Follow it and review the proposals with grimmory_get_metadata_fetch and this job ID; ' +
-              'grimmory_cancel_metadata_fetch stops it.',
+            follow,
           ]
             .filter(Boolean)
             .join(' '),
@@ -535,7 +544,10 @@ export function registerFetchJobTools(server: ToolServer, client: GrimmoryClient
           });
         }
         jobs.sort((a, b) => String(b.startedAt ?? '').localeCompare(String(a.startedAt ?? '')));
-        return formatter.format({ jobs }, args.response_format, { markdown: (data) => describeJobList(data.jobs) });
+        return formatter.format({ jobs }, args.response_format, {
+          markdown: (data) => describeJobList(data.jobs),
+          extras: { notes: [BY_ID], markdown: [] },
+        });
       }
 
       const own = await readOwnJob(args.jobId, signal);
@@ -585,7 +597,7 @@ export function registerFetchJobTools(server: ToolServer, client: GrimmoryClient
           };
         }),
       };
-      return formatter.format(view, args.response_format, { markdown: describeJob });
+      return formatter.format(view, args.response_format, { markdown: describeJob, extras: { notes: jobNotes(view), markdown: [] } });
     },
   );
 
@@ -741,16 +753,18 @@ export function registerFetchJobTools(server: ToolServer, client: GrimmoryClient
       const done = () => ({ jobId: args.jobId, accepted, rejected });
       /** A step failed: say what was done before it and what was not. */
       const stopped = (what: string, error: string, notDone: number[]) => {
-        const before = describeReview({ ...done(), notes: [] });
-        return formatter.formatError(
-          [
-            `${what} failed, so the review stopped there: ${error}.`,
-            before || 'Nothing was changed before.',
-            notDone.length > 0 ? `Not done: proposals ${notDone.join(', ')}.` : undefined,
-          ]
-            .filter(Boolean)
-            .join('\n'),
-        );
+        const report = { ...done(), stopped: `${what} failed, so the review stopped there: ${error}.`, notDone };
+        return formatter.format(report, args.response_format, {
+          isError: true,
+          markdown: (view) =>
+            [
+              view.stopped,
+              describeReview(view) || 'Nothing was changed before.',
+              notDone.length > 0 ? `Not done: proposals ${notDone.join(', ')}.` : undefined,
+            ]
+              .filter(Boolean)
+              .join('\n'),
+        });
       };
       const mark = (proposalId: number, status: 'ACCEPTED' | 'REJECTED') =>
         client.post<void>(apiPath`/api/metadata/tasks/${args.jobId}/proposals/${proposalId}/status`, undefined, {
@@ -802,15 +816,14 @@ export function registerFetchJobTools(server: ToolServer, client: GrimmoryClient
         progress.step(`Rejected proposal ${proposalId}`);
       }
 
-      const notes: string[] = [];
+      let moves: Extras | undefined;
       if (files?.ok && files.autoMove !== false) {
         const before = writing.map((plan) => plan.book);
         const after = await readBooks(client, before.map((book) => book.id!), signal);
         const unread = before.flatMap((book) => (after.books.some((item) => item.id === book.id) ? [] : [book.id!]));
-        const moves = movesNote(files.autoMove, fileMoves(before, after.books), after.books, unread);
-        if (moves) notes.push(moves);
+        moves = movesExtras(files.autoMove, fileMoves(before, after.books), after.books, unread);
       }
-      return formatter.format({ ...done(), notes }, args.response_format, { markdown: describeReview });
+      return formatter.format(done(), args.response_format, { markdown: describeReview, ...(moves ? { extras: moves } : {}) });
     },
   );
 
@@ -847,10 +860,12 @@ export function registerFetchJobTools(server: ToolServer, client: GrimmoryClient
         }
         return failure(formatter, result);
       }
-      return formatter.text(
+      return formatter.message(
         `Asked Grimmory to stop job ${args.jobId}; it stops before its next book. ${job.completed ?? 0} of ` +
           `${count(job.totalBooks ?? 0, 'book')} were done when asked; their proposals stay for review with ` +
           'grimmory_get_metadata_fetch.',
+        'json',
+        { jobId: args.jobId, completed: job.completed ?? 0, totalBooks: job.totalBooks ?? 0 },
       );
     },
   );

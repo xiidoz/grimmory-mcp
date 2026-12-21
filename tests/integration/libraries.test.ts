@@ -7,7 +7,8 @@ import type { PathCollisionReport } from "../../src/services/response-formatter.
 import { connectAs, readManifest, readSeed, type Connection } from "./helpers.js";
 
 interface LibraryJson {
-  content: { id: number; name: string; foldersReachable?: boolean }[];
+  content: { id: number; name: string }[];
+  foldersReachable?: Record<string, boolean>;
 }
 
 interface DuplicatesJson {
@@ -54,7 +55,8 @@ describe("grimmory_list_libraries", () => {
     const result = await connection.call("grimmory_list_libraries");
     const markdown = await connection.call("grimmory_list_libraries", { response_format: "markdown" });
 
-    expect(result.json<LibraryJson>().content.map((library) => library.foldersReachable)).toEqual([true, true]);
+    const { content, foldersReachable } = result.json<LibraryJson>();
+    expect(foldersReachable).toEqual(Object.fromEntries(content.map((library) => [String(library.id), true])));
     expect(markdown.text).toContain("(ID " + readSeed().libraries.Reading.id + ") · 1 folder(s) · folders reachable");
   });
 
@@ -88,7 +90,7 @@ describe("grimmory_get_library", () => {
     const result = await connection.call("grimmory_get_library", { libraryId: Reading.id });
 
     expect(result.isError, result.text).toBe(false);
-    expect(result.json()).toMatchObject({ id: Reading.id, name: "Reading", paths: [{ path: Reading.path }] });
+    expect(result.json()).toMatchObject({ library: { id: Reading.id, name: "Reading", paths: [{ path: Reading.path }] } });
   });
 
   it("counts the books of a library per format", async () => {

@@ -19,7 +19,7 @@ import {
   type GrimmoryClient,
   type SseResult,
 } from '../services/grimmory-client.js';
-import { bookTitle, type FormattedResponse, type ResponseFormat, type ResponseFormatter } from '../services/response-formatter.js';
+import { bookTitle, type Extras, type FormattedResponse, type ResponseFormat, type ResponseFormatter } from '../services/response-formatter.js';
 import type { AppSettingsSubset, Book, BookFile, BrowsePage } from '../types.js';
 import { andList, mapWithLimit } from '../utils.js';
 import { libraryPath, pathsInCommon } from '../naming-pattern.js';
@@ -623,56 +623,65 @@ export function sharedPaths(books: readonly Book[]): { path: string; bookIds: nu
 }
 
 /**
- * What to tell the user about the files of a change, after it was made: the files Grimmory moved, books that now
- * share a file, and books whose files could not be read again. Undefined when there is nothing to tell.
+ * What to tell the user about the files of a change, after it was made: the files Grimmory moved (`movedFiles`), books
+ * that now share a file (`sharedPaths`), and books whose files could not be read again (`notReadAgain`).
  */
-export function movesNote(
+export function movesExtras(
   autoMove: boolean | undefined,
   moves: readonly FileMove[],
   after: readonly Book[],
   unread: readonly number[] = [],
-): string | undefined {
-  const lines: string[] = [];
+): Extras {
+  const fields: Record<string, unknown> = {};
+  const notes: string[] = [];
+  const markdown: string[] = [];
+  const setting = autoMove === true ? ` (${AUTO_MOVE_SETTING} is on)` : '';
   if (moves.length > 0) {
-    lines.push(
-      `Grimmory moved ${moves.length === 1 ? 'this file' : `these ${moves.length} files`} to the library's naming ` +
-        `pattern${autoMove === true ? ` (${AUTO_MOVE_SETTING} is on)` : ''}:`,
-      ...moves.map((move) => `- book ${move.bookId}: \`${move.from}\` → \`${move.to}\``),
+    fields.movedFiles = moves;
+    notes.push(`Grimmory moved the files in movedFiles to the library's naming pattern${setting}.`);
+    markdown.push(
+      [
+        `Grimmory moved ${moves.length === 1 ? 'this file' : `these ${moves.length} files`} to the library's naming pattern${setting}:`,
+        ...moves.map((move) => `- book ${move.bookId}: \`${move.from}\` → \`${move.to}\``),
+      ].join('\n'),
     );
   } else if (autoMove === true && unread.length === 0) {
-    lines.push(`${AUTO_MOVE_SETTING} is on; Grimmory moved no file, as the paths already follow the naming pattern.`);
+    const none = `${AUTO_MOVE_SETTING} is on; Grimmory moved no file, as the paths already follow the naming pattern.`;
+    notes.push(none);
+    markdown.push(none);
   }
-  for (const shared of sharedPaths(after)) {
-    lines.push(
-      `Books ${andList(shared.bookIds)} now point at the same file, \`${shared.path}\`: Grimmory ` +
-        'replaced the file of one with another. Restore the lost file from a backup, and give the books metadata ' +
-        'that leads to different paths.',
-    );
+  const shared = sharedPaths(after);
+  if (shared.length > 0) fields.sharedPaths = shared;
+  for (const entry of shared) {
+    const lost =
+      `Books ${andList(entry.bookIds)} now point at the same file, \`${entry.path}\`: Grimmory ` +
+      'replaced the file of one with another. Restore the lost file from a backup, and give the books metadata ' +
+      'that leads to different paths.';
+    notes.push(lost);
+    markdown.push(lost);
   }
   if (unread.length > 0 && autoMove !== false) {
-    lines.push(
+    fields.notReadAgain = [...unread];
+    const unknown =
       `Grimmory may have moved the files of book ${andList(unread)} (${AUTO_MOVE_SETTING}), but reading ` +
-        `${unread.length === 1 ? 'it' : 'them'} again failed; grimmory_get_book shows where the files are now.`,
-    );
+      `${unread.length === 1 ? 'it' : 'them'} again failed; grimmory_get_book shows where the files are now.`;
+    notes.push(unknown);
+    markdown.push(unknown);
   }
-  return lines.length > 0 ? lines.join('\n') : undefined;
+  return { fields, notes, markdown };
 }
 
 /**
  * For changes across many books, whose files this server does not read before and after: what Grimmory may have
- * done to the files. Undefined when auto-move is off.
+ * done to the files. Nothing when auto-move is off.
  */
-export function unlistedMovesNote(autoMove: boolean | undefined): string | undefined {
-  if (autoMove === false) return undefined;
-  return (
-    `${autoMove === true ? `${AUTO_MOVE_SETTING} is on: Grimmory also moved` : `If ${AUTO_MOVE_SETTING} is on, Grimmory also moved`} ` +
-    "and renamed the files of the changed books to the library's naming pattern, replacing any file already at a " +
-    'new path. This tool does not list them; grimmory_get_book shows where the files of a book are now.'
-  );
-}
-
-/** Add a note as a text block of its own after a tool's answer. */
-export function withNote(response: FormattedResponse, note: string | undefined): FormattedResponse {
-  if (!note) return response;
-  return { ...response, content: [...response.content, { type: 'text', text: note }] };
+export function unlistedMovesExtras(autoMove: boolean | undefined): Extras {
+  if (autoMove === false) return {};
+  return {
+    notes: [
+      `${autoMove === true ? `${AUTO_MOVE_SETTING} is on: Grimmory also moved` : `If ${AUTO_MOVE_SETTING} is on, Grimmory also moved`} ` +
+        "and renamed the files of the changed books to the library's naming pattern, replacing any file already at a " +
+        'new path. This tool does not list them; grimmory_get_book shows where the files of a book are now.',
+    ],
+  };
 }

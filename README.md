@@ -11,7 +11,7 @@ Tested with **Grimmory v3.6.0 and v3.7.0**.
 - **67 tools** for books, libraries, shelves, authors, reading status, notes, reviews, metadata, metadata fetch jobs, covers, file moves, sidecar files and statistics
 - **Write tools are marked as such**, so clients that honour MCP tool annotations can ask before each change. Turn them all off with one setting, or single tools by name
 - **Signs in with a session you store once in a terminal**, so that no password sits in the client's configuration, or with username and password, or through the proxy in front of Grimmory. Renews the session on its own. Starts even when the sign-in fails, and says why in every tool's answer
-- **JSON or Markdown** output, kept within a size limit
+- **Structured content**: each result is an object, with a text that holds the same data as JSON or, on request, a Markdown summary, both kept within a size limit
 - **Progress** for clients that ask for it, from tools that go through books, authors or ISBNs one at a time and from those that wait on Grimmory's searches and matches
 - **Stdio transport**, for Claude Code, Claude Desktop and other MCP clients. Speaks MCP protocol version 2026-07-28 as well as the earlier 2024 and 2025 versions
 
@@ -437,7 +437,7 @@ src/
 ├── schemas/index.ts           # tool inputs (Zod)
 ├── services/
 │   ├── grimmory-client.ts     # HTTP client: sign-in, refresh, timeouts, event streams
-│   └── response-formatter.ts  # JSON and Markdown output
+│   └── response-formatter.ts  # Structured content, and its text as JSON or Markdown
 └── tools/                     # one file per tool group; common.ts holds what they share
 tests/                         # Vitest tests against a fake Grimmory
 tests/integration/             # Vitest tests against a real Grimmory

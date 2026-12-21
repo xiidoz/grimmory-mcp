@@ -87,7 +87,10 @@ export function registerReviewTools(server: ToolServer, client: GrimmoryClient, 
       if (!result.success) return failure(formatter, result, { notFound: `No book with ID ${args.bookId}` });
       const list = asArray(result.data);
       if (list.length === 0) {
-        return formatter.text(
+        return formatter.formatReviewList(
+          [],
+          args.response_format,
+          args.bookId,
           `Deleted the stored reviews of book ${args.bookId}; the review sources enabled in Grimmory ` +
             `(${sources.join(', ')}) found none to download.`,
         );
@@ -109,7 +112,7 @@ export function registerReviewTools(server: ToolServer, client: GrimmoryClient, 
     async (args, ctx) => {
       const result = await client.delete<void>(apiPath`reviews/${args.reviewId}`, undefined, { signal: ctx.mcpReq.signal });
       if (!result.success) return failure(formatter, result, { notFound: `No review with ID ${args.reviewId}` });
-      return formatter.text(`Deleted review ${args.reviewId}.`);
+      return formatter.message(`Deleted review ${args.reviewId}.`, args.response_format, { reviewId: args.reviewId });
     },
   );
 
@@ -132,7 +135,7 @@ export function registerReviewTools(server: ToolServer, client: GrimmoryClient, 
         signal: ctx.mcpReq.signal,
       });
       if (!result.success) return failure(formatter, result, { notFound: `No book with ID ${args.bookId}` });
-      return formatter.text(`Deleted all stored reviews of book ${args.bookId}.`);
+      return formatter.message(`Deleted all stored reviews of book ${args.bookId}.`, args.response_format, { bookId: args.bookId });
     },
   );
 }

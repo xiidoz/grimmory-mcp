@@ -2,9 +2,11 @@
 // Grimmory MCP Server — Response formatting
 // ============================================================================
 //
-// JSON output is compact and never cut in the middle: lists lose items from
-// the end (and say how many), long strings are shortened. Markdown output is
-// built item by item in the same way.
+// Every answer carries its data as structured content, an object, and a text:
+// the same object as compact JSON, or a Markdown summary, as response_format
+// asks. JSON is never cut in the middle: lists lose items from the end (and say
+// how many), long strings are shortened. Markdown output is built item by item
+// in the same way.
 
 import { CHARACTER_LIMIT } from '../constants.js';
 import type {
@@ -31,7 +33,7 @@ import type {
 } from '../types.js';
 import type { BookMoves, PatternSource } from '../naming-pattern.js';
 import type { PathCollisions, PathMeeting } from '../tools/path-check.js';
-import { andList, fitItems, fitJson, stripHtml, truncateText } from '../utils.js';
+import { andList, fitCount, fitItems, fitValue, stripHtml, truncateText, type FittedValue } from '../utils.js';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -44,6 +46,8 @@ export interface FormattedResponse {
     type: 'text';
     text: string;
   }>;
+  /** The answer's data. Only an error without a report has none. */
+  structuredContent?: Record<string, unknown>;
   isError?: boolean;
   /** Index signature required for MCP CallToolResult compatibility. */
   [key: string]: unknown;
@@ -69,9 +73,45 @@ interface ListOptions<T> {
   page?: PageInfo;
   /** Extra lines under the title (markdown) or an extra `note` (JSON). */
   note?: string;
+  /** Lines under the title in Markdown only, for facts that the JSON form has as fields. */
+  header?: string;
   /** Fields added to the JSON form, beside the items. */
   fields?: Record<string, unknown>;
   empty?: string;
+}
+
+/**
+ * What a tool adds to the object it answers with: fields of its own, and advice for the reader. In the structured
+ * content they stand beside the object's fields, the advice as entries of `notes`; in Markdown they follow it.
+ */
+export interface Extras {
+  fields?: Record<string, unknown>;
+  notes?: string[];
+  /** The paragraphs that the Markdown shows for the fields and the notes; the notes when not given. */
+  markdown?: string[];
+}
+
+/** Several tools' extras as one. */
+export function joinExtras(...all: Array<Extras | undefined>): Extras {
+  const given = all.filter((extras): extras is Extras => extras !== undefined);
+  return {
+    fields: Object.assign({}, ...given.map((extras) => extras.fields)) as Record<string, unknown>,
+    notes: given.flatMap((extras) => extras.notes ?? []),
+    markdown: given.flatMap((extras) => extras.markdown ?? extras.notes ?? []),
+  };
+}
+
+interface FormatOptions<T> {
+  /** For Markdown without a renderer: the heading above the JSON. */
+  title?: string;
+  markdown?: (data: T) => string;
+  isError?: boolean;
+  /**
+   * The key that the object stands under, beside the extras. Give it for Grimmory's own objects, so that a field
+   * Grimmory adds can never meet one of the server's; without it, the extras join the object's own fields.
+   */
+  key?: string;
+  extras?: Extras;
 }
 
 /** Where the files of books would go after a metadata change. */
@@ -424,36 +464,40 @@ export class ResponseFormatter {
   // -- generic ---------------------------------------------------------------
 
   /**
-   * Format any value: compact JSON, or markdown from `markdown` (a JSON code
-   * block when no renderer is given).
+   * Answer with an object: as structured content, and as compact JSON or Markdown from `markdown` (a JSON code block
+   * when no renderer is given). A result too large to fit even with its strings shortened becomes an error.
    */
-  format<T>(
-    data: T,
-    format: ResponseFormat,
-    options?: { title?: string; markdown?: (data: T) => string; isError?: boolean },
-  ): FormattedResponse {
+  format<T extends object>(data: T, format: ResponseFormat, options: FormatOptions<T> = {}): FormattedResponse {
+    const { extras, key } = options;
+    const notes = extras?.notes ?? [];
+    const structured: Record<string, unknown> = {
+      ...(key ? { [key]: data } : (data as Record<string, unknown>)),
+      ...extras?.fields,
+      ...(notes.length > 0 ? { notes } : {}),
+    };
+    const fitted = fitValue(structured, this.limit);
+    if (!fitted) return this.tooLarge(structured);
+    if (format === 'json') return this.answer(fitted, fitted.json, options.isError);
+
     let text: string;
-    if (format === 'markdown') {
-      if (data == null) {
-        text = options?.title ? `# ${options.title}\n\nNo data.` : 'No data.';
-      } else if (options?.markdown) {
-        text = truncateText(options.markdown(data), this.limit);
-      } else {
-        const header = options?.title ? `# ${options.title}\n\n` : '';
-        const json = fitJson(data, this.limit - header.length - 12);
-        text = `${header}\`\`\`json\n${json}\n\`\`\``;
-      }
+    if (options.markdown) {
+      text = options.markdown(data);
     } else {
-      text = fitJson(data ?? null, this.limit);
+      const header = options.title ? `# ${options.title}\n\n` : '';
+      const json = (fitValue(data, this.limit - header.length - 12) ?? fitted).json;
+      text = `${header}\`\`\`json\n${json}\n\`\`\``;
     }
-    const result: FormattedResponse = { content: [{ type: 'text', text }] };
-    if (options?.isError) result.isError = true;
-    return result;
+    const after = extras?.markdown ?? notes;
+    if (after.length > 0) text = [text, ...after].join('\n\n');
+    return this.answer(fitted, truncateText(text, this.limit), options.isError);
   }
 
-  /** Plain text, such as a confirmation. */
-  text(text: string): FormattedResponse {
-    return { content: [{ type: 'text', text: truncateText(text, this.limit) }] };
+  /**
+   * A sentence, such as a confirmation, as `{message, ...details}`: the details are what the tool knows of what it
+   * did, such as the IDs it changed. Markdown shows the sentence.
+   */
+  message(message: string, format: ResponseFormat = 'json', details: Record<string, unknown> = {}, extras?: Extras): FormattedResponse {
+    return this.format({ message, ...details }, format, { markdown: () => message, ...(extras ? { extras } : {}) });
   }
 
   /** A tool error the model can read and act on. */
@@ -464,6 +508,28 @@ export class ResponseFormatter {
     };
   }
 
+  /** The structured content is read back from the JSON, so that it holds exactly what the JSON text holds. */
+  private answer(fitted: FittedValue<Record<string, unknown>>, text: string, isError?: boolean): FormattedResponse {
+    const structuredContent = JSON.parse(fitted.json) as Record<string, unknown>;
+    return { content: [{ type: 'text', text }], structuredContent, ...(isError ? { isError: true } : {}) };
+  }
+
+  private tooLarge(value: unknown): FormattedResponse {
+    const size = (JSON.stringify(value) ?? '').length;
+    return this.formatError(
+      `The result is too large to show (${size} characters of JSON, more than ${this.limit}). Ask for fewer items or a single item.`,
+    );
+  }
+
+  /**
+   * The largest leading part of a list whose JSON fits: `body(count)` builds the object with the first `count` items.
+   * When not even the first item fits, it is shown with its strings shortened rather than not at all.
+   */
+  private fitList(total: number, body: (count: number) => Record<string, unknown>): FittedValue<Record<string, unknown>> | undefined {
+    const count = fitCount(total, (n) => JSON.stringify(body(n)).length <= this.limit);
+    return fitValue(body(total > 0 ? Math.max(count, 1) : 0), this.limit);
+  }
+
   /**
    * Format a list, dropping items from the end when the output would be too
    * long, and saying how many were left out. When not even the first item
@@ -472,26 +538,24 @@ export class ResponseFormatter {
   list<T>(items: T[], format: ResponseFormat, options: ListOptions<T>): FormattedResponse {
     const total = items.length;
     const toJson = options.json ?? ((item: T) => item);
-
-    if (format === 'json') {
-      const build = (count: number, limit = Number.MAX_SAFE_INTEGER) => {
-        const body: Record<string, unknown> = { content: items.slice(0, count).map(toJson) };
-        if (options.page) {
-          body.page = options.page;
-          body.hasNext = options.page.number + 1 < options.page.totalPages;
-        }
-        if (count < total) {
-          body.omitted = total - count;
-          body.omittedNote = 'Output limit reached: ask for a smaller page size to see these items.';
-        }
-        if (options.note) body.note = options.note;
-        Object.assign(body, options.fields);
-        return fitJson(body, limit);
-      };
-      const text =
-        total > 0 && build(1).length > this.limit ? build(1, this.limit) : fitItems(total, (count) => build(count), this.limit);
-      return { content: [{ type: 'text', text }] };
-    }
+    const jsonItems = items.map(toJson);
+    const body = (count: number) => {
+      const out: Record<string, unknown> = { content: jsonItems.slice(0, count) };
+      if (options.page) {
+        out.page = options.page;
+        out.hasNext = options.page.number + 1 < options.page.totalPages;
+      }
+      if (count < total) {
+        out.omitted = total - count;
+        out.omittedNote = 'Output limit reached: ask for a smaller page size to see these items.';
+      }
+      if (options.note) out.note = options.note;
+      Object.assign(out, options.fields);
+      return out;
+    };
+    const fitted = this.fitList(total, body);
+    if (!fitted) return this.tooLarge(body(Math.min(total, 1)));
+    if (format === 'json') return this.answer(fitted, fitted.json);
 
     const header = [`# ${options.title}`];
     if (options.page) {
@@ -501,11 +565,10 @@ export class ResponseFormatter {
           (number + 1 < totalPages ? ` · next page: ${number + 1}` : ''),
       );
     }
+    if (options.header) header.push(options.header);
     if (options.note) header.push(options.note);
 
-    if (total === 0) {
-      return { content: [{ type: 'text', text: `${header.join('\n\n')}\n\n${options.empty ?? 'Nothing found.'}` }] };
-    }
+    if (total === 0) return this.answer(fitted, `${header.join('\n\n')}\n\n${options.empty ?? 'Nothing found.'}`);
 
     const blocks = items.map((item) => options.markdown(item));
     const build = (count: number) => {
@@ -518,9 +581,9 @@ export class ResponseFormatter {
     const tooLong = build(1).length - this.limit;
     if (tooLong > 0) {
       blocks[0] = truncateText(blocks[0]!, Math.max(0, blocks[0]!.length - tooLong));
-      return { content: [{ type: 'text', text: truncateText(build(1), this.limit) }] };
+      return this.answer(fitted, truncateText(build(1), this.limit));
     }
-    return { content: [{ type: 'text', text: fitItems(total, build, this.limit) }] };
+    return this.answer(fitted, fitItems(total, build, this.limit));
   }
 
   // -- books -----------------------------------------------------------------
@@ -586,6 +649,7 @@ export class ResponseFormatter {
       ...options.page,
       hasNext: (response.links ?? []).some((link) => relations(link).includes('next')),
     };
+    const rangeAdvice = range && `Select a range of values, such as "${key}:${range.min}..${range.max}".`;
     const notes = [
       page && `Page ${page.number + 1}${page.hasNext ? ` · next page: ${page.number + 1}` : ''}`,
       range && `Values from ${range.min} to ${range.max}`,
@@ -594,9 +658,7 @@ export class ResponseFormatter {
     return this.list(values, format, {
       title: `${group?.metadata.title ?? key} (${key})`,
       markdown: (value) => `- ${value.value}: ${books(value.books)}${value.selected ? ' (selected)' : ''}`,
-      empty: range
-        ? `Select a range of values, such as "${key}:${range.min}..${range.max}".`
-        : 'No book has a value for this facet.',
+      empty: rangeAdvice ?? 'No book has a value for this facet.',
       fields: {
         facet: key,
         ...(range ? { range } : {}),
@@ -604,7 +666,8 @@ export class ResponseFormatter {
         ...(options.selection ? { selection: options.selection } : {}),
       },
       // The JSON form has these facts as fields.
-      ...(format === 'markdown' && notes.length > 0 ? { note: notes.join('\n\n') } : {}),
+      ...(notes.length > 0 ? { header: notes.join('\n\n') } : {}),
+      ...(values.length === 0 && rangeAdvice ? { note: rangeAdvice } : {}),
     });
   }
 
@@ -618,11 +681,28 @@ export class ResponseFormatter {
     });
   }
 
-  formatMetadata(metadata: BookMetadata | null | undefined, format: ResponseFormat, title: string, empty: string): FormattedResponse {
+  /**
+   * Metadata, or `{metadata: null, note}` when there is none. With extras, the metadata stands under the key
+   * `metadata`, beside them.
+   */
+  formatMetadata(
+    metadata: BookMetadata | null | undefined,
+    format: ResponseFormat,
+    title: string,
+    empty: string,
+    extras?: Extras,
+  ): FormattedResponse {
     if (metadata == null || (typeof metadata === 'object' && Object.keys(metadata).length === 0)) {
-      return format === 'json' ? this.format({ metadata: null, note: empty }, 'json') : this.text(`# ${title}\n\n${empty}`);
+      return this.format({ metadata: null, note: empty }, format, {
+        markdown: () => `# ${title}\n\n${empty}`,
+        ...(extras ? { extras } : {}),
+      });
     }
-    return this.format(metadata, format, { title, markdown: (m) => this.metadataToMarkdown(m, title) });
+    return this.format(metadata, format, {
+      title,
+      markdown: (m) => this.metadataToMarkdown(m, title),
+      ...(extras ? { key: 'metadata', extras } : {}),
+    });
   }
 
   formatMetadataList(results: BookMetadata[], format: ResponseFormat, title: string, note?: string): FormattedResponse {
@@ -636,11 +716,13 @@ export class ResponseFormatter {
 
   // -- libraries and shelves -------------------------------------------------
 
-  /** A library, with its books per format when Grimmory gave them. */
+  /** A library as `{library}`, with its books per format when Grimmory gave them. */
   formatLibrary(library: Library, format: ResponseFormat, booksPerFormat?: Record<string, number>): FormattedResponse {
     const counts = booksPerFormat && Object.entries(booksPerFormat).sort(([a, x], [b, y]) => y - x || a.localeCompare(b));
-    const data = counts ? { ...library, booksPerFormat: Object.fromEntries(counts) } : library;
-    return this.format(data, format, {
+    const severalFormats = 'A book with files in several formats counts in each format.';
+    return this.format(library, format, {
+      key: 'library',
+      extras: counts ? { fields: { booksPerFormat: Object.fromEntries(counts) }, notes: [severalFormats], markdown: [] } : {},
       markdown: () =>
         lines(
           this.libraryToMarkdown(library),
@@ -660,10 +742,19 @@ export class ResponseFormatter {
     const reachable = (lib: Library) => (health && lib.id !== undefined ? health[String(lib.id)] : undefined);
     return this.list(libraries, format, {
       title: 'Libraries',
-      json: (lib) => {
-        const foldersReachable = reachable(lib);
-        return foldersReachable === undefined ? lib : { ...lib, foldersReachable };
-      },
+      // By library ID, for the libraries listed.
+      ...(health
+        ? {
+            fields: {
+              foldersReachable: Object.fromEntries(
+                libraries.flatMap((lib) => {
+                  const foldersReachable = reachable(lib);
+                  return foldersReachable === undefined ? [] : [[String(lib.id), foldersReachable]];
+                }),
+              ),
+            },
+          }
+        : {}),
       markdown: (lib) => {
         const foldersReachable = reachable(lib);
         return (
@@ -743,7 +834,10 @@ export class ResponseFormatter {
 
   /** The shelves, and apart from them the magic shelves, whose IDs are of their own. */
   formatShelfList(shelves: Shelf[], magicShelves: MagicShelfEntry[], format: ResponseFormat): FormattedResponse {
+    const magicBooks = 'The books of a magic shelf are those that match its rules; grimmory_get_shelf_books lists them by magicShelfId.';
     return this.format({ content: shelves, magicShelves }, format, {
+      // The Markdown says it under the heading of the magic shelves.
+      extras: magicShelves.length > 0 ? { notes: [magicBooks], markdown: [] } : {},
       markdown: () =>
         lines(
           '# Shelves',
@@ -760,7 +854,7 @@ export class ResponseFormatter {
           '## Magic shelves',
           '',
           magicShelves.length > 0
-            ? 'Their books are those that match their rules; grimmory_get_shelf_books lists them by magicShelfId.\n'
+            ? `${magicBooks}\n`
             : 'No magic shelves.',
           ...magicShelves.map(
             (shelf) =>
@@ -780,28 +874,27 @@ export class ResponseFormatter {
   formatSeries(report: SeriesReport, format: ResponseFormat): FormattedResponse {
     const total = report.books.length;
     const bookCount = total + (report.notRead ?? 0);
-    if (format === 'json') {
-      const items = report.books.map((book) => {
-        const item = summariseBook(book);
-        delete item.series;
-        return { number: book.metadata?.seriesNumber, ...item };
-      });
-      const build = (count: number) =>
-        JSON.stringify({
-          series: report.series,
-          ...(report.libraryId === undefined ? {} : { libraryId: report.libraryId }),
-          bookCount,
-          ...(report.total === undefined ? {} : { total: report.total, totalFrom: report.totalFrom }),
-          missing: report.missing,
-          shared: report.shared,
-          ...(report.notRead ? { notRead: report.notRead } : {}),
-          books: items.slice(0, count),
-          ...(count < total
-            ? { omitted: total - count, omittedNote: 'Output limit reached: the books after these are left out; the numbers above count them.' }
-            : {}),
-        });
-      return { content: [{ type: 'text', text: fitItems(total, build, this.limit) }] };
-    }
+    const items = report.books.map((book) => {
+      const item = summariseBook(book);
+      delete item.series;
+      return { number: book.metadata?.seriesNumber, ...item };
+    });
+    const body = (count: number) => ({
+      series: report.series,
+      ...(report.libraryId === undefined ? {} : { libraryId: report.libraryId }),
+      bookCount,
+      ...(report.total === undefined ? {} : { total: report.total, totalFrom: report.totalFrom }),
+      missing: report.missing,
+      shared: report.shared,
+      ...(report.notRead ? { notRead: report.notRead } : {}),
+      books: items.slice(0, count),
+      ...(count < total
+        ? { omitted: total - count, omittedNote: 'Output limit reached: the books after these are left out; the numbers above count them.' }
+        : {}),
+    });
+    const fitted = this.fitList(total, body);
+    if (!fitted) return this.tooLarge(body(Math.min(total, 1)));
+    if (format === 'json') return this.answer(fitted, fitted.json);
     const header = lines(
       `# ${report.series}`,
       '',
@@ -819,7 +912,7 @@ export class ResponseFormatter {
       [header, blocks.slice(0, count).join('\n'), count < total ? `… ${total - count} more not shown (output limit).` : '']
         .filter(Boolean)
         .join('\n\n');
-    return { content: [{ type: 'text', text: fitItems(total, build, this.limit) }] };
+    return this.answer(fitted, fitItems(total, build, this.limit));
   }
 
 
@@ -871,11 +964,12 @@ export class ResponseFormatter {
     });
   }
 
-  formatReviewList(reviews: BookReview[], format: ResponseFormat, bookId: number): FormattedResponse {
+  formatReviewList(reviews: BookReview[], format: ResponseFormat, bookId: number, note?: string): FormattedResponse {
     return this.list(reviews, format, {
       title: `Reviews of book ${bookId}`,
       markdown: (r) => this.reviewToMarkdown(r),
       empty: 'No reviews are stored for this book.',
+      ...(note ? { note } : {}),
     });
   }
 
@@ -956,7 +1050,32 @@ export class ResponseFormatter {
   }
 
   formatFileMoves(report: FileMoveReport, format: ResponseFormat): FormattedResponse {
-    const data = { changed: report.movedCount > 0, ...report };
+    const notMoved = report.notMovedCount > 0 && (() => {
+      const named = andList(report.notMoved.map((book) => `book ${book.bookId} "${book.title}"`));
+      const more = report.notMovedCount - report.notMoved.length;
+      return (
+        `Grimmory did not move ${named}${more > 0 ? `, and ${moreBooks(more)}` : ''}. Its log says why, for example a ` +
+        'file that was missing, or a move that failed and was undone.'
+      );
+    })();
+    const unread = report.unread.length > 0 && `${someBooks(report.unread)} could not be read again; grimmory_get_book shows where the files are now.`;
+    const one = report.notSent.length === 1;
+    const notSent =
+      report.notSent.length > 0 && `${someBooks(report.notSent)} ${one ? 'was' : 'were'} not sent; call this tool again for ${one ? 'it' : 'them'}.`;
+    const shared = report.sharedPaths.map(
+      (entry) =>
+        `Books ${andList(entry.bookIds)} now point at the same file, \`${entry.path}\`: Grimmory replaced the file of ` +
+        'one with another. Restore the lost file from a backup, and give the books metadata that leads to different paths.',
+    );
+    const leftOut =
+      report.leftOut?.length &&
+      `Left out, because where their files would go cannot be told: ${leftOutText(report.leftOut, report.leftOutCount ?? report.leftOut.length)}. ` +
+        'They can still be moved by ID, after a preview.';
+    const remaining =
+      report.remaining && `The files of ${books(report.remaining)} of the library still need moving: make the same call again for them.`;
+    const present = (...entries: Array<string | false | 0 | undefined>) => entries.filter((entry): entry is string => typeof entry === 'string');
+    // `stopped` is a sentence of the report already.
+    const notes = present(notMoved, unread, notSent, ...shared, leftOut, remaining);
     const markdown = () => {
       const out = [report.movedCount > 0 ? `# Moved the files of ${books(report.movedCount)}` : '# No file moved'];
       for (const book of report.moved) {
@@ -965,43 +1084,13 @@ export class ResponseFormatter {
         else out.push(...book.files.map((file) => `- ${name}: \`${file.from}\` → \`${file.to}\``));
       }
       if (report.movedCount > report.moved.length) out.push(`- and the files of ${moreBooks(report.movedCount - report.moved.length)}`);
-      if (report.notMovedCount > 0) {
-        const named = andList(report.notMoved.map((book) => `book ${book.bookId} "${book.title}"`));
-        const more = report.notMovedCount - report.notMoved.length;
-        out.push(
-          '',
-          `Grimmory did not move ${named}${more > 0 ? `, and ${moreBooks(more)}` : ''}. Its log says why, for example a ` +
-            'file that was missing, or a move that failed and was undone.',
-        );
-      }
-      if (report.unread.length > 0) {
-        out.push('', `${someBooks(report.unread)} could not be read again; grimmory_get_book shows where the files are now.`);
-      }
-      if (report.stopped) out.push('', report.stopped);
-      if (report.notSent.length > 0) {
-        const one = report.notSent.length === 1;
-        out.push('', `${someBooks(report.notSent)} ${one ? 'was' : 'were'} not sent; call this tool again for ${one ? 'it' : 'them'}.`);
-      }
-      for (const shared of report.sharedPaths) {
-        out.push(
-          '',
-          `Books ${andList(shared.bookIds)} now point at the same file, \`${shared.path}\`: Grimmory replaced the file of ` +
-            'one with another. Restore the lost file from a backup, and give the books metadata that leads to different paths.',
-        );
-      }
-      if (report.leftOut?.length) {
-        out.push(
-          '',
-          `Left out, because where their files would go cannot be told: ${leftOutText(report.leftOut, report.leftOutCount ?? report.leftOut.length)}. ` +
-            'They can still be moved by ID, after a preview.',
-        );
-      }
-      if (report.remaining) {
-        out.push('', `The files of ${books(report.remaining)} of the library still need moving: make the same call again for them.`);
-      }
       return out.join('\n');
     };
-    return this.format(data, format, { markdown, isError: report.movedCount === 0 && report.stopped !== undefined });
+    return this.format({ changed: report.movedCount > 0, ...report }, format, {
+      markdown,
+      extras: { notes, markdown: present(notMoved, unread, report.stopped, notSent, ...shared, leftOut, remaining) },
+      isError: report.movedCount === 0 && report.stopped !== undefined,
+    });
   }
 
   formatPathCollisions(report: PathCollisionReport, format: ResponseFormat): FormattedResponse {
@@ -1018,6 +1107,16 @@ export class ResponseFormatter {
       const entries = Object.entries(meeting.sharedValues).map(([placeholder, value]) => `{${placeholder}} "${value}"`);
       return entries.length > 0 ? `The naming pattern gives these books the same ${andList(entries)}.` : undefined;
     };
+    const sharedAdvice =
+      "When Grimmory moved these files, one book's file replaced another's at the same path, so a file may be gone.";
+    const collisionAdvice =
+      'Grimmory would replace the file already at such a path. Tell the books apart in metadata the ' +
+      'pattern uses, such as an edition in the title, or use a pattern that tells them apart, such as one with {year}.';
+    const notes = [
+      move,
+      ...(report.shared.length > 0 ? [`Books that point at one file now (shared): ${sharedAdvice}`] : []),
+      ...(report.collisions.length > 0 ? [`Files that would meet at their next metadata change (collisions): ${collisionAdvice}`] : []),
+    ];
     const file = (entry: PathMeeting['files'][number]) =>
       `- book ${entry.bookId} "${entry.title}": ${entry.from === entry.to ? `\`${entry.from}\` stays` : `\`${entry.from}\` → \`${entry.to}\``}`;
     const markdown = () => {
@@ -1029,18 +1128,13 @@ export class ResponseFormatter {
       out.push('', '## Books that point at one file now');
       if (report.shared.length === 0) out.push('None.');
       else {
-        out.push(
-          'When Grimmory moved these files, one book\'s file replaced another\'s at the same path, so a file may be gone.',
-        );
+        out.push(sharedAdvice);
         for (const meeting of report.shared) out.push('', `### ${where(meeting)}`, ...meeting.files.map(file));
       }
       out.push('', '## Files that would meet at their next metadata change');
       if (report.collisions.length === 0) out.push('None.');
       else {
-        out.push(
-          'Grimmory would replace the file already at such a path. Tell the books apart in metadata the ' +
-            'pattern uses, such as an edition in the title, or use a pattern that tells them apart, such as one with {year}.',
-        );
+        out.push(collisionAdvice);
         for (const meeting of report.collisions) {
           const note = values(meeting);
           out.push('', `### ${where(meeting)}`, ...(note ? [note] : []), ...meeting.files.map(file));
@@ -1051,7 +1145,8 @@ export class ResponseFormatter {
       }
       return out.join('\n');
     };
-    return this.format(report, format, { markdown });
+    // The Markdown says the notes in its sections.
+    return this.format(report, format, { markdown, extras: { notes, markdown: [] } });
   }
 
   // -- sidecar files -----------------------------------------------------------

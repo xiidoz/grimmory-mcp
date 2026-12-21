@@ -127,7 +127,7 @@ describe("grimmory_start_metadata_fetch", () => {
     });
     expect(result.text).toBe(
       `Started fetch job ${JOB} for 1 book of "Reading" (library 1), asking Google as the default fetch settings say. ` +
-        "Grimmory keeps what they find for review and changes no book. Not enabled, so not asked: GoodReads. It is " +
+        "Grimmory keeps what the providers find for review and changes no book. Not enabled, so not asked: GoodReads. It is " +
         "running: 0 of 1 book done. Follow it and review the proposals with grimmory_get_metadata_fetch and this job " +
         "ID; grimmory_cancel_metadata_fetch stops it.",
     );
@@ -149,7 +149,18 @@ describe("grimmory_start_metadata_fetch", () => {
       triggeredByCron: false,
       options: { refreshType: "LIBRARY", libraryId: 1 },
     });
-    expect(result.json()).toEqual({ jobId: JOB, libraryId: 1, books: 13, providers: ["GoodReads", "Google"], status: "IN_PROGRESS" });
+    expect(result.json()).toEqual({
+      jobId: JOB,
+      libraryId: 1,
+      books: 13,
+      providers: ["GoodReads", "Google"],
+      status: "IN_PROGRESS",
+      notes: [
+        "It is running: 0 of 13 books done.",
+        "Grimmory keeps what the providers find for review and changes no book.",
+        "Follow it and review the proposals with grimmory_get_metadata_fetch and this job ID; grimmory_cancel_metadata_fetch stops it.",
+      ],
+    });
   });
 
   it("refuses books of several libraries, naming them", async () => {
@@ -254,6 +265,7 @@ describe("grimmory_get_metadata_fetch", () => {
           ],
         },
       ],
+      notes: ["Apply or reject them with grimmory_review_metadata_fetch; locked fields are left out unless unlocked first."],
     });
   });
 
@@ -326,6 +338,7 @@ describe("grimmory_get_metadata_fetch", () => {
           proposalsLeft: 2,
         },
       ],
+      notes: ["A running or stopped job is read by its ID."],
     });
   });
 });
@@ -375,7 +388,6 @@ describe("grimmory_review_metadata_fetch", () => {
       jobId: JOB,
       accepted: [{ proposalId: 7, bookId: 1, title: "Pride and Prejudice", applied: ["subtitle"], kept: ["publisher", "cover"] }],
       rejected: [],
-      notes: [],
     });
   });
 
@@ -471,9 +483,11 @@ describe("grimmory_review_metadata_fetch", () => {
     });
 
     expect(result.isError).toBe(true);
-    expect(result.text).toContain("Updating book 2 failed, so the review stopped there:");
-    expect(result.text).toContain('- proposal 7, book 1 "Pride and Prejudice": applied subtitle');
-    expect(result.text).toContain("Not done: proposals 8.");
+    expect(result.json<{ stopped: string }>().stopped).toContain("Updating book 2 failed, so the review stopped there:");
+    expect(result.json()).toMatchObject({
+      accepted: [{ proposalId: 7, bookId: 1, title: "Pride and Prejudice", applied: ["subtitle"] }],
+      notDone: [8],
+    });
     expect(h.fake.find("POST", status(8))).toBeUndefined();
   });
 
@@ -492,9 +506,9 @@ describe("grimmory_review_metadata_fetch", () => {
 
     expect(result.isError, result.text).toBe(false);
     expect(requests().at(-1)).toBe("GET /api/v1/books/1");
-    expect(result.json<{ notes: string[] }>().notes.join("\n")).toContain(
-      "- book 1: `Pride and Prejudice.epub` → `Penguin Classics/Pride and Prejudice.epub`",
-    );
+    expect(result.json()).toMatchObject({
+      movedFiles: [{ bookId: 1, from: "Pride and Prejudice.epub", to: "Penguin Classics/Pride and Prejudice.epub" }],
+    });
   });
 
   it("shows a preview first when it would change more than 10 books", async () => {
@@ -525,10 +539,14 @@ describe("grimmory_cancel_metadata_fetch", () => {
 
     expect(result.isError, result.text).toBe(false);
     expect(requests()).toEqual([`GET ${JOB_PATH}`, `DELETE /api/v1/tasks/${JOB}/cancel`]);
-    expect(result.text).toBe(
-      `Asked Grimmory to stop job ${JOB}; it stops before its next book. 3 of 13 books were done when asked; their ` +
+    expect(result.json()).toEqual({
+      message:
+        `Asked Grimmory to stop job ${JOB}; it stops before its next book. 3 of 13 books were done when asked; their ` +
         "proposals stay for review with grimmory_get_metadata_fetch.",
-    );
+      jobId: JOB,
+      completed: 3,
+      totalBooks: 13,
+    });
   });
 
   it("says when the job stopped in the meantime", async () => {

@@ -49,10 +49,11 @@ describe("grimmory_set_cover", () => {
       "POST /api/v1/books/1/metadata/cover/from-url",
     ]);
     expect(h.fake.find("POST", "/api/v1/books/1/metadata/cover/from-url")!.body).toEqual({ url: "https://covers.example/pp.jpg" });
-    expect(result.text).toBe(
+    expect(result.json<{ message: string }>().message).toBe(
       'Set the cover of "Pride and Prejudice" (book 1) from https://covers.example/pp.jpg. By its Metadata Persistence ' +
         'settings, Grimmory also writes it into "Pride and Prejudice.epub", replacing the cover inside the file.',
     );
+    expect(result.json()).toMatchObject({ bookId: 1, cover: "book", source: "url" });
   });
 
   it.each([
@@ -68,7 +69,7 @@ describe("grimmory_set_cover", () => {
 
     expect(result.isError, result.text).toBe(false);
     expect(result.text).toContain("with one Grimmory generated from its title and authors.");
-    expect(result.text).toContain(says);
+    expect(result.json<{ message: string }>().message).toContain(says);
   });
 
   it("says that it does not know about the file when the settings cannot be read", async () => {
@@ -79,7 +80,7 @@ describe("grimmory_set_cover", () => {
     const result = await h.call("grimmory_set_cover", { bookId: 1, source: "generated" });
 
     expect(result.isError, result.text).toBe(false);
-    expect(result.text).toContain('Whether Grimmory also writes it into "Pride and Prejudice.epub" is not known');
+    expect(result.json<{ message: string }>().message).toContain('Whether Grimmory also writes it into "Pride and Prejudice.epub" is not known');
   });
 
   it("takes the cover from the book's file without reading the settings", async () => {
@@ -91,7 +92,7 @@ describe("grimmory_set_cover", () => {
     expect(result.isError, result.text).toBe(false);
     expect(h.fake.find("GET", "/api/v1/settings")).toBeUndefined();
     expect(h.fake.find("POST", "/api/v1/books/1/regenerate-cover")!.body).toBeUndefined();
-    expect(result.text).toBe(
+    expect(result.json<{ message: string }>().message).toBe(
       'Set the cover of "Pride and Prejudice" (book 1) from the cover inside "Pride and Prejudice.epub". No file was changed.',
     );
   });
@@ -103,7 +104,7 @@ describe("grimmory_set_cover", () => {
 
     const result = await h.call("grimmory_set_cover", { bookId: 9, source: "generated" });
 
-    expect(result.text).toContain('Grimmory writes no cover into comic files, so "Little Nemo 9.cbz" stays as it was.');
+    expect(result.json<{ message: string }>().message).toContain('Grimmory writes no cover into comic files, so "Little Nemo 9.cbz" stays as it was.');
   });
 
   it.each([
@@ -117,7 +118,7 @@ describe("grimmory_set_cover", () => {
 
     const result = await h.call("grimmory_set_cover", { bookId: 1, source: "url", url: "https://covers.example/pp.jpg" });
 
-    expect(result.text).toContain(`also writes it into "${file}"`);
+    expect(result.json<{ message: string }>().message).toContain(`also writes it into "${file}"`);
   });
 
   it("says which file is not known when the library cannot be read", async () => {
@@ -140,9 +141,9 @@ describe("grimmory_set_cover", () => {
     const result = await h.call("grimmory_set_cover", { bookId: 1, source: "generated" });
 
     expect(result.isError, result.text).toBe(false);
-    expect(result.text).toContain('Set the audiobook cover of "Pride and Prejudice" (book 1)');
+    expect(result.json<{ message: string }>().message).toContain('Set the audiobook cover of "Pride and Prejudice" (book 1)');
     // An audiobook kept as a folder has no size limit.
-    expect(result.text).toContain('also writes it into "Pride and Prejudice"');
+    expect(result.json<{ message: string }>().message).toContain('also writes it into "Pride and Prejudice"');
   });
 
   it.each([
@@ -215,10 +216,11 @@ describe("grimmory_regenerate_covers", () => {
     expect(result.isError, result.text).toBe(false);
     expect(h.fake.find("POST", "/api/v1/books/bulk-regenerate-covers")!.body).toEqual({ bookIds: [1, 2] });
     expect(h.fake.find("GET", "/api/v1/settings")).toBeUndefined();
-    expect(result.text).toBe(
+    expect(result.json<{ message: string }>().message).toBe(
       "Grimmory started to regenerate the covers of 2 books from their files. It works through them in the " +
         "background and skips locked covers. Grimmory changes no file. Not found, or not visible to this account: IDs 99.",
     );
+    expect(result.json()).toMatchObject({ bookIds: [1, 2], missing: [99] });
   });
 
   it("answers more than 10 books with a preview, and sends them with the token", async () => {

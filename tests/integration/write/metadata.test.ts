@@ -52,7 +52,8 @@ describe("grimmory_update_book_metadata", () => {
     });
 
     expect(result.isError, result.text).toBe(false);
-    expect(result.text).toContain("Left as they were, since they have values: title, goodreadsId.");
+    expect(result.json()).toMatchObject({ kept: ["title", "goodreadsId"] });
+    expect(result.json<{ notes: string[] }>().notes).toContain("Left as they were, since they have values: title, goodreadsId.");
     expect(await read()).toMatchObject({
       title,
       goodreadsId: "novel-1",

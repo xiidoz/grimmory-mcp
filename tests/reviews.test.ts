@@ -69,9 +69,10 @@ describe("review writes", () => {
 
     const result = await h.call("grimmory_refresh_reviews", { bookId: 1 });
 
-    expect(result.text).toBe(
-      "Deleted the stored reviews of book 1; the review sources enabled in Grimmory (Amazon) found none to download.",
-    );
+    expect(result.json()).toEqual({
+      content: [],
+      note: "Deleted the stored reviews of book 1; the review sources enabled in Grimmory (Amazon) found none to download.",
+    });
   });
 
   it("grimmory_refresh_reviews refuses locked reviews", async () => {

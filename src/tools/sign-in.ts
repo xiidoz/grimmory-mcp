@@ -72,6 +72,19 @@ export function describeSignInStatus(status: SignInStatus): string {
   return lines.join('\n');
 }
 
+/** What describeSignInStatus advises, for the structured content. */
+function signInNotes(status: SignInStatus): string[] {
+  if (status.problem !== undefined) {
+    return ["This server sends nothing to Grimmory until the settings in the MCP client's configuration are fixed and the server is restarted."];
+  }
+  const admin = status.account?.permissions.includes(PERMISSION_LABELS.admin);
+  return [
+    ...(status.account && !admin ? ['Tools that need permissions the account lacks are left out.'] : []),
+    ...(status.accessTokenExpires ? ['This server renews the access token before it expires.'] : []),
+    ...(status.retryAfter ? ['This server signs in again not before retryAfter, so that Grimmory does not block the account.'] : []),
+  ];
+}
+
 export function registerSignInTools(server: ToolServer, client: GrimmoryClient, formatter: ResponseFormatter): void {
   server.registerTool(
     'grimmory_get_sign_in_status',
@@ -87,7 +100,10 @@ export function registerSignInTools(server: ToolServer, client: GrimmoryClient, 
     },
     async (args, ctx) => {
       const status = await client.signInStatus(ctx.mcpReq.signal);
-      return formatter.format(status, args.response_format, { markdown: describeSignInStatus });
+      return formatter.format(status, args.response_format, {
+        markdown: describeSignInStatus,
+        extras: { notes: signInNotes(status), markdown: [] },
+      });
     },
   );
 }

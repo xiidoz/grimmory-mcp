@@ -169,10 +169,32 @@ describe("grimmory_update_book_metadata", () => {
       "PUT /api/v1/books/1/metadata",
       "GET /api/v1/books/1",
     ]);
-    expect(result.text).toContain('Grimmory moved this file to the library\'s naming pattern ("Auto-Move Files on Metadata Update" is on):');
+    expect(result.json()).toEqual({
+      metadata: { title: "Pride and Prejudice" },
+      movedFiles: [{ bookId: 1, from: "Pride and Prejudice.epub", to: "Austen, Jane/Pride and Prejudice/Pride and Prejudice (1813).epub" }],
+      notes: ['Grimmory moved the files in movedFiles to the library\'s naming pattern ("Auto-Move Files on Metadata Update" is on).'],
+    });
+  });
+
+  it("lists the moves after the metadata in Markdown, with the same structured content", async () => {
+    h.fake.on("GET", "/api/v1/settings", settings(true));
+    h.fake.on("GET", "/api/v1/libraries", [createLibrary()]);
+    const moved = movedBook(1, "Austen, Jane/Pride and Prejudice", "Pride and Prejudice (1813).epub");
+    h.fake.on("GET", "/api/v1/books/1", readsInTurn(createBook(), moved));
+    h.fake.on("PUT", "/api/v1/books/1/metadata", { title: "Pride and Prejudice" });
+
+    const result = await h.call("grimmory_update_book_metadata", {
+      bookId: 1,
+      metadata: { publishedDate: "1813-01-28" },
+      response_format: "markdown",
+    });
+
+    expect(result.text).toMatch(/^# Metadata of book 1\n/);
     expect(result.text).toContain(
-      "- book 1: `Pride and Prejudice.epub` → `Austen, Jane/Pride and Prejudice/Pride and Prejudice (1813).epub`",
+      'Grimmory moved this file to the library\'s naming pattern ("Auto-Move Files on Metadata Update" is on):\n' +
+        "- book 1: `Pride and Prejudice.epub` → `Austen, Jane/Pride and Prejudice/Pride and Prejudice (1813).epub`",
     );
+    expect(result.structured()).toMatchObject({ metadata: { title: "Pride and Prejudice" }, movedFiles: [{ bookId: 1 }] });
   });
 
   it("says so when auto-move is on but no file moved", async () => {
@@ -252,7 +274,7 @@ describe("grimmory_update_book_metadata applying a provider's result", () => {
     const put = h.fake.find("PUT", "/api/v1/books/1/metadata")!;
     expect(put.body).toEqual({ metadata: { ...metadata, thumbnailUrl: COVER }, clearFlags: {} });
     expect(put.query.get("replaceMode")).toBe("REPLACE_WHEN_PROVIDED");
-    expect(result.text).toContain(
+    expect(result.json<{ notes: string[] }>().notes).toContain(
       'Set the cover from coverUrl. By its Metadata Persistence settings, Grimmory also writes it into "Pride and ' +
         'Prejudice.epub", replacing the cover inside the file.',
     );
@@ -266,7 +288,7 @@ describe("grimmory_update_book_metadata applying a provider's result", () => {
 
     expect(result.isError, result.text).toBe(false);
     expect(h.fake.find("PUT", "/api/v1/books/1/metadata")!.body).toEqual({ metadata: { thumbnailUrl: COVER }, clearFlags: {} });
-    expect(result.text).toContain(
+    expect(result.json<{ notes: string[] }>().notes).toContain(
       "Set the cover from coverUrl. \"Pride and Prejudice.epub\" stays as it was: writing into EPUB files is off in " +
         "Grimmory's Metadata Persistence settings.",
     );
@@ -280,7 +302,9 @@ describe("grimmory_update_book_metadata applying a provider's result", () => {
     const result = await h.call("grimmory_update_book_metadata", { bookId: 1, coverUrl: COVER });
 
     expect(result.isError, result.text).toBe(false);
-    expect(result.text).toContain('Set the audiobook cover from coverUrl. By its Metadata Persistence settings, Grimmory also writes it into "Pride and Prejudice.m4b"');
+    expect(result.json<{ notes: string[] }>().notes.join("\n")).toContain(
+      'Set the audiobook cover from coverUrl. By its Metadata Persistence settings, Grimmory also writes it into "Pride and Prejudice.m4b"',
+    );
   });
 
   it("is an error when Grimmory could not download the cover and nothing else was asked", async () => {
@@ -391,9 +415,12 @@ describe("grimmory_bulk_edit_metadata", () => {
     const result = await h.call("grimmory_bulk_edit_metadata", { bookIds: [1, 2], publisher: "John Murray" });
 
     expect(result.isError).toBe(false);
-    expect(result.text).toContain("Grimmory moved these 2 files");
-    expect(result.text).toContain("- book 2: `Jane Austen/Emma.epub` → `Jane Austen/Emma/Emma - Jane Austen.epub`");
-    expect(result.text).toContain("Books 1 and 2 now point at the same file, `Jane Austen/Emma/Emma - Jane Austen.epub`");
+    const answer = result.json<{ bookIds: number[]; movedFiles: unknown[]; sharedPaths: unknown[]; notes: string[] }>();
+    expect(answer.bookIds).toEqual([1, 2]);
+    expect(answer.movedFiles).toHaveLength(2);
+    expect(answer.movedFiles).toContainEqual({ bookId: 2, from: "Jane Austen/Emma.epub", to: "Jane Austen/Emma/Emma - Jane Austen.epub" });
+    expect(answer.sharedPaths).toEqual([{ path: "Jane Austen/Emma/Emma - Jane Austen.epub", bookIds: [1, 2] }]);
+    expect(answer.notes.join("\n")).toContain("Books 1 and 2 now point at the same file, `Jane Austen/Emma/Emma - Jane Austen.epub`");
   });
 
   it("reads every book, then sends the flat body with clear and merge flags", async () => {
@@ -476,7 +503,7 @@ describe("locks", () => {
     const result = await h.call("grimmory_toggle_all_locks", { bookIds: [1, 2], locked: true });
 
     expect(h.fake.find("PUT", "/api/v1/books/metadata/toggle-all-lock")!.body).toEqual({ bookIds: [1, 2], lock: "LOCK" });
-    expect(result.text).toBe("Locked all metadata fields of 2 book(s): 1, 2.");
+    expect(result.json<{ message: string }>().message).toBe("Locked all metadata fields of 2 book(s): 1, 2.");
   });
 
   it("grimmory_toggle_field_locks sends a field map and accepts Grimmory's empty 200", async () => {
@@ -568,7 +595,7 @@ describe("library-wide metadata tools", () => {
       targetValues: ["Robert Louis Stevenson", "Lloyd Osbourne"],
       valuesToMerge: ["Robert Louis Stevenson & Lloyd Osbourne"],
     });
-    expect(result.text).toBe(
+    expect(result.json<{ message: string }>().message).toBe(
       'Split "Robert Louis Stevenson & Lloyd Osbourne" into "Robert Louis Stevenson" and "Lloyd Osbourne" (authors).',
     );
   });
@@ -635,11 +662,15 @@ describe("library-wide metadata tools", () => {
       "POST /api/v1/books/metadata/manage/consolidate",
       "GET /api/v1/books/3",
     ]);
-    expect(result.text).toContain(
-      "- book 3: `Robert Louis Stevenson & Lloyd Osbourne/The Wrong Box/The Wrong Box.epub` → " +
-        "`Robert Louis Stevenson/The Wrong Box/The Wrong Box - Robert Louis Stevenson, Lloyd Osbourne.epub`",
-    );
-    expect(result.text).toContain("Only books this account can see are listed.");
+    const answer = result.json<{ movedFiles: unknown[]; notes: string[] }>();
+    expect(answer.movedFiles).toEqual([
+      {
+        bookId: 3,
+        from: "Robert Louis Stevenson & Lloyd Osbourne/The Wrong Box/The Wrong Box.epub",
+        to: "Robert Louis Stevenson/The Wrong Box/The Wrong Box - Robert Louis Stevenson, Lloyd Osbourne.epub",
+      },
+    ]);
+    expect(answer.notes).toContain("Only books this account can see are listed.");
   });
 
   it("grimmory_delete_metadata_values sends valuesToDelete and never selectAll", async () => {
@@ -661,7 +692,9 @@ describe("library-wide metadata tools", () => {
 
     expect(result.isError).toBe(false);
     expect(h.fake.find("POST", "/api/v1/books/metadata/manage/delete")).toBeDefined();
-    expect(result.text).toContain('"Auto-Move Files on Metadata Update" is on: Grimmory also moved and renamed the files');
+    expect(result.json<{ notes: string[] }>().notes.join("\n")).toContain(
+      '"Auto-Move Files on Metadata Update" is on: Grimmory also moved and renamed the files',
+    );
   });
 
   it("grimmory_consolidate_metadata adds no note about files while auto-move is off", async () => {
@@ -669,7 +702,7 @@ describe("library-wide metadata tools", () => {
 
     const result = await h.confirmed("grimmory_consolidate_metadata", { metadataType: "tags", targetValue: "Classic", valuesToMerge: ["classics"] });
 
-    expect(result.text).toBe('Merged "classics" into "Classic" (tags).');
+    expect(result.json<{ message: string }>().message).toBe('Merged "classics" into "Classic" (tags).');
   });
 });
 

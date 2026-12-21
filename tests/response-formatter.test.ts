@@ -4,7 +4,7 @@
 
 import { describe, expect, it } from "vitest";
 import { ResponseFormatter, bookTitle, stars, summariseBook } from "../src/services/response-formatter.js";
-import { fitItems, fitJson, mapWithLimit, stripHtml, truncateText } from "../src/utils.js";
+import { fitItems, fitValue, mapWithLimit, stripHtml, truncateText } from "../src/utils.js";
 import { createBook, createListBook, createNote } from "./helpers/factories.js";
 import type { BookSummary, ListJson } from "./helpers/fake-grimmory.js";
 
@@ -103,6 +103,63 @@ describe("ResponseFormatter", () => {
   });
 });
 
+describe("ResponseFormatter's structured content", () => {
+  const formatter = new ResponseFormatter();
+
+  it("is the object that the JSON text shows, also when the text is Markdown", () => {
+    const books = [createListBook({ id: 1 }), createListBook({ id: 2 })];
+    const json = formatter.formatBookList(books, "json");
+    const markdown = formatter.formatBookList(books, "markdown");
+
+    expect(json.structuredContent).toEqual(JSON.parse(text(json)));
+    expect(markdown.structuredContent).toEqual(json.structuredContent);
+    expect(text(markdown)).toMatch(/^# Books/);
+  });
+
+  it("leaves out what JSON cannot hold", () => {
+    const result = formatter.format({ title: "Emma", subtitle: undefined }, "json");
+
+    expect(result.structuredContent).toEqual({ title: "Emma" });
+    expect(result.structuredContent).not.toHaveProperty("subtitle");
+  });
+
+  it("turns a sentence into an object with its details", () => {
+    const json = formatter.message("Deleted note 7.", "json", { noteId: 7 });
+    const markdown = formatter.message("Deleted note 7.", "markdown", { noteId: 7 });
+
+    expect(json.structuredContent).toEqual({ message: "Deleted note 7.", noteId: 7 });
+    expect(text(json)).toBe('{"message":"Deleted note 7.","noteId":7}');
+    expect(text(markdown)).toBe("Deleted note 7.");
+    expect(markdown.structuredContent).toEqual(json.structuredContent);
+  });
+
+  it("puts Grimmory's object under its key beside the tool's own fields and notes, and Markdown after it", () => {
+    const extras = { fields: { movedFiles: [{ bookId: 7, from: "Emma.epub", to: "Jane Austen/Emma.epub" }] }, notes: ["Moved."], markdown: ["Moved:\n- book 7"] };
+    const json = formatter.formatMetadata({ title: "Emma", notes: "ComicInfo notes" }, "json", "Metadata", "Saved.", extras);
+    const markdown = formatter.formatMetadata({ title: "Emma" }, "markdown", "Metadata", "Saved.", extras);
+
+    expect(json.structuredContent).toEqual({ metadata: { title: "Emma", notes: "ComicInfo notes" }, ...extras.fields, notes: ["Moved."] });
+    expect(text(markdown)).toMatch(/^# Metadata\n[\s\S]*\n\nMoved:\n- book 7$/);
+  });
+
+  it("gives an error with no structured content, and keeps a report with an error", () => {
+    expect(formatter.formatError("Nope").structuredContent).toBeUndefined();
+
+    const report = formatter.format({ stopped: "Timed out." }, "json", { isError: true });
+    expect(report.isError).toBe(true);
+    expect(report.structuredContent).toEqual({ stopped: "Timed out." });
+  });
+
+  it("makes a result that does not fit even with shortened strings an error", () => {
+    const small = new ResponseFormatter(300);
+    const result = small.format({ ids: Array.from({ length: 200 }, (_, i) => i) }, "json");
+
+    expect(result.isError).toBe(true);
+    expect(result.structuredContent).toBeUndefined();
+    expect(text(result)).toMatch(/^Error: The result is too large to show \(\d+ characters of JSON, more than 300\)/);
+  });
+});
+
 describe("size helpers", () => {
   it("cuts text at a line break and says so", () => {
     const long = Array.from({ length: 100 }, (_, i) => `line ${i}`).join("\n");
@@ -113,9 +170,15 @@ describe("size helpers", () => {
 
   it("shortens long strings instead of cutting JSON", () => {
     const value = { description: "x".repeat(10_000), title: "Emma" };
-    const json = fitJson(value, 2_000);
-    expect(json.length).toBeLessThanOrEqual(2_000);
-    expect((JSON.parse(json) as typeof value).title).toBe("Emma");
+    const fitted = fitValue(value, 2_000);
+    expect(fitted!.json.length).toBeLessThanOrEqual(2_000);
+    expect(JSON.parse(fitted!.json)).toEqual(fitted!.value);
+    expect(fitted!.value.title).toBe("Emma");
+  });
+
+  it("gives up when not even shortened strings fit", () => {
+    const value = { titles: Array.from({ length: 200 }, (_, i) => `Book ${i}`) };
+    expect(fitValue(value, 500)).toBeUndefined();
   });
 
   it("finds the largest number of items that fits", () => {

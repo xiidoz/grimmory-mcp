@@ -157,7 +157,7 @@ describe("with Google enabled, which finds nothing here", () => {
     const own = await as.call("admin", "grimmory_get_metadata_fetch", {});
 
     expect(other.text).toBe(`Error: No fetch job with ID ${jobId} that this account started.`);
-    expect(list.json()).toEqual({ jobs: [] });
+    expect(list.json()).toEqual({ jobs: [], notes: ["A running or stopped job is read by its ID."] });
     expect(own.json<{ jobs: { jobId: string; proposalsLeft: number }[] }>().jobs).toEqual(
       expect.arrayContaining([expect.objectContaining({ jobId, proposalsLeft: 3 })]),
     );
@@ -193,7 +193,6 @@ describe("with Google enabled, which finds nothing here", () => {
         { proposalId: proposalOf(CBZ), bookId: bookId(CBZ), title: "Little Nemo (changed)", applied: ["publisher"], kept: ["title"] },
       ],
       rejected: [proposalOf(MP3)],
-      notes: [],
     });
     expect((await read(EPUB)).metadata?.title).toBe("Northanger Abbey");
     expect((await read(CBZ)).metadata).toMatchObject({ title: "Little Nemo (changed)", publisher });
@@ -216,7 +215,7 @@ describe("with Google enabled, which finds nothing here", () => {
 
     const cancelled = await as.call("admin", "grimmory_cancel_metadata_fetch", { jobId: running.jobId });
     expect(cancelled.isError, cancelled.text).toBe(false);
-    expect(cancelled.text).toContain(`Asked Grimmory to stop job ${running.jobId}; it stops before its next book.`);
+    expect(cancelled.json<{ message: string }>().message).toContain(`Asked Grimmory to stop job ${running.jobId}; it stops before its next book.`);
 
     const job = await settled(running.jobId);
     expect(job.status).toBe("CANCELLED");

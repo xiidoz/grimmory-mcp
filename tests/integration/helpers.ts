@@ -13,6 +13,7 @@ import { expect, inject } from "vitest";
 import { TESTED_GRIMMORY_VERSIONS } from "../../src/constants.js";
 import { createGrimmoryServer, GrimmoryClient } from "../../src/lib.js";
 import { confirmToken } from "../helpers/confirm-token.js";
+import { checkAnswer } from "../helpers/answer-check.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
@@ -188,6 +189,8 @@ export interface ToolResult {
   isError: boolean;
   text: string;
   json<T>(): T;
+  /** The structured content; T is the shape the test expects. */
+  structured<T = Record<string, unknown>>(): T;
 }
 
 /** A progress notification as the client passes it on. */
@@ -258,6 +261,7 @@ function connection(client: Client): Connection {
   return {
     async call(name, args = {}, options = {}) {
       const result = await client.callTool({ name, arguments: args }, options.onprogress ? { onprogress: options.onprogress } : undefined);
+      checkAnswer(name, args, result);
       const text = (result.content as { type: string; text?: string }[])
         .filter((block) => block.type === "text")
         .map((block) => block.text ?? "")
@@ -267,6 +271,9 @@ function connection(client: Client): Connection {
         text,
         json<T>() {
           return JSON.parse((result.content as { text: string }[])[0]!.text) as T;
+        },
+        structured<T>() {
+          return result.structuredContent as T;
         },
       };
     },

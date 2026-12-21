@@ -11,6 +11,7 @@
  *
  * GRIMMORY_IT_IMAGE runs the tests against another Grimmory image, given with its tag, such as
  * ghcr.io/grimmory-tools/grimmory:nightly-20261218-7d7a74348: Grimmory has to report that tag as its version.
+ * GRIMMORY_IT_TRANSPORT=http has the tests talk to the built server over HTTP instead of stdio.
  *
  * The seed's file, Grimmory's log, the requests the servers sent with Grimmory's answers and, with --keep, the copy of
  * the test set stay in integration/.run/.

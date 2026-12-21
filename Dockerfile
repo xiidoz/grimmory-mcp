@@ -4,6 +4,8 @@
 #   docker run -it --rm -v grimmory-mcp:/config -e GRIMMORY_URL grimmory-mcp login
 # and with single sign-on, the port the provider sends the browser back to published:
 #   docker run -it --rm -p 127.0.0.1:53640:53640 -v grimmory-mcp:/config -e GRIMMORY_URL grimmory-mcp login --sso
+# With http, it serves MCP over HTTP on port 6061 instead, for clients that send the token in GRIMMORY_MCP_HTTP_TOKEN:
+#   docker run -d -p 127.0.0.1:6061:6061 -v grimmory-mcp:/config -e GRIMMORY_URL -e GRIMMORY_MCP_HTTP_TOKEN grimmory-mcp http
 # Every stage uses node:24-alpine, pinned to the digest of its multi-arch index, not of one platform's image.
 # No install scripts run: no production dependency has one, and fsevents, the only dependency with one, is an
 # optional macOS-only development dependency.
@@ -27,7 +29,7 @@ RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund
 FROM node:24-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f
 
 LABEL org.opencontainers.image.title="grimmory-mcp" \
-      org.opencontainers.image.description="MCP server for Grimmory book management (stdio transport)" \
+      org.opencontainers.image.description="MCP server for Grimmory book management (stdio and Streamable HTTP)" \
       org.opencontainers.image.licenses="GPL-3.0-only"
 
 # tini runs as PID 1: it passes signals on to node and reaps zombies. Nothing runs a package manager at run
@@ -41,8 +43,10 @@ ENV NODE_ENV=production
 # Where the login command keeps sessions. A new named volume mounted there takes over the folder's owner, the
 # node user, so that the server can write to it.
 ENV GRIMMORY_MCP_SESSION_FILE=/config/session.json
-# See GRIMMORY_MCP_SSO_LISTEN_ADDRESS in the README.
+# See GRIMMORY_MCP_SSO_LISTEN_ADDRESS and GRIMMORY_MCP_HTTP_HOST in the README: a container is reached from
+# outside it, through the ports that docker run publishes.
 ENV GRIMMORY_MCP_SSO_LISTEN_ADDRESS=0.0.0.0
+ENV GRIMMORY_MCP_HTTP_HOST=0.0.0.0
 RUN mkdir -m 700 /config && chown 1000:1000 /config
 WORKDIR /app
 
@@ -50,6 +54,10 @@ WORKDIR /app
 COPY package.json LICENSE ./
 COPY --from=deps /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
+
+# The port of `http`. The image has no health check: it serves stdio as well, where there is nothing to check;
+# a Compose file can check GET /health over HTTP (see the README).
+EXPOSE 6061
 
 # The base image's node user, by number, so that Kubernetes' runAsNonRoot can check it.
 USER 1000:1000

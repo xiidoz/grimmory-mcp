@@ -146,6 +146,36 @@ describe("annotations", () => {
   });
 });
 
+describe("output schemas", () => {
+  const WITH_OUTPUT_SCHEMA = [
+    "grimmory_list_books", "grimmory_list_facets", "grimmory_get_books", "grimmory_get_series", "grimmory_get_book",
+    "grimmory_list_libraries", "grimmory_get_library", "grimmory_find_duplicates", "grimmory_list_shelves",
+    "grimmory_get_shelf_books", "grimmory_get_stats", "grimmory_get_similar_books", "grimmory_get_recommendations",
+    "grimmory_get_notebook", "grimmory_list_notes", "grimmory_create_note", "grimmory_delete_note",
+    "grimmory_update_read_status", "grimmory_update_rating", "grimmory_update_progress",
+  ];
+
+  it("lists an object output schema for the tools that have one", async () => {
+    h = await createHarness();
+    const tools = await listTools(h);
+
+    expect(tools.filter((t) => t.outputSchema).map((t) => t.name).sort()).toEqual([...WITH_OUTPUT_SCHEMA].sort());
+    for (const tool of tools.filter((t) => t.outputSchema)) {
+      const schema = tool.outputSchema as { type?: string; anyOf?: Array<{ type?: string }> };
+      const types = schema.anyOf ? schema.anyOf.map((member) => member.type) : [schema.type];
+      expect(new Set(types), tool.name).toEqual(new Set(["object"]));
+    }
+  });
+
+  it("keeps the output schemas within their budget of 50,000 characters in tools/list", async () => {
+    h = await createHarness();
+    const tools = await listTools(h);
+
+    const size = tools.reduce((sum, tool) => sum + (tool.outputSchema ? JSON.stringify(tool.outputSchema).length : 0), 0);
+    expect(size).toBeLessThanOrEqual(50_000);
+  });
+});
+
 describe("input checks", () => {
   it("refuses IDs that could change the request path, before any request", async () => {
     h = await createHarness();

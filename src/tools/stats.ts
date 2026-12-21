@@ -8,6 +8,7 @@ import type { ResponseFormatter } from '../services/response-formatter.js';
 import { RECOMMENDATION_LIMIT } from '../constants.js';
 import { NOTEBOOK_ENTRY_TYPES, READING_DISTRIBUTION_DIMENSIONS } from '../enums.js';
 import { GetNotebookInputSchema, GetSimilarBooksInputSchema, GetStatsInputSchema } from '../schemas/index.js';
+import { GetNotebookOutputSchema, GetSimilarBooksOutputSchema, GetStatsOutputSchema } from '../schemas/output.js';
 import type { Book, Distribution, NotebookEntry, PagedModel } from '../types.js';
 import { asArray, failure, READ_ONLY, type ToolServer } from './common.js';
 
@@ -24,6 +25,7 @@ export function registerStatsTools(server: ToolServer, client: GrimmoryClient, f
         "Reading statistics of this account: books per read status, per personal rating (1-10), and the progress " +
         'at which unfinished books were left.',
       inputSchema: GetStatsInputSchema,
+      outputSchema: GetStatsOutputSchema,
       annotations: READ_ONLY,
       permission: 'canAccessUserStats',
     },
@@ -71,6 +73,7 @@ export function registerStatsTools(server: ToolServer, client: GrimmoryClient, f
     {
       description: similarDescription,
       inputSchema: GetSimilarBooksInputSchema,
+      outputSchema: GetSimilarBooksOutputSchema,
       annotations: READ_ONLY,
     },
     similarBooks,
@@ -81,6 +84,7 @@ export function registerStatsTools(server: ToolServer, client: GrimmoryClient, f
     {
       description: `Deprecated name of grimmory_get_similar_books; it will be removed in a later release. ${similarDescription}`,
       inputSchema: GetSimilarBooksInputSchema,
+      outputSchema: GetSimilarBooksOutputSchema,
       annotations: READ_ONLY,
     },
     similarBooks,
@@ -95,6 +99,7 @@ export function registerStatsTools(server: ToolServer, client: GrimmoryClient, f
         "This account's highlights, notes and bookmarks made in Grimmory's reader, across all books or for one " +
         'book, newest first. Book notes from grimmory_create_note are not included; use grimmory_list_notes.',
       inputSchema: GetNotebookInputSchema,
+      outputSchema: GetNotebookOutputSchema,
       annotations: READ_ONLY,
     },
     async (args, ctx) => {

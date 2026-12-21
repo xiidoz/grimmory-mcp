@@ -1,0 +1,208 @@
+/**
+ * Grimmory MCP Server - Zod Output Schemas
+ *
+ * The structured content of each tool's answer, which the SDK checks every answer against. The server's own objects
+ * are strict: they name every field and allow no other. Grimmory's objects, such as books and libraries, name the
+ * fields that the tools and skills rely on, each optional and nullable, and allow all others, so that a Grimmory
+ * release that adds, drops or empties a field does not turn an answer into an error.
+ *
+ * tools/list writes each schema out in full, once per tool that uses it, so they stay lean: no descriptions where a
+ * field's name says it, and numbers without z.int(), which writes its bounds into every field.
+ */
+
+import { z } from 'zod';
+import { READING_DISTRIBUTION_DIMENSIONS } from '../enums.js';
+
+// ---------------------------------------------------------------------------
+// Shared shapes
+// ---------------------------------------------------------------------------
+
+/** A value from one of Grimmory's objects: Grimmory may leave it out or send null. */
+const text = z.string().nullish();
+const num = z.number().nullish();
+const strings = z.array(z.string()).nullish();
+
+/** Advice for the reader, beside the data. */
+const notes = z.array(z.string()).optional();
+
+const pageInfo = z.strictObject({
+  number: z.number(),
+  size: z.number(),
+  totalElements: z.number(),
+  totalPages: z.number(),
+  totalBooks: z.number().optional(),
+});
+
+/** A list: its items, the page they are on, and how many the size limit left out. */
+function list(item: z.ZodType, fields: z.ZodRawShape = {}) {
+  return z.strictObject({
+    content: z.array(item),
+    page: pageInfo.optional(),
+    hasNext: z.boolean().optional(),
+    omitted: z.number().optional(),
+    omittedNote: z.string().optional(),
+    note: z.string().optional(),
+    ...fields,
+  });
+}
+
+/** A sentence, such as a confirmation, with what the tool knows of what it did. */
+function message(details: z.ZodRawShape) {
+  return z.strictObject({ message: z.string(), ...details, notes });
+}
+
+/**
+ * A book in a list, as summariseBook makes it from Grimmory's book: lenient, as the book is. It leaves out the fields
+ * without a value, so none is null.
+ */
+const bookSummary = z.looseObject({
+  id: z.number(),
+  title: z.string(),
+  authors: z.array(z.string()).optional(),
+  series: z.looseObject({ name: z.string(), number: z.number().optional() }).optional(),
+  readStatus: z.string().optional(),
+  library: z.looseObject({ id: z.number(), name: z.string().optional() }).optional(),
+});
+
+/** A list of books, paged or not. */
+const bookList = list(bookSummary);
+
+// ---------------------------------------------------------------------------
+// Grimmory's objects
+// ---------------------------------------------------------------------------
+
+const book = z.looseObject({
+  id: z.number(),
+  libraryId: num,
+  metadata: z.looseObject({ title: text, authors: strings, seriesName: text, seriesNumber: num }).nullish(),
+  primaryFile: z.looseObject({ id: num, fileName: text, bookType: text }).nullish(),
+  readStatus: text,
+});
+
+const library = z.looseObject({
+  id: z.number(),
+  name: text,
+  paths: z.array(z.looseObject({ id: num, path: text })).nullish(),
+  fileNamingPattern: text,
+});
+
+const shelf = z.looseObject({ id: z.number(), name: text, publicShelf: z.boolean().nullish(), bookCount: num });
+
+const note = z.looseObject({ id: z.number(), bookId: num, title: text, content: text, createdAt: text, updatedAt: text });
+
+const distribution = z.looseObject({
+  rows: z.array(z.looseObject({ value: z.union([z.string(), z.number()]).nullish(), books: z.number() })),
+  average: num,
+});
+
+// ---------------------------------------------------------------------------
+// Books
+// ---------------------------------------------------------------------------
+
+export const ListBooksOutputSchema = bookList;
+
+export const ListFacetsOutputSchema = z.union([
+  z.strictObject({
+    facets: z.array(z.strictObject({ key: z.string(), title: text, hasValues: z.boolean() })),
+    selection: z.string().optional(),
+  }),
+  list(z.strictObject({ value: z.string(), books: z.number(), selected: z.literal(true).optional() }), {
+    facet: z.string(),
+    range: z.strictObject({ min: z.number(), max: num }).optional(),
+    page: z.strictObject({ number: z.number(), size: z.number(), hasNext: z.boolean() }).optional(),
+    selection: z.string().optional(),
+  }),
+]);
+
+export const GetBooksOutputSchema = list(bookSummary, { missing: z.array(z.number()).optional() });
+
+export const GetSeriesOutputSchema = z.strictObject({
+  series: z.string(),
+  libraryId: z.number().optional(),
+  bookCount: z.number(),
+  total: z.number().optional(),
+  totalFrom: z.number().optional(),
+  missing: z.array(z.number()),
+  shared: z.array(z.strictObject({ number: z.number(), bookIds: z.array(z.number()) })),
+  notRead: z.number().optional(),
+  books: z.array(bookSummary.omit({ series: true }).extend({ number: z.number().optional() })),
+  omitted: z.number().optional(),
+  omittedNote: z.string().optional(),
+});
+
+export const GetBookOutputSchema = book;
+
+// ---------------------------------------------------------------------------
+// Libraries and shelves
+// ---------------------------------------------------------------------------
+
+export const ListLibrariesOutputSchema = list(library, { foldersReachable: z.record(z.string(), z.boolean()).optional() });
+
+export const GetLibraryOutputSchema = z.strictObject({
+  library,
+  booksPerFormat: z.record(z.string(), z.number()).optional(),
+  notes,
+});
+
+export const FindDuplicatesOutputSchema = list(
+  z.strictObject({
+    match: text,
+    suggestedTargetBookId: num,
+    books: z.array(bookSummary.extend({ file: z.string().optional() })),
+  }),
+  { libraryId: z.number(), matches: z.array(z.string()) },
+);
+
+export const ListShelvesOutputSchema = z.strictObject({
+  content: z.array(shelf),
+  magicShelves: z.array(
+    z.strictObject({
+      id: num,
+      name: text,
+      isPublic: z.boolean(),
+      bookCount: z.number().optional(),
+      rules: z.union([z.looseObject({}), z.string()]),
+    }),
+  ),
+  notes,
+});
+
+export const GetShelfBooksOutputSchema = bookList;
+
+// ---------------------------------------------------------------------------
+// Statistics and the notebook
+// ---------------------------------------------------------------------------
+
+export const GetStatsOutputSchema = z.record(z.enum(READING_DISTRIBUTION_DIMENSIONS), distribution);
+
+export const GetSimilarBooksOutputSchema = bookList;
+
+export const GetNotebookOutputSchema = list(
+  z.looseObject({
+    id: z.number(),
+    type: text,
+    bookId: num,
+    bookTitle: text,
+    text,
+    note: text,
+    chapterTitle: text,
+    createdAt: text,
+    updatedAt: text,
+  }),
+);
+
+// ---------------------------------------------------------------------------
+// Notes and reading
+// ---------------------------------------------------------------------------
+
+export const ListNotesOutputSchema = list(note);
+
+export const CreateNoteOutputSchema = note;
+
+export const DeleteNoteOutputSchema = message({ noteId: z.number() });
+
+export const UpdateReadStatusOutputSchema = z.looseObject({ bookId: z.number(), readStatus: text, dateFinished: text });
+
+export const UpdateRatingOutputSchema = z.looseObject({ bookId: z.number(), personalRating: num });
+
+export const UpdateProgressOutputSchema = message({ bookId: z.number(), progress: z.number() });

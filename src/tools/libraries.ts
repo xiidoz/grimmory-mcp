@@ -6,6 +6,7 @@ import type { GrimmoryClient } from '../services/grimmory-client.js';
 import { apiPath } from '../services/grimmory-client.js';
 import type { ResponseFormatter } from '../services/response-formatter.js';
 import { FindDuplicatesInputSchema, GetLibraryInputSchema, ListLibrariesInputSchema } from '../schemas/index.js';
+import { FindDuplicatesOutputSchema, GetLibraryOutputSchema, ListLibrariesOutputSchema } from '../schemas/output.js';
 import type { DuplicateGroup, Library } from '../types.js';
 import { DUPLICATE_MATCHES } from '../enums.js';
 import { asArray, failure, READ_ONLY, type ToolServer } from './common.js';
@@ -28,6 +29,7 @@ export function registerLibraryTools(server: ToolServer, client: GrimmoryClient,
         'List the libraries this account can see, with their IDs and folders, and whether the folders of each ' +
         'can be reached. Admins see every library, other accounts the libraries assigned to them.',
       inputSchema: ListLibrariesInputSchema,
+      outputSchema: ListLibrariesOutputSchema,
       annotations: READ_ONLY,
     },
     async (args, ctx) => {
@@ -49,6 +51,7 @@ export function registerLibraryTools(server: ToolServer, client: GrimmoryClient,
         'Get one library by its numeric ID: name, folders, allowed formats, settings and its books per format. ' +
         'A book with files in several formats counts in each.',
       inputSchema: GetLibraryInputSchema,
+      outputSchema: GetLibraryOutputSchema,
       annotations: READ_ONLY,
     },
     async (args, ctx) => {
@@ -70,6 +73,7 @@ export function registerLibraryTools(server: ToolServer, client: GrimmoryClient,
         'title with an author in common, folder or file name. Each group names the book Grimmory suggests keeping. ' +
         'It changes nothing.',
       inputSchema: FindDuplicatesInputSchema,
+      outputSchema: FindDuplicatesOutputSchema,
       annotations: READ_ONLY,
       permission: 'canManageLibrary',
     },

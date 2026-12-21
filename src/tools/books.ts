@@ -8,6 +8,7 @@ import type { ResponseFormatter, SeriesReport } from '../services/response-forma
 import { MAX_IDS_READ } from '../constants.js';
 import { SEARCHABLE_FACET_KEYS } from '../enums.js';
 import { GetBookInputSchema, GetBooksInputSchema, GetSeriesInputSchema, ListBooksInputSchema, ListFacetsInputSchema } from '../schemas/index.js';
+import { GetBookOutputSchema, GetBooksOutputSchema, GetSeriesOutputSchema, ListBooksOutputSchema, ListFacetsOutputSchema } from '../schemas/output.js';
 import type { Book, BrowsePage, FacetGroupsResponse } from '../types.js';
 import { andList } from '../utils.js';
 import { asArray, facetParam, failure, READ_ONLY, type ToolServer } from './common.js';
@@ -87,6 +88,7 @@ export function registerBookTools(server: ToolServer, client: GrimmoryClient, fo
         'any of Grimmory\'s sort keys, and list each series as one item. Returns a short summary per book with its ' +
         'ID; use grimmory_get_book for the full record, and grimmory_list_facets for the facets and their values.',
       inputSchema: ListBooksInputSchema,
+      outputSchema: ListBooksOutputSchema,
       annotations: READ_ONLY,
     },
     async (args, ctx) => {
@@ -120,6 +122,7 @@ export function registerBookTools(server: ToolServer, client: GrimmoryClient, fo
         'value. The counts of a facet leave out that facet\'s own plain values, so they show what each value ' +
         'would give. The values of library and shelf are IDs, "magic:<id>" for a magic shelf.',
       inputSchema: ListFacetsInputSchema,
+      outputSchema: ListFacetsOutputSchema,
       annotations: READ_ONLY,
     },
     async (args, ctx) => {
@@ -152,6 +155,7 @@ export function registerBookTools(server: ToolServer, client: GrimmoryClient, fo
         `Get up to ${MAX_IDS_READ} books by ID in one request, in the order given, as grimmory_list_books summarises ` +
         'them, and name the IDs that do not exist or that this account cannot see. grimmory_get_book reads one book in full.',
       inputSchema: GetBooksInputSchema,
+      outputSchema: GetBooksOutputSchema,
       annotations: READ_ONLY,
     },
     async (args, ctx) => {
@@ -175,6 +179,7 @@ export function registerBookTools(server: ToolServer, client: GrimmoryClient, fo
         'share, such as two formats of one volume. Takes the series name in any case; grimmory_list_facets with ' +
         'facet "series" names the series with their numbers of books.',
       inputSchema: GetSeriesInputSchema,
+      outputSchema: GetSeriesOutputSchema,
       annotations: READ_ONLY,
     },
     async (args, ctx) => {
@@ -227,6 +232,7 @@ export function registerBookTools(server: ToolServer, client: GrimmoryClient, fo
         'Get the full record of one book: metadata with description, files, reading status, progress, ' +
         'personal rating and shelves.',
       inputSchema: GetBookInputSchema,
+      outputSchema: GetBookOutputSchema,
       annotations: READ_ONLY,
     },
     async (args, ctx) => {

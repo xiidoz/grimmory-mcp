@@ -24,6 +24,22 @@ import {
   ToggleFieldLocksInputSchema,
   UpdateBookMetadataInputSchema,
 } from '../schemas/index.js';
+import {
+  BatchIsbnLookupOutputSchema,
+  BulkEditMetadataOutputSchema,
+  ConsolidateMetadataOutputSchema,
+  DeleteMetadataValuesOutputSchema,
+  GetComicInfoOutputSchema,
+  GetFileMetadataOutputSchema,
+  GetLockFieldsOutputSchema,
+  ListMetadataProvidersOutputSchema,
+  LookupIsbnOutputSchema,
+  ProspectiveMetadataOutputSchema,
+  RecalculateMatchScoresOutputSchema,
+  ToggleAllLocksOutputSchema,
+  ToggleFieldLocksOutputSchema,
+  UpdateBookMetadataOutputSchema,
+} from '../schemas/output.js';
 import { andList, mapWithLimit } from '../utils.js';
 import type {
   Book,
@@ -219,6 +235,7 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
         "List Grimmory's metadata providers, such as Amazon, Google or Open Library, and whether each is on. " +
         'A provider that is off finds nothing; grimmory_prospective_metadata takes providers by name.',
       inputSchema: ListMetadataProvidersInputSchema,
+      outputSchema: ListMetadataProvidersOutputSchema,
       annotations: READ_ONLY,
     },
     async (args, ctx) => {
@@ -236,6 +253,7 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
       description:
         'Look up book metadata by ISBN at the metadata providers configured in Grimmory.',
       inputSchema: LookupIsbnInputSchema,
+      outputSchema: LookupIsbnOutputSchema,
       annotations: READ_ONLY_EXTERNAL,
       permission: 'canManageLibrary',
     },
@@ -261,6 +279,7 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
       description:
         'Look up several ISBNs, one after another (Grimmory takes one per request), at most 10 per call.',
       inputSchema: BatchIsbnLookupInputSchema,
+      outputSchema: BatchIsbnLookupOutputSchema,
       annotations: READ_ONLY_EXTERNAL,
       permission: 'canManageLibrary',
     },
@@ -306,6 +325,7 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
         `${LOCK_NOTE} ${FILE_NOTE} A new cover is also written into the book's EPUB, PDF or audio file, when ` +
         `Grimmory writes into that format. ${PATH_CHECK_NOTE} ${confirmWhenNote(`When ${PATH_RISK}`)} ${RETRY_NOTE}`,
       inputSchema: UpdateBookMetadataInputSchema,
+      outputSchema: UpdateBookMetadataOutputSchema,
       annotations: writeHints({ destructive: true, idempotent: true }),
       permission: 'canEditMetadata',
     },
@@ -424,6 +444,7 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
     {
       description: "Read the metadata embedded in a book's file (for example the EPUB's own title and authors).",
       inputSchema: GetFileMetadataInputSchema,
+      outputSchema: GetFileMetadataOutputSchema,
       annotations: READ_ONLY,
     },
     async (args, ctx) => {
@@ -447,6 +468,7 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
     {
       description: "Read the ComicInfo metadata inside a comic book archive (CBZ, CBR, CB7). Other books have none.",
       inputSchema: GetComicInfoInputSchema,
+      outputSchema: GetComicInfoOutputSchema,
       annotations: READ_ONLY,
     },
     async (args, ctx) => {
@@ -483,6 +505,7 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
         `${LOCK_NOTE} ${FILE_NOTE} ${PATH_CHECK_NOTE} ` +
         `${confirmWhenNote(`With more than ${CONFIRM_ABOVE} books, or when ${PATH_RISK}`)} ${RETRY_NOTE}`,
       inputSchema: BulkEditMetadataInputSchema,
+      outputSchema: BulkEditMetadataOutputSchema,
       annotations: writeHints({ destructive: true, idempotent: true }),
       permission: 'canBulkEditMetadata',
     },
@@ -580,6 +603,7 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
         "fetches metadata from providers or imports a sidecar, and this server's edit tools refuse them. " +
         `Books this account cannot see are refused. ${confirmAboveNote('books')} ${RETRY_NOTE}`,
       inputSchema: ToggleAllLocksInputSchema,
+      outputSchema: ToggleAllLocksOutputSchema,
       annotations: writeHints({ destructive: false, idempotent: true }),
       permission: 'canBulkLockUnlockMetadata',
     },
@@ -622,6 +646,7 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
         'Lock or unlock chosen metadata fields of the given books (at most 50). grimmory_get_lock_fields lists ' +
         `the field names. Books this account cannot see are refused. ${confirmAboveNote('books')} ${RETRY_NOTE}`,
       inputSchema: ToggleFieldLocksInputSchema,
+      outputSchema: ToggleFieldLocksOutputSchema,
       annotations: writeHints({ destructive: false, idempotent: true }),
       permission: 'canEditMetadata',
     },
@@ -666,6 +691,7 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
         'Recalculate the metadata match score of every book in Grimmory (how complete each book\'s metadata is). ' +
         `It walks the whole library and can take a while. ${CONFIRM_NOTE}`,
       inputSchema: RecalcMatchScoresInputSchema,
+      outputSchema: RecalculateMatchScoresOutputSchema,
       annotations: writeHints({ destructive: false, idempotent: true }),
       permission: 'admin',
     },
@@ -698,6 +724,7 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
         'List the metadata lock names that grimmory_toggle_field_locks accepts. A book\'s current locks are ' +
         'the *Locked flags in grimmory_get_book.',
       inputSchema: GetMetadataLockFieldsInputSchema,
+      outputSchema: GetLockFieldsOutputSchema,
       annotations: READ_ONLY,
     },
     (args) => {
@@ -726,6 +753,7 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
         `locked fields too. ${MANAGE_FILE_NOTE} With auto-move on, the answer lists the files of the books this ` +
         `account can see that moved. ${PATH_CHECK_NOTE} ${MANAGED_CHECK_NOTE} ${CONFIRM_NOTE} ${RETRY_NOTE}`,
       inputSchema: ConsolidateMetadataInputSchema,
+      outputSchema: ConsolidateMetadataOutputSchema,
       annotations: writeHints({ destructive: true, idempotent: true }),
       permission: 'canBulkEditMetadata',
     },
@@ -813,6 +841,7 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
         'series number and total of those books. To clear fields of chosen books, use grimmory_bulk_edit_metadata ' +
         `instead. ${MANAGE_FILE_NOTE} ${PATH_CHECK_NOTE} ${MANAGED_CHECK_NOTE} ${CONFIRM_NOTE} ${RETRY_NOTE}`,
       inputSchema: DeleteMetadataValuesInputSchema,
+      outputSchema: DeleteMetadataValuesOutputSchema,
       annotations: writeHints({ destructive: true, idempotent: true }),
       permission: 'canBulkEditMetadata',
     },
@@ -864,6 +893,7 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
         'grimmory_update_book_metadata, its thumbnailUrl ("Cover" in Markdown) as coverUrl; onlyEmpty: true fills ' +
         'only the fields the book lacks.',
       inputSchema: ProspectiveMetadataInputSchema,
+      outputSchema: ProspectiveMetadataOutputSchema,
       annotations: READ_ONLY_EXTERNAL,
       permission: 'canEditMetadata',
     },

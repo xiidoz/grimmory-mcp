@@ -39,6 +39,16 @@ describe("sidecar reads", () => {
     expect(result.text).toContain("has no sidecar file");
   });
 
+  it("grimmory_get_sidecar says so when Grimmory sends no sidecar, in the format asked for", async () => {
+    h.fake.on("GET", "/api/v1/books/1/sidecar", () => empty(200));
+
+    const json = await h.call("grimmory_get_sidecar", { bookId: 1 });
+    const markdown = await h.call("grimmory_get_sidecar", { bookId: 1, response_format: "markdown" });
+
+    expect(json.json()).toEqual({ message: "Book 1 has no sidecar file.", bookId: 1, sidecar: null });
+    expect(markdown.text).toBe("Book 1 has no sidecar file.");
+  });
+
   it("grimmory_get_sidecar_status reads the status object", async () => {
     h.fake.on("GET", "/api/v1/books/1/sidecar/status", { status: "OUTDATED" });
 

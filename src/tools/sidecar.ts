@@ -16,6 +16,14 @@ import {
   GetSidecarStatusInputSchema,
   ImportSidecarInputSchema,
 } from '../schemas/index.js';
+import {
+  BulkExportSidecarOutputSchema,
+  BulkImportSidecarOutputSchema,
+  ExportSidecarOutputSchema,
+  GetSidecarOutputSchema,
+  GetSidecarStatusOutputSchema,
+  ImportSidecarOutputSchema,
+} from '../schemas/output.js';
 import type { AppSettingsSubset, Book, BrowsePage, Library, SidecarMetadata } from '../types.js';
 import { mapWithLimit } from '../utils.js';
 import {
@@ -160,6 +168,7 @@ export function registerSidecarTools(server: ToolServer, client: GrimmoryClient,
     {
       description: "Read a book's sidecar file: the metadata JSON Grimmory keeps next to the book file.",
       inputSchema: GetSidecarContentInputSchema,
+      outputSchema: GetSidecarOutputSchema,
       annotations: READ_ONLY,
     },
     async (args, ctx) => {
@@ -167,7 +176,7 @@ export function registerSidecarTools(server: ToolServer, client: GrimmoryClient,
         signal: ctx.mcpReq.signal,
       });
       if (!result.success) return failure(formatter, result, bookHints(args.bookId));
-      if (result.data == null) return formatter.message(`Book ${args.bookId} has no sidecar file.`, 'json', { bookId: args.bookId, sidecar: null });
+      if (result.data == null) return formatter.message(`Book ${args.bookId} has no sidecar file.`, args.response_format, { bookId: args.bookId, sidecar: null });
       return formatter.formatSidecarContent(result.data as Record<string, unknown>, args.response_format);
     },
   );
@@ -181,6 +190,7 @@ export function registerSidecarTools(server: ToolServer, client: GrimmoryClient,
         "Compare a book's sidecar file with its metadata in Grimmory: IN_SYNC, OUTDATED, MISSING, CONFLICT or " +
         'NOT_APPLICABLE.',
       inputSchema: GetSidecarStatusInputSchema,
+      outputSchema: GetSidecarStatusOutputSchema,
       annotations: READ_ONLY,
     },
     async (args, ctx) => {
@@ -202,6 +212,7 @@ export function registerSidecarTools(server: ToolServer, client: GrimmoryClient,
         'that is there; Grimmory also writes the cover next to it when its settings say so. Refused while sidecar ' +
         `files are turned off in Grimmory. ${RETRY_NOTE}`,
       inputSchema: ExportSidecarInputSchema,
+      outputSchema: ExportSidecarOutputSchema,
       annotations: writeHints({ destructive: true, idempotent: true }),
       permission: 'canEditMetadata',
     },
@@ -221,7 +232,7 @@ export function registerSidecarTools(server: ToolServer, client: GrimmoryClient,
       });
       const state = status.success ? status.data?.status : undefined;
       if (state === 'IN_SYNC') {
-        return formatter.message(`Wrote the sidecar file of book ${args.bookId}.`, 'json', { bookId: args.bookId, status: state });
+        return formatter.message(`Wrote the sidecar file of book ${args.bookId}.`, args.response_format, { bookId: args.bookId, status: state });
       }
       if (state === 'MISSING' || state === 'NOT_APPLICABLE') {
         return formatter.formatError(
@@ -232,7 +243,7 @@ export function registerSidecarTools(server: ToolServer, client: GrimmoryClient,
       return formatter.message(
         `Asked Grimmory to write the sidecar file of book ${args.bookId}` +
           (state ? `; its sidecar status is now ${state}.` : '. Check it with grimmory_get_sidecar_status.'),
-        'json',
+        args.response_format,
         { bookId: args.bookId, ...(state ? { status: state } : {}) },
       );
     },
@@ -250,6 +261,7 @@ export function registerSidecarTools(server: ToolServer, client: GrimmoryClient,
         `on: Grimmory would convert the file and could replace another file. ${PATH_CHECK_NOTE} ` +
         `${confirmWhenNote(`When ${PATH_RISK}`)} ${RETRY_NOTE}`,
       inputSchema: ImportSidecarInputSchema,
+      outputSchema: ImportSidecarOutputSchema,
       annotations: writeHints({ destructive: true, idempotent: true }),
       permission: 'canEditMetadata',
     },
@@ -279,7 +291,7 @@ export function registerSidecarTools(server: ToolServer, client: GrimmoryClient,
       });
       if (!result.success) return failure(formatter, result, bookHints(args.bookId));
       const imported = (extras?: Extras) =>
-        formatter.message(result.data?.message ?? `Imported the sidecar file of book ${args.bookId}.`, 'json', { bookId: args.bookId }, extras);
+        formatter.message(result.data?.message ?? `Imported the sidecar file of book ${args.bookId}.`, args.response_format, { bookId: args.bookId }, extras);
       if (files.autoMove === false) return imported();
       const after = await client.get<Book>(apiPath`books/${args.bookId}`, undefined, { signal: ctx.mcpReq.signal });
       const books = after.success ? [{ ...after.data, id: args.bookId }] : [];
@@ -296,6 +308,7 @@ export function registerSidecarTools(server: ToolServer, client: GrimmoryClient,
         'Write the sidecar file of every book in a library, replacing the files that are there. Refused while ' +
         `sidecar files are turned off in Grimmory. ${CONFIRM_NOTE} ${RETRY_NOTE}`,
       inputSchema: BulkExportSidecarInputSchema,
+      outputSchema: BulkExportSidecarOutputSchema,
       annotations: writeHints({ destructive: true, idempotent: true }),
       permission: 'canEditMetadata',
     },
@@ -324,7 +337,7 @@ export function registerSidecarTools(server: ToolServer, client: GrimmoryClient,
           (count != null ? `; it went through ${count} book(s)` : '') +
           '. Grimmory skips a book whose file is missing or cannot be written and only logs why; check single ' +
           'books with grimmory_get_sidecar_status.',
-        'json',
+        args.response_format,
         { libraryId: args.libraryId, ...(count != null ? { exported: count } : {}) },
       );
     },
@@ -344,6 +357,7 @@ export function registerSidecarTools(server: ToolServer, client: GrimmoryClient,
         `To check, it reads every sidecar file of the library first. ${CONFIRM_NOTE} The preview says when ${PATH_RISK}. ` +
         RETRY_NOTE,
       inputSchema: BulkImportSidecarInputSchema,
+      outputSchema: BulkImportSidecarOutputSchema,
       annotations: writeHints({ destructive: true, idempotent: true }),
       permission: 'canEditMetadata',
     },
@@ -379,7 +393,7 @@ export function registerSidecarTools(server: ToolServer, client: GrimmoryClient,
       const count = result.data?.imported;
       return formatter.message(
         `Imported sidecar files in "${library.name}"${count != null ? `: ${count} book(s)` : ''}.`,
-        'json',
+        args.response_format,
         { libraryId: args.libraryId, ...(count != null ? { imported: count } : {}) },
         unlistedMovesExtras(files.autoMove),
       );

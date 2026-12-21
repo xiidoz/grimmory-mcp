@@ -5,6 +5,7 @@
 import { CONFIRM_ABOVE } from '../constants.js';
 import type { BookFileType } from '../enums.js';
 import { RegenerateCoversInputSchema, SetCoverInputSchema } from '../schemas/index.js';
+import { RegenerateCoversOutputSchema, SetCoverOutputSchema } from '../schemas/output.js';
 import { apiPath, type GrimmoryClient } from '../services/grimmory-client.js';
 import { bookTitle, type ResponseFormatter } from '../services/response-formatter.js';
 import type { AppSettingsSubset, Book, BookFile, FormatWriteSettings, Library } from '../types.js';
@@ -139,6 +140,7 @@ export function registerCoverTools(server: ToolServer, client: GrimmoryClient, f
         'old one cannot be taken from the file again; never into comics. The answer says which file. ' +
         RETRY_NOTE,
       inputSchema: SetCoverInputSchema,
+      outputSchema: SetCoverOutputSchema,
       annotations: writeHints({ destructive: true, idempotent: true, external: true }),
       permission: 'canEditMetadata',
     },
@@ -227,6 +229,7 @@ export function registerCoverTools(server: ToolServer, client: GrimmoryClient, f
         'grimmory_set_cover sets one cover, also from a URL. ' +
         RETRY_NOTE,
       inputSchema: RegenerateCoversInputSchema,
+      outputSchema: RegenerateCoversOutputSchema,
       annotations: writeHints({ destructive: true, idempotent: true }),
       permission: 'canBulkRegenerateCover',
     },

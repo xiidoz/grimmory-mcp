@@ -11,7 +11,11 @@
  */
 
 import { z } from 'zod';
+import { CONFIRM_ARGUMENT } from '../confirmation.js';
 import { READING_DISTRIBUTION_DIMENSIONS } from '../enums.js';
+import { SIGN_IN_METHODS } from '../services/grimmory-client.js';
+import { SESSION_SOURCES } from '../services/session-store.js';
+import { COVER_SOURCES } from './index.js';
 
 // ---------------------------------------------------------------------------
 // Shared shapes
@@ -49,6 +53,22 @@ function list(item: z.ZodType, fields: z.ZodRawShape = {}) {
 /** A sentence, such as a confirmation, with what the tool knows of what it did. */
 function message(details: z.ZodRawShape) {
   return z.strictObject({ message: z.string(), ...details, notes });
+}
+
+/** A write that may answer with a preview first: the preview and its confirm token, or the answer. */
+function withPreview(answer: z.ZodType) {
+  return z.union([
+    z.strictObject({
+      changed: z.literal(false),
+      preview: z.string(),
+      items: z.array(z.string()).optional(),
+      note: z.string().optional(),
+      [CONFIRM_ARGUMENT]: z.string(),
+      expires: z.string(),
+      next: z.string(),
+    }),
+    answer,
+  ]);
 }
 
 /**
@@ -89,6 +109,10 @@ const library = z.looseObject({
 const shelf = z.looseObject({ id: z.number(), name: text, publicShelf: z.boolean().nullish(), bookCount: num });
 
 const note = z.looseObject({ id: z.number(), bookId: num, title: text, content: text, createdAt: text, updatedAt: text });
+
+const author = z.looseObject({ id: z.number(), name: text, description: text, asin: text });
+
+const review = z.looseObject({ id: num, metadataProvider: text, reviewerName: text, title: text, rating: num, date: text, body: text });
 
 const distribution = z.looseObject({
   rows: z.array(z.looseObject({ value: z.union([z.string(), z.number()]).nullish(), books: z.number() })),
@@ -206,3 +230,90 @@ export const UpdateReadStatusOutputSchema = z.looseObject({ bookId: z.number(), 
 export const UpdateRatingOutputSchema = z.looseObject({ bookId: z.number(), personalRating: num });
 
 export const UpdateProgressOutputSchema = message({ bookId: z.number(), progress: z.number() });
+
+// ---------------------------------------------------------------------------
+// Authors
+// ---------------------------------------------------------------------------
+
+/** What became of an author's photo, as its thumbnail before and after shows it. */
+export const AUTHOR_PHOTO_OUTCOMES = ['unknown', 'none', 'added', 'unchanged', 'replaced'] as const;
+
+export const ListAuthorsOutputSchema = list(
+  z.looseObject({ id: z.number(), name: text, asin: text, bookCount: num, hasPhoto: z.boolean().nullish() }),
+);
+
+export const GetAuthorOutputSchema = author;
+
+export const FindAuthorByNameOutputSchema = author;
+
+export const GetBookAuthorsOutputSchema = list(z.string());
+
+export const UpdateAuthorOutputSchema = author;
+
+export const SearchAuthorMetadataOutputSchema = list(z.looseObject({ asin: text, name: text, description: text, imageUrl: text }));
+
+export const MatchAuthorOutputSchema = author;
+
+export const QuickMatchAuthorOutputSchema = author;
+
+export const UnmatchAuthorsOutputSchema = withPreview(message({ authorIds: z.array(z.number()) }));
+
+export const SearchAuthorPhotosOutputSchema = list(z.looseObject({ url: text, width: num, height: num }));
+
+export const SetAuthorPhotoUrlOutputSchema = message({ authorId: z.number(), photo: z.enum(AUTHOR_PHOTO_OUTCOMES) });
+
+export const DeleteAuthorsOutputSchema = withPreview(message({ authorIds: z.array(z.number()) }));
+
+export const AutoMatchAuthorsOutputSchema = withPreview(
+  z.strictObject({
+    matched: z.array(z.strictObject({ id: z.number(), name: text, asin: text })),
+    notMatched: z.array(z.number()),
+    complete: z.boolean(),
+    unreadableEvents: z.number().optional(),
+    note: z.string(),
+  }),
+);
+
+// ---------------------------------------------------------------------------
+// Reviews and covers
+// ---------------------------------------------------------------------------
+
+export const ListReviewsOutputSchema = list(review);
+
+export const RefreshReviewsOutputSchema = list(review);
+
+export const DeleteReviewOutputSchema = message({ reviewId: z.number() });
+
+export const DeleteAllBookReviewsOutputSchema = message({ bookId: z.number() });
+
+export const SetCoverOutputSchema = message({
+  bookId: z.number(),
+  cover: z.enum(['book', 'audiobook']),
+  source: z.enum(COVER_SOURCES),
+});
+
+export const RegenerateCoversOutputSchema = withPreview(
+  message({ bookIds: z.array(z.number()), missing: z.array(z.number()).optional() }),
+);
+
+// ---------------------------------------------------------------------------
+// Sign-in
+// ---------------------------------------------------------------------------
+
+export const GetSignInStatusOutputSchema = z.strictObject({
+  url: z.string().optional(),
+  problem: z.string().optional(),
+  method: z.enum(SIGN_IN_METHODS).optional(),
+  session: z.strictObject({ file: z.string(), source: z.enum(SESSION_SOURCES) }).optional(),
+  username: z.string().optional(),
+  signedInAs: z.string().optional(),
+  accessTokenExpires: z.string().optional(),
+  sessionExpires: z.string().optional(),
+  last: z
+    .strictObject({ what: z.enum(['sign-in', 'refresh']), at: z.string(), ok: z.boolean(), error: z.string().optional() })
+    .optional(),
+  retryAfter: z.string().optional(),
+  proxyHeaders: z.array(z.string()),
+  account: z.strictObject({ permissions: z.array(z.string()), libraries: z.array(z.string()) }).optional(),
+  notes,
+});

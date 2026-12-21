@@ -6,6 +6,7 @@ import type { GrimmoryClient, SignInMethod, SignInStatus } from '../services/gri
 import type { SessionSource } from '../services/session-store.js';
 import type { ResponseFormatter } from '../services/response-formatter.js';
 import { GetSignInStatusInputSchema } from '../schemas/index.js';
+import { GetSignInStatusOutputSchema } from '../schemas/output.js';
 import { PERMISSION_LABELS } from '../permissions.js';
 import { READ_ONLY, type ToolServer } from './common.js';
 
@@ -96,6 +97,7 @@ export function registerSignInTools(server: ToolServer, client: GrimmoryClient, 
         'other tools report a sign-in or settings problem, or a tool seems to be missing. Needs no Grimmory ' +
         'permission, and never shows a password or token.',
       inputSchema: GetSignInStatusInputSchema,
+      outputSchema: GetSignInStatusOutputSchema,
       annotations: READ_ONLY,
     },
     async (args, ctx) => {

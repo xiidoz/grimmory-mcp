@@ -17,6 +17,7 @@ import {
   MAX_IDS_READ,
   MAX_IDS_WRITE,
   MAX_ITEMS_LOOP,
+  MAX_LIBRARY_MOVES,
   MAX_PAGE_SIZE,
 } from '../constants.js';
 import {
@@ -1057,18 +1058,33 @@ export const FindPathCollisionsInputSchema = z
 export const MoveFilesInputSchema = z
   .object({
     response_format: ResponseFormatSchema,
-    bookIds: idArraySchema('bookIds', MAX_IDS_WRITE).describe(`IDs of the books, at most ${MAX_IDS_WRITE}`),
+    bookIds: idArraySchema('bookIds', MAX_IDS_WRITE)
+      .optional()
+      .describe(`IDs of the books, at most ${MAX_IDS_WRITE}; give this or libraryId`),
+    libraryId: idSchema('libraryId')
+      .optional()
+      .describe(
+        `ID of a library, for every book of it whose files are not where its naming pattern puts them, at most ${MAX_LIBRARY_MOVES} a call; give this or bookIds`,
+      ),
     targetLibraryId: idSchema('targetLibraryId')
       .optional()
-      .describe('ID of the library to move the books into; leave it out to keep each book in its library'),
+      .describe('With bookIds: ID of the library to move the books into; leave it out to keep each book in its library'),
     targetFolderId: idSchema('targetFolderId')
       .optional()
       .describe(
-        "ID of the library folder to move the books into, as grimmory_get_library lists them; leave it out to keep each book in its folder, or, for a book that moves into another library, to take that library's first folder",
+        "With bookIds: ID of the library folder to move the books into, as grimmory_get_library lists them; leave it out to keep each book in its folder, or, for a book that moves into another library, to take that library's first folder",
       ),
     confirm: confirmField,
   })
-  .strict();
+  .strict()
+  .refine((args) => (args.bookIds === undefined) !== (args.libraryId === undefined), {
+    error: 'Give bookIds or libraryId: exactly one of them',
+    path: ['bookIds'],
+  })
+  .refine((args) => args.libraryId === undefined || (args.targetLibraryId === undefined && args.targetFolderId === undefined), {
+    error: 'targetLibraryId and targetFolderId go with bookIds only: a whole library is organized within its own folders',
+    path: ['targetLibraryId'],
+  });
 
 // ---------------------------------------------------------------------------
 // Sidecar files

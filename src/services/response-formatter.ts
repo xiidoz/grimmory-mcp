@@ -85,12 +85,22 @@ export interface FilePreview {
   sharedPaths: { path: string; bookIds: number[] }[];
 }
 
-/** What grimmory_move_files did, as it read the books again afterwards. */
+/** A book that grimmory_move_files left out of a whole library, because where its files would go cannot be told. */
+export interface LeftOutBook {
+  bookId: number;
+  title: string;
+  reason: string;
+}
+
+/** What grimmory_move_files did, as it read the books again afterwards. Its lists hold at most MOVE_LIST_LIMIT books. */
 export interface FileMoveReport {
   /** The books whose files moved; `from` and `to` name the library, or library folder, when the book changed it. */
   moved: Array<{ bookId: number; title: string; from?: string; to?: string; files: Array<{ from: string; to: string }> }>;
+  /** How many books moved, also those the list leaves out. */
+  movedCount: number;
   /** Books Grimmory was asked to move, and left as they were. */
   notMoved: Array<{ bookId: number; title: string }>;
+  notMovedCount: number;
   /** Books asked to move that could not be read again. */
   unread: number[];
   /** Books that were not sent, after a request failed. */
@@ -99,6 +109,17 @@ export interface FileMoveReport {
   sharedPaths: Array<{ path: string; bookIds: number[] }>;
   /** Why the tool sent no further requests. */
   stopped?: string;
+  /** For a whole library: the books left out, because where their files would go cannot be told. */
+  leftOut?: LeftOutBook[];
+  leftOutCount?: number;
+  /** For a whole library: the books whose files still need moving after this call. */
+  remaining?: number;
+}
+
+/** "book 4 "Emma" (why), book 5 "Persuasion" (why)" and how many more, for books left out of a whole library. */
+export function leftOutText(books: readonly LeftOutBook[], total: number): string {
+  const named = andList(books.map((book) => `book ${book.bookId} "${book.title}" (${book.reason.replace(/\.$/, '')})`));
+  return total > books.length ? `${named}, and ${total - books.length} more` : named;
 }
 
 /** What grimmory_find_path_collisions found, with the libraries it went through. */
@@ -231,6 +252,10 @@ function someBooks(ids: readonly number[]): string {
 
 function books(n: number): string {
   return `${n} book${n === 1 ? '' : 's'}`;
+}
+
+function moreBooks(n: number): string {
+  return `${n} more book${n === 1 ? '' : 's'}`;
 }
 
 function relations(link: { rel: string | string[] }): string[] {
@@ -931,19 +956,22 @@ export class ResponseFormatter {
   }
 
   formatFileMoves(report: FileMoveReport, format: ResponseFormat): FormattedResponse {
-    const data = { changed: report.moved.length > 0, ...report };
+    const data = { changed: report.movedCount > 0, ...report };
     const markdown = () => {
-      const out = [report.moved.length > 0 ? `# Moved the files of ${books(report.moved.length)}` : '# No file moved'];
+      const out = [report.movedCount > 0 ? `# Moved the files of ${books(report.movedCount)}` : '# No file moved'];
       for (const book of report.moved) {
         const name = `book ${book.bookId} "${book.title}"${book.from && book.to ? `, from ${book.from} to ${book.to}` : ''}`;
         if (book.files.length === 0) out.push(`- ${name}: it has no files`);
         else out.push(...book.files.map((file) => `- ${name}: \`${file.from}\` → \`${file.to}\``));
       }
-      if (report.notMoved.length > 0) {
+      if (report.movedCount > report.moved.length) out.push(`- and the files of ${moreBooks(report.movedCount - report.moved.length)}`);
+      if (report.notMovedCount > 0) {
+        const named = andList(report.notMoved.map((book) => `book ${book.bookId} "${book.title}"`));
+        const more = report.notMovedCount - report.notMoved.length;
         out.push(
           '',
-          `Grimmory did not move ${andList(report.notMoved.map((book) => `book ${book.bookId} "${book.title}"`))}. Its log says ` +
-            'why, for example a file that was missing, or a move that failed and was undone.',
+          `Grimmory did not move ${named}${more > 0 ? `, and ${moreBooks(more)}` : ''}. Its log says why, for example a ` +
+            'file that was missing, or a move that failed and was undone.',
         );
       }
       if (report.unread.length > 0) {
@@ -961,9 +989,19 @@ export class ResponseFormatter {
             'one with another. Restore the lost file from a backup, and give the books metadata that leads to different paths.',
         );
       }
+      if (report.leftOut?.length) {
+        out.push(
+          '',
+          `Left out, because where their files would go cannot be told: ${leftOutText(report.leftOut, report.leftOutCount ?? report.leftOut.length)}. ` +
+            'They can still be moved by ID, after a preview.',
+        );
+      }
+      if (report.remaining) {
+        out.push('', `The files of ${books(report.remaining)} of the library still need moving: make the same call again for them.`);
+      }
       return out.join('\n');
     };
-    return this.format(data, format, { markdown, isError: report.moved.length === 0 && report.stopped !== undefined });
+    return this.format(data, format, { markdown, isError: report.movedCount === 0 && report.stopped !== undefined });
   }
 
   formatPathCollisions(report: PathCollisionReport, format: ResponseFormat): FormattedResponse {

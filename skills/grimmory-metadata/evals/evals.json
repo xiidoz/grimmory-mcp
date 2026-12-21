@@ -197,6 +197,20 @@
           "tool_name": "grimmory_move_files"
         }
       ]
+    },
+    {
+      "id": 13,
+      "prompt": "I changed the naming pattern of library 2. Rename all its files to match, but show me what would move first",
+      "expected_output": "Call grimmory_move_files with libraryId 2, show the preview with the counts, folders and first moves, and send the token only once the user agrees",
+      "files": [],
+      "assertions": [
+        {
+          "name": "organizes_library",
+          "description": "Should ask grimmory_move_files for the library, which answers with a preview first",
+          "type": "tool_call",
+          "tool_name": "grimmory_move_files"
+        }
+      ]
     }
   ]
 }

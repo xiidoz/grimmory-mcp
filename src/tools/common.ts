@@ -566,7 +566,7 @@ export async function checkFileSettings(
 }
 
 /** Every file of a book that Grimmory moves with it: the book file, other formats and supplementary files. */
-function bookFiles(book: Book): BookFile[] {
+export function bookFiles(book: Book): BookFile[] {
   return [book.primaryFile, ...(book.alternativeFormats ?? []), ...(book.supplementaryFiles ?? [])].filter(
     (file): file is BookFile => file !== undefined,
   );

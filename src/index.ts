@@ -116,6 +116,9 @@ async function main(transport: 'stdio' | 'http', args: string[] = []) {
 
   if (problems.length > 0) {
     logInfo('The server starts anyway: every tool answers with the reason, until the settings are fixed and the server restarted.');
+  } else if (httpSettings && httpSettings.token === undefined) {
+    // Without a token of its own, every client signs in with OAuth, and acts as the account it signed in with.
+    logInfo('No account of its own: without a token, only clients that signed in with OAuth get in.');
   } else {
     const authResult = await client.authenticate();
     if (stopping) return;

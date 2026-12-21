@@ -49,6 +49,10 @@ export const MAX_IDS_EXTERNAL_WRITE = 25;
 export const MAX_IDS_BACKGROUND = 500;
 /** Books whose files one request asks Grimmory to move: it moves them one after another before it answers */
 export const MOVE_BATCH_SIZE = 10;
+/** Books of a library whose files one call of grimmory_move_files moves; the next call takes the rest */
+export const MAX_LIBRARY_MOVES = 500;
+/** Moves, folders and books that a preview or report of grimmory_move_files lists one by one; it counts the rest */
+export const MOVE_LIST_LIMIT = 50;
 /** Loops the MCP server runs itself, one request per item */
 export const MAX_ITEMS_LOOP = 10;
 /** Facets of one book search */

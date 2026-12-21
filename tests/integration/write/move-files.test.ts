@@ -3,9 +3,10 @@
 // ============================================================================
 //
 // The test gives the libraries plain naming patterns, moves one book of the test set to the pattern of its library,
-// into the other library and back, and asks for a move onto another book's file, which the tool must refuse. Only the
-// admin has both permissions the tool needs among the seed's accounts. Afterwards the book is where the seed put it,
-// and the libraries have their patterns back.
+// into the other library and back, asks for a move onto another book's file, which the tool must refuse, and organizes
+// the whole library Workbench into folders by author and back. Only the admin has both permissions the tool needs
+// among the seed's accounts. Afterwards the books are where the seed put them, and the libraries have their patterns
+// back.
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { libraryPath } from "../../../src/naming-pattern.js";
@@ -17,6 +18,14 @@ import { accounts, asAdmin, bookId, readSeed } from "../helpers.js";
 const RAVEN = "Reading/The Raven.epub";
 // The same comic lies at the top of both libraries' folders.
 const NEMO = "Reading/Little Nemo in Slumberland 001.cbz";
+/** The books of Workbench, each at the top of its folder, with the author the pattern puts first. */
+const WORKBENCH = {
+  "Workbench/Northanger Abbey.epub": "Jane Austen",
+  "Workbench/Little Nemo in Slumberland 001.cbz": "Winsor McCay",
+  "Workbench/Little Nemo in Slumberland 001.cb7": "Winsor McCay",
+  "Workbench/Little Nemo in Slumberland 001.cbr": "Winsor McCay",
+  "Workbench/The Tell-Tale Heart.mp3": "Edgar Allan Poe",
+};
 
 const as = accounts();
 const { Reading, Workbench } = readSeed().libraries;
@@ -47,6 +56,7 @@ afterAll(async () => {
     for (const [library, pattern] of originalPatterns) await setPattern(library, pattern);
     expect(await place(RAVEN)).toEqual(seeded(RAVEN));
     expect(await place(NEMO)).toEqual(seeded(NEMO));
+    for (const file of Object.keys(WORKBENCH)) expect(await place(file)).toEqual(seeded(file));
   } finally {
     await as.close();
   }
@@ -108,5 +118,38 @@ describe("grimmory_move_files", () => {
       `- book ${bookId(NEMO)}: \`Little Nemo in Slumberland 001.cbz\` → \`Little Nemo in Slumberland 001.cbz\`, onto the file of book ${bookId("Workbench/Little Nemo in Slumberland 001.cbz")}`,
     );
     expect(await place(NEMO)).toEqual(seeded(NEMO));
+  });
+});
+
+describe("grimmory_move_files for a whole library", () => {
+  it("organizes a library after its naming pattern changed, and back, after a preview that moves nothing", async () => {
+    const files = Object.keys(WORKBENCH) as (keyof typeof WORKBENCH)[];
+    await setPattern(Workbench.id, "{authors}/{currentFilename}");
+
+    const preview = await as.call("admin", "grimmory_move_files", { libraryId: Workbench.id });
+    expect(preview.isError, preview.text).toBe(false);
+    const { preview: change, items, note } = preview.json<Preview & { preview: string }>();
+    expect(change).toBe(`This would move ${files.length} files of ${files.length} books in library "Workbench" to its naming pattern.`);
+    expect(items).toContain(
+      `book ${bookId("Workbench/Northanger Abbey.epub")} "Northanger Abbey": \`Northanger Abbey.epub\` → \`Jane Austen/Northanger Abbey.epub\``,
+    );
+    expect(note).toContain("Into these folders: `Edgar Allan Poe` (1 file), `Jane Austen` (1 file), `Winsor McCay` (3 files).");
+    for (const file of files) expect(await place(file)).toEqual(seeded(file));
+
+    const moved = await as.confirmed("admin", "grimmory_move_files", { libraryId: Workbench.id });
+    expect(moved.isError, moved.text).toBe(false);
+    expect(moved.json<FileMoveReport>()).toMatchObject({ movedCount: files.length, notMovedCount: 0, leftOutCount: 0, remaining: 0 });
+    for (const file of files) {
+      const { path } = seeded(file);
+      expect(await place(file)).toEqual({ ...seeded(file), path: `${WORKBENCH[file]}/${path}` });
+    }
+
+    await setPattern(Workbench.id, "{currentFilename}");
+    const back = await as.confirmed("admin", "grimmory_move_files", { libraryId: Workbench.id });
+    expect(back.isError, back.text).toBe(false);
+    for (const file of files) expect(await place(file)).toEqual(seeded(file));
+
+    const again = await as.call("admin", "grimmory_move_files", { libraryId: Workbench.id });
+    expect(again.text).toBe('Nothing to move: every file of library "Workbench" is already where its naming pattern puts it.');
   });
 });

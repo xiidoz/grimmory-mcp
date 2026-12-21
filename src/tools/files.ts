@@ -2,13 +2,16 @@
 // Grimmory MCP Server — File Tools
 // ============================================================================
 
-import { MOVE_BATCH_SIZE } from '../constants.js';
+import { MAX_LIBRARY_MOVES, MOVE_BATCH_SIZE, MOVE_LIST_LIMIT } from '../constants.js';
 import type { ApiResponse, GrimmoryClient } from '../services/grimmory-client.js';
 import {
   bookTitle,
+  leftOutText,
   PATTERN_SOURCES,
   type FileMoveReport,
   type FilePreview,
+  type FormattedResponse,
+  type LeftOutBook,
   type ResponseFormatter,
 } from '../services/response-formatter.js';
 import { FindPathCollisionsInputSchema, MoveFilesInputSchema, PreviewFileMovesInputSchema } from '../schemas/index.js';
@@ -17,6 +20,7 @@ import type { AppSettingsSubset, Book, Library } from '../types.js';
 import { andList } from '../utils.js';
 import {
   asArray,
+  bookFiles,
   CONFIRM_NOTE,
   confirmation,
   count,
@@ -102,6 +106,209 @@ function moveRefusal(formatter: ResponseFormatter, result: Extract<ApiResponse<u
   return undefined;
 }
 
+/** Grimmory's full book list: as its web app reads it, and unlike the paged one, it holds every file of each book. */
+function readFullList(client: GrimmoryClient, signal: AbortSignal) {
+  return client.get<Book[]>('books', { stripForListView: false }, { signal, timeoutMs: client.config.longTimeoutMs });
+}
+
+/** What the planning of grimmory_move_files works with. */
+interface MoveContext {
+  client: GrimmoryClient;
+  formatter: ResponseFormatter;
+  signal: AbortSignal;
+  progress: Progress;
+  libraries: KnownLibrary[];
+  uploadPattern: string | null | undefined;
+}
+
+/** The books a call of grimmory_move_files would move, and those it leaves. */
+interface MoveScope {
+  /** The books Grimmory would change something for. */
+  planned: PlannedMove[];
+  /** Chosen books already where the pattern puts them. */
+  inPlace: PlannedMove[];
+  /** Books of a whole library whose new paths cannot be told. */
+  leftOut: LeftOutBook[];
+  /** Books of a whole library that need moving beyond this call. */
+  remaining: number;
+  /** The library, for a whole library. */
+  library?: KnownLibrary;
+  /** The library chosen books move into. */
+  target?: KnownLibrary;
+  /** Grimmory's full book list, read for a whole library. */
+  listed?: Book[];
+}
+
+const refuseMove = (formatter: ResponseFormatter, reason: string) => ({ refusal: formatter.formatError(`${reason} Nothing was moved.`) });
+
+/** Where the files of a book would go in this library folder. */
+function planMove(
+  book: Book & { id: number },
+  from: KnownLibrary,
+  fromFolder: Folder | undefined,
+  library: KnownLibrary,
+  folder: Folder,
+  uploadPattern: string | null | undefined,
+): PlannedMove {
+  const elsewhere = folder.id !== fromFolder?.id;
+  const { pattern, source } = effectivePattern(library.fileNamingPattern, uploadPattern);
+  return {
+    book,
+    title: bookTitle(book),
+    from,
+    fromFolder,
+    library,
+    folder,
+    elsewhere,
+    pattern,
+    patternSource: source,
+    plan: bookFiles(book).length > 0 ? planBookMoves(book, changedMetadata(book.metadata), pattern, { elsewhere }) : undefined,
+  };
+}
+
+/** The folder of its library that a book is in; Grimmory names it, and a library with one folder has no other. */
+function folderOfBook(library: KnownLibrary, book: Book): Folder | undefined {
+  return folderOf(library, book.libraryPath?.id ?? (library.paths?.length === 1 ? library.paths[0]!.id : undefined));
+}
+
+/** The chosen books of grimmory_move_files, each in its own folder, or in the target library or folder. */
+async function planBooks(
+  context: MoveContext,
+  bookIds: readonly number[],
+  targetLibraryId: number | undefined,
+  targetFolderId: number | undefined,
+): Promise<MoveScope | { refusal: FormattedResponse }> {
+  const { client, formatter, signal, progress, libraries } = context;
+  let target: { library: KnownLibrary; folder?: Folder } | undefined;
+  if (targetFolderId !== undefined) {
+    const library = libraries.find((candidate) => folderOf(candidate, targetFolderId) !== undefined);
+    if (!library) {
+      return refuseMove(
+        formatter,
+        `Folder ${targetFolderId} is not a folder of a library this account can see; grimmory_get_library lists the folders of a library.`,
+      );
+    }
+    if (targetLibraryId !== undefined && targetLibraryId !== library.id) {
+      return refuseMove(formatter, `Folder ${targetFolderId} belongs to library ${library.id} (${place(library, undefined)}), not to library ${targetLibraryId}.`);
+    }
+    target = { library, folder: folderOf(library, targetFolderId) };
+  } else if (targetLibraryId !== undefined) {
+    const library = libraries.find((candidate) => candidate.id === targetLibraryId);
+    if (!library) return refuseMove(formatter, `Library ${targetLibraryId} was not found, or this account cannot see it.`);
+    target = { library };
+  }
+
+  const { books, missing, failed } = await readBooks(client, bookIds, signal, progress);
+  if (failed) return { refusal: failure(formatter, failed) };
+  if (missing.length > 0) {
+    return refuseMove(
+      formatter,
+      missing.length === 1
+        ? `Book ${missing[0]} was not found, or is not in a library assigned to this account.`
+        : `Books ${andList(missing)} were not found, or are not in a library assigned to this account.`,
+    );
+  }
+
+  const all: PlannedMove[] = [];
+  for (const book of books as (Book & { id: number })[]) {
+    const from = libraries.find((library) => library.id === book.libraryId);
+    if (!from) return refuseMove(formatter, `The library of book ${book.id} could not be read.`);
+    const fromFolder = folderOfBook(from, book);
+    const library = target?.library ?? from;
+    // Without a folder, Grimmory takes the library's first one, also for a book in another of its folders: a book
+    // that stays in its library is given its own.
+    const folder = target?.folder ?? (library.id === from.id ? fromFolder : folderOf(library, library.paths?.[0]?.id));
+    if (!folder) {
+      return refuseMove(
+        formatter,
+        library.id === from.id
+          ? `Grimmory does not say which folder of library ${library.id} book ${book.id} is in; give targetFolderId.`
+          : `Library ${library.id} (${place(library, undefined)}) has no folder.`,
+      );
+    }
+    all.push(planMove(book, from, fromFolder, library, folder, context.uploadPattern));
+  }
+  return {
+    planned: all.filter(changes),
+    inPlace: all.filter((move) => !changes(move)),
+    leftOut: [],
+    remaining: 0,
+    ...(target ? { target: target.library } : {}),
+  };
+}
+
+/** The books of a library whose files are not where its naming pattern puts them, each in its own folder. */
+async function planLibrary(context: MoveContext, libraryId: number): Promise<MoveScope | { refusal: FormattedResponse }> {
+  const { client, formatter, signal, progress, libraries } = context;
+  const library = libraries.find((candidate) => candidate.id === libraryId);
+  if (!library) return refuseMove(formatter, `Library ${libraryId} was not found, or this account cannot see it.`);
+  const list = await readFullList(client, signal);
+  if (!list.success) return { refusal: failure(formatter, list) };
+  progress.step('Read the book list');
+
+  const listed = asArray(list.data);
+  const due: PlannedMove[] = [];
+  const leftOut: LeftOutBook[] = [];
+  const books = listed
+    .filter((book): book is Book & { id: number } => book.id !== undefined && book.libraryId === library.id)
+    .sort((a, b) => a.id - b.id);
+  for (const book of books) {
+    // A book without files has nothing to move within its library.
+    if (bookFiles(book).length === 0) continue;
+    const folder = folderOfBook(library, book);
+    if (!folder) {
+      leftOut.push({ bookId: book.id, title: bookTitle(book), reason: 'Grimmory does not say which folder of the library it is in' });
+      continue;
+    }
+    const move = planMove(book, library, folder, library, folder, context.uploadPattern);
+    if (move.plan && !move.plan.ok) leftOut.push({ bookId: book.id, title: move.title, reason: move.plan.reason });
+    else if (changes(move)) due.push(move);
+  }
+  return {
+    planned: due.slice(0, MAX_LIBRARY_MOVES),
+    inPlace: [],
+    leftOut,
+    remaining: Math.max(0, due.length - MAX_LIBRARY_MOVES),
+    library,
+    listed,
+  };
+}
+
+/** The folders inside the library folder that files would move into, with how many files each. */
+function foldersNote(planned: readonly PlannedMove[]): string | undefined {
+  const folders = new Map<string, number>();
+  for (const move of planned) {
+    if (!move.plan?.ok) continue;
+    for (const file of move.plan.files) {
+      if (file.from === file.to) continue;
+      const folder = file.to.slice(0, Math.max(0, file.to.lastIndexOf('/')));
+      folders.set(folder, (folders.get(folder) ?? 0) + 1);
+    }
+  }
+  if (folders.size === 0) return undefined;
+  const shown = [...folders]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .slice(0, MOVE_LIST_LIMIT)
+    .map(([folder, files]) => `${folder ? `\`${folder}\`` : 'the top of the library folder'} (${count(files, 'file')})`);
+  const more = folders.size - shown.length;
+  return `Into these folders: ${shown.join(', ')}${more > 0 ? `, and ${count(more, 'more folder')}` : ''}.`;
+}
+
+/** The sent books as Grimmory has them now: from the full book list for a whole library, else one by one. */
+async function readAgain(context: MoveContext, sent: readonly number[], fromList: boolean): Promise<Map<number, Book>> {
+  const { client, signal, progress } = context;
+  if (sent.length === 0) return new Map();
+  if (!fromList) {
+    const reread = await readBooks(client, sent, signal, progress);
+    return new Map(reread.books.map((book) => [book.id!, book]));
+  }
+  const list = await readFullList(client, signal);
+  progress.step('Read the book list again');
+  if (!list.success) return new Map();
+  const wanted = new Set(sent);
+  return new Map(asArray(list.data).flatMap((book) => (book.id !== undefined && wanted.has(book.id) ? [[book.id, book] as const] : [])));
+}
+
 /**
  * Register the tools about book files on the MCP server.
  */
@@ -176,14 +383,17 @@ export function registerFileTools(server: ToolServer, client: GrimmoryClient, fo
     {
       title: 'Move files',
       description:
-        "Move the files of up to 50 books to their library's naming pattern now, as Grimmory's Organize Files " +
-        "does, or into another library or library folder under that library's pattern. Grimmory moves them " +
-        'whether "Auto-Move Files on Metadata Update" is on or off, takes each book\'s other files and sidecar ' +
-        'files along, and deletes folders left empty; a book without files only changes library. A book moved ' +
-        "into another library follows that library's settings from then on. Grimmory replaces a file already at " +
-        'a new path, so this tool first works out where every file would go, and refuses a move onto the file of ' +
-        'another book in the target folder, or onto the new path of another book of the call. ' +
-        `${CONFIRM_NOTE} Afterwards it reads the books again and lists the files that moved, and the books ` +
+        "Move the files of up to 50 books, or of every book of a library whose files are not where its naming " +
+        `pattern puts them (at most ${MAX_LIBRARY_MOVES} a call; the same call again takes the rest), to their ` +
+        "library's naming pattern now, as Grimmory's Organize Files does. Chosen books can instead move into another " +
+        "library or library folder, under that library's pattern. Grimmory moves the files whether \"Auto-Move Files " +
+        "on Metadata Update\" is on or off, takes each book's other files and sidecar files along, and deletes " +
+        'folders left empty; a book without files only changes library. A book moved into another library follows ' +
+        "that library's settings from then on. Grimmory replaces a file already at a new path, so this tool first " +
+        'works out where every file would go, and refuses a move onto the file of another book in the target folder, ' +
+        'or onto the new path of another book of the call. For a whole library it reads Grimmory\'s full book list in ' +
+        'one request, and leaves out books whose new paths cannot be told, such as books kept as a folder, naming ' +
+        `them. ${CONFIRM_NOTE} Afterwards it reads the books again and lists the files that moved, and the books ` +
         'Grimmory did not move. grimmory_preview_file_moves shows where files go after a metadata change. ' +
         RETRY_NOTE,
       inputSchema: MoveFilesInputSchema,
@@ -195,128 +405,89 @@ export function registerFileTools(server: ToolServer, client: GrimmoryClient, fo
       const signal = ctx.mcpReq.signal;
       const confirm = confirmation(formatter, 'grimmory_move_files', args);
       if (confirm.refusal) return confirm.refusal;
-      const refuse = (reason: string) => formatter.formatError(`${reason} Nothing was moved.`);
 
-      const progress = new Progress(ctx, args.bookIds.length + 2);
+      const progress = new Progress(ctx, args.bookIds ? args.bookIds.length + 2 : 3);
       // The settings response holds secrets for admins: only the default naming pattern is read.
       const settings = await client.get<AppSettingsSubset>('settings', undefined, { signal });
       if (!settings.success) return failure(formatter, settings);
       const listed = await client.get<Library[]>('libraries', undefined, { signal });
       if (!listed.success) return failure(formatter, listed);
-      const libraries = asArray(listed.data).filter((library): library is KnownLibrary => library.id !== undefined);
       progress.step('Read the libraries and their naming patterns');
+      const context: MoveContext = {
+        client,
+        formatter,
+        signal,
+        progress,
+        libraries: asArray(listed.data).filter((library): library is KnownLibrary => library.id !== undefined),
+        uploadPattern: settings.data?.uploadPattern,
+      };
 
-      let target: { library: KnownLibrary; folder?: Folder } | undefined;
-      if (args.targetFolderId !== undefined) {
-        const library = libraries.find((candidate) => folderOf(candidate, args.targetFolderId) !== undefined);
-        if (!library) {
-          return refuse(
-            `Folder ${args.targetFolderId} is not a folder of a library this account can see; grimmory_get_library lists the folders of a library.`,
-          );
-        }
-        if (args.targetLibraryId !== undefined && args.targetLibraryId !== library.id) {
-          return refuse(`Folder ${args.targetFolderId} belongs to library ${library.id} (${place(library, undefined)}), not to library ${args.targetLibraryId}.`);
-        }
-        target = { library, folder: folderOf(library, args.targetFolderId) };
-      } else if (args.targetLibraryId !== undefined) {
-        const library = libraries.find((candidate) => candidate.id === args.targetLibraryId);
-        if (!library) return refuse(`Library ${args.targetLibraryId} was not found, or this account cannot see it.`);
-        target = { library };
-      }
-
-      const { books, missing, failed } = await readBooks(client, args.bookIds, signal, progress);
-      if (failed) return failure(formatter, failed);
-      if (missing.length > 0) {
-        return refuse(
-          missing.length === 1
-            ? `Book ${missing[0]} was not found, or is not in a library assigned to this account.`
-            : `Books ${andList(missing)} were not found, or are not in a library assigned to this account.`,
-        );
-      }
-
-      const uploadPattern = settings.data?.uploadPattern;
-      const planned: PlannedMove[] = [];
-      for (const book of books as (Book & { id: number })[]) {
-        const from = libraries.find((library) => library.id === book.libraryId);
-        if (!from) return refuse(`The library of book ${book.id} could not be read.`);
-        const fromFolder = folderOf(from, book.libraryPath?.id ?? (from.paths?.length === 1 ? from.paths[0]!.id : undefined));
-        const library = target?.library ?? from;
-        // Without a folder, Grimmory takes the library's first one, also for a book in another of its folders: a book
-        // that stays in its library is given its own.
-        const folder = target?.folder ?? (library.id === from.id ? fromFolder : folderOf(library, library.paths?.[0]?.id));
-        if (!folder) {
-          return refuse(
-            library.id === from.id
-              ? `Grimmory does not say which folder of library ${library.id} book ${book.id} is in; give targetFolderId.`
-              : `Library ${library.id} (${place(library, undefined)}) has no folder.`,
-          );
-        }
-        const elsewhere = folder.id !== fromFolder?.id;
-        const { pattern, source } = effectivePattern(library.fileNamingPattern, uploadPattern);
-        const hasFiles = [book.primaryFile, ...(book.alternativeFormats ?? []), ...(book.supplementaryFiles ?? [])].some(Boolean);
-        planned.push({
-          book,
-          title: bookTitle(book),
-          from,
-          fromFolder,
-          library,
-          folder,
-          elsewhere,
-          pattern,
-          patternSource: source,
-          plan: hasFiles ? planBookMoves(book, changedMetadata(book.metadata), pattern, { elsewhere }) : undefined,
-        });
-      }
-
-      const moving = planned.filter(changes);
-      const inPlace = planned.filter((move) => !changes(move));
-      if (moving.length === 0) {
-        return formatter.text(
-          `Nothing to move: every file of ${books.length === 1 ? 'this book' : `these ${books.length} books`} is already where the naming pattern puts it.`,
-        );
+      const scope =
+        args.libraryId !== undefined
+          ? await planLibrary(context, args.libraryId)
+          : await planBooks(context, args.bookIds ?? [], args.targetLibraryId, args.targetFolderId);
+      if ('refusal' in scope) return scope.refusal;
+      const { planned, library } = scope;
+      const leftOut =
+        scope.leftOut.length > 0
+          ? 'Left out, because where their files would go cannot be told: ' +
+            `${leftOutText(scope.leftOut.slice(0, MOVE_LIST_LIMIT), scope.leftOut.length)}. They can still be moved by ID, after a preview.`
+          : undefined;
+      if (planned.length === 0) {
+        const where = library
+          ? `every file of library ${place(library, undefined)} is already where its naming pattern puts it`
+          : `every file of ${scope.inPlace.length === 1 ? 'this book' : `these ${scope.inPlace.length} books`} is already where the naming pattern puts it`;
+        return formatter.text([`Nothing to move: ${where}.`, leftOut].filter(Boolean).join('\n\n'));
       }
 
       const check = await checkPaths(
         client,
         signal,
-        moving
+        planned
           .filter((move) => move.plan !== undefined)
           .map((move) => ({
             book: move.book,
             metadata: changedMetadata(move.book.metadata),
             ...(move.elsewhere ? { target: { libraryId: move.library.id, root: folderRoot(move.folder.path) } } : {}),
           })),
-        uploadPattern,
+        context.uploadPattern,
         progress,
+        scope.listed,
       );
       const refusal = pathRefusal(formatter, check, 'move');
       if (refusal) return refusal;
 
       if (!confirm.confirmed) {
-        const patterns = [...new Map(moving.map((move) => [move.library.id, move])).values()].map(
+        const lines = planned.flatMap(previewLines);
+        const patterns = [...new Map(planned.map((move) => [move.library.id, move])).values()].map(
           (move) => `Naming pattern of ${place(move.library, undefined)}: \`${move.pattern}\` (${PATTERN_SOURCES[move.patternSource]}).`,
         );
         const notes = [
+          lines.length > MOVE_LIST_LIMIT ? `The list shows the first ${MOVE_LIST_LIMIT} of ${lines.length} moves.` : undefined,
+          library ? foldersNote(planned) : undefined,
           patterns.join('\n'),
-          inPlace.length > 0
-            ? `Already where the pattern puts them, and left alone: ${andList(inPlace.map((move) => `book ${move.book.id} "${move.title}"`))}.`
+          scope.inPlace.length > 0
+            ? `Already where the pattern puts them, and left alone: ${andList(scope.inPlace.map((move) => `book ${move.book.id} "${move.title}"`))}.`
+            : undefined,
+          leftOut,
+          scope.remaining > 0
+            ? `The files of ${count(scope.remaining, 'more book')} need moving: once these are moved, make the same call again for them.`
             : undefined,
           pathRiskNote(check, 'move'),
-          moving.some((move) => move.library.id !== move.from.id)
+          planned.some((move) => move.library.id !== move.from.id)
             ? "A book moved into another library follows that library's settings from then on, and accounts that do " +
               'not see that library no longer see the book.'
             : undefined,
         ];
-        return confirm.preview({
-          change: `This would move the files of ${count(moving.length, 'book')} to the naming pattern of ${target ? `library ${place(target.library, undefined)}` : 'their library'}.`,
-          items: moving.flatMap(previewLines),
-          note: notes.filter(Boolean).join('\n\n'),
-        });
+        const change = library
+          ? `This would move ${count(lines.length, 'file')} of ${count(planned.length, 'book')} in library ${place(library, undefined)} to its naming pattern.`
+          : `This would move the files of ${count(planned.length, 'book')} to the naming pattern of ${scope.target ? `library ${place(scope.target, undefined)}` : 'their library'}.`;
+        return confirm.preview({ change, items: lines.slice(0, MOVE_LIST_LIMIT), note: notes.filter(Boolean).join('\n\n') });
       }
 
       // Grimmory moves the books of a request one after another and answers only when it has done them all.
-      const moves = moving.map((move) => ({ bookId: move.book.id, targetLibraryId: move.library.id, targetLibraryPathId: move.folder.id }));
-      if (progress.total !== undefined) progress.total += Math.ceil(moves.length / MOVE_BATCH_SIZE) + moves.length;
+      const moves = planned.map((move) => ({ bookId: move.book.id, targetLibraryId: move.library.id, targetLibraryPathId: move.folder.id }));
+      if (progress.total !== undefined) progress.total += Math.ceil(moves.length / MOVE_BATCH_SIZE) + (scope.listed ? 1 : moves.length);
       const sent: number[] = [];
       let stopped: string | undefined;
       let notSent: number[] = [];
@@ -344,34 +515,40 @@ export function registerFileTools(server: ToolServer, client: GrimmoryClient, fo
         progress.step(`Moved the files of ${sent.length} of ${moves.length} books`);
       }
 
-      const reread = await readBooks(client, sent, signal, progress);
-      const after = new Map(reread.books.map((book) => [book.id, book]));
-      const report: FileMoveReport = {
-        moved: [],
-        notMoved: [],
-        unread: sent.filter((id) => !after.has(id)),
-        notSent,
-        sharedPaths: sharedPaths(reread.books),
-        ...(stopped ? { stopped } : {}),
-      };
-      for (const move of moving) {
+      const after = await readAgain(context, sent, scope.listed !== undefined);
+      const moved: FileMoveReport['moved'] = [];
+      const notMoved: FileMoveReport['notMoved'] = [];
+      for (const move of planned) {
         const now = after.get(move.book.id);
         if (!now) continue;
         const files = filePaths(move.book, now);
-        const nowLibrary = libraries.find((library) => library.id === now.libraryId) ?? move.library;
+        const nowLibrary = context.libraries.find((candidate) => candidate.id === now.libraryId) ?? move.library;
         const nowFolder = folderOf(nowLibrary, now.libraryPath?.id);
         const changedPlace = now.libraryId !== move.from.id || (nowFolder !== undefined && nowFolder.id !== move.fromFolder?.id);
         if (!changedPlace && files.every((file) => file.from === file.to)) {
-          if (!unsure.has(move.book.id)) report.notMoved.push({ bookId: move.book.id, title: move.title });
+          if (!unsure.has(move.book.id)) notMoved.push({ bookId: move.book.id, title: move.title });
           continue;
         }
-        report.moved.push({
+        moved.push({
           bookId: move.book.id,
           title: move.title,
           ...(changedPlace ? { from: place(move.from, move.fromFolder), to: place(nowLibrary, nowFolder) } : {}),
           files: changedPlace ? files : files.filter((file) => file.from !== file.to),
         });
       }
+      const report: FileMoveReport = {
+        moved: moved.slice(0, MOVE_LIST_LIMIT),
+        movedCount: moved.length,
+        notMoved: notMoved.slice(0, MOVE_LIST_LIMIT),
+        notMovedCount: notMoved.length,
+        unread: sent.filter((id) => !after.has(id)),
+        notSent,
+        sharedPaths: sharedPaths([...after.values()]),
+        ...(stopped ? { stopped } : {}),
+        ...(library
+          ? { leftOut: scope.leftOut.slice(0, MOVE_LIST_LIMIT), leftOutCount: scope.leftOut.length, remaining: scope.remaining }
+          : {}),
+      };
       return formatter.formatFileMoves(report, args.response_format);
     },
   );
@@ -408,12 +585,7 @@ export function registerFileTools(server: ToolServer, client: GrimmoryClient, fo
         return formatter.formatError(`Library ${args.libraryId} was not found, or this account cannot see it.`);
       }
       progress.step('Read the naming patterns');
-      // Grimmory's web app reads the same list: unlike the paged one, it holds every file of each book.
-      const list = await client.get<Book[]>(
-        'books',
-        { stripForListView: false },
-        { signal, timeoutMs: client.config.longTimeoutMs },
-      );
+      const list = await readFullList(client, signal);
       if (!list.success) return failure(formatter, list);
       progress.step('Read the book list');
 

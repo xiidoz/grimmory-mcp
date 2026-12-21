@@ -95,6 +95,7 @@ While Grimmory's setting "Auto-Move Files on Metadata Update" is on, grimmory_up
 
 - **grimmory_move_files** - Move the files of up to 50 books to their library's naming pattern now, as Grimmory's Organize Files does, or into another library or library folder (`targetLibraryId`, `targetFolderId`; grimmory_get_library lists the folders)
   - Needs Manage Library and Move/Organize Files
+  - With `libraryId` instead of book IDs, it organizes a whole library: every book whose files are not where the pattern puts them, up to 500 a call; when more remain, make the same call again after these have moved. Books whose new paths cannot be told are left out and named
   - Grimmory moves the files whatever "Auto-Move Files on Metadata Update" says; without a target, each book stays in its folder
   - Always answers with a preview first: show the user where each file would go, with its note, and send the token only once they agree
   - Refuses a move onto another book's file; pass the refusal on with the paths it names
@@ -175,6 +176,7 @@ Import the sidecar file of book 303
 ```
 Move the files of books 12 and 15 to the naming pattern of their library
 Move book 40 into library 3
+Organize the files of library 2 after its naming pattern changed
 ```
 
 **Bulk Operations:**

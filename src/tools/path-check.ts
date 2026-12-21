@@ -21,7 +21,7 @@ import {
 import type { GrimmoryClient } from '../services/grimmory-client.js';
 import { bookTitle, type FormattedResponse, type ResponseFormatter } from '../services/response-formatter.js';
 import type { AuthorDetails, Book, BookFile, BookMetadata, BrowsePage, Library, SidecarMetadata } from '../types.js';
-import { asArray, type Progress, readBooks } from './common.js';
+import { asArray, bookFiles, type Progress, readBooks } from './common.js';
 
 /** Books a list page holds, the most Grimmory gives. */
 export const PAGE_SIZE = 100;
@@ -104,7 +104,8 @@ const foldedKey = (place: Place) => `${place.root}\u0000${foldPath(place.path)}`
 /**
  * Check where the files of these books would go after a write, before it is made. Reads Grimmory's libraries, the
  * book list of each library a file would move in, and the books whose primary file sits in a folder a file would move
- * into, for their other files.
+ * into, for their other files. Given `listed`, Grimmory's full book list with every file, it takes the other books
+ * from it instead.
  */
 export async function checkPaths(
   client: GrimmoryClient,
@@ -112,6 +113,7 @@ export async function checkPaths(
   changes: readonly BookChange[],
   uploadPattern: string | null | undefined,
   progress?: Progress,
+  listed?: readonly Book[],
 ): Promise<PathCheck> {
   if (changes.length === 0) return CLEAR;
   const libraries = await client.get<Library[]>('libraries', undefined, { signal });
@@ -142,6 +144,17 @@ export async function checkPaths(
   const libraryIds = new Set(
     changes.filter(({ book }) => movers.has(book.id!)).map(({ book, target }) => target?.libraryId ?? book.libraryId),
   );
+  if (listed) {
+    for (const item of listed) {
+      if (item.id === undefined || changed.has(item.id) || !libraryIds.has(item.libraryId)) continue;
+      const root = rootOf(item);
+      for (const file of bookFiles(item)) {
+        const path = libraryPath(file);
+        if (path) occupied.push({ bookId: item.id, root, path, moves: false });
+      }
+    }
+    return collide(occupied, targets);
+  }
   const toRead: number[] = [];
   for (const libraryId of libraryIds) {
     for (let page = 0; ; page++) {
@@ -176,6 +189,11 @@ export async function checkPaths(
     }
   }
 
+  return collide(occupied, targets);
+}
+
+/** The new paths that meet a file, or the new path of another book. */
+function collide(occupied: readonly Place[], targets: readonly (Place & { from: string })[]): PathCheck {
   const index = new Map<string, Place[]>();
   for (const place of [...occupied, ...targets]) index.set(foldedKey(place), [...(index.get(foldedKey(place)) ?? []), place]);
   const collisions: Collision[] = [];

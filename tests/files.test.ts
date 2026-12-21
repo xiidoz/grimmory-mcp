@@ -7,6 +7,7 @@ import { apiError, createHarness, empty, json, type Harness, type ListJson } fro
 import { createBook, createBrowsePage, createLibrary } from "./helpers/factories.js";
 import type { FileMoveReport, FilePreview, PathCollisionReport } from "../src/services/response-formatter.js";
 import type { Book, Library } from "../src/types.js";
+import { MAX_LIBRARY_MOVES, MOVE_LIST_LIMIT } from "../src/constants.js";
 import { recordedAnswer } from "./helpers/recorded.js";
 
 let h: Harness;
@@ -288,7 +289,9 @@ describe("grimmory_move_files", () => {
     expect(result.json<FileMoveReport & { changed: boolean }>()).toEqual({
       changed: true,
       moved: [{ bookId: 1, title: "Pride and Prejudice", files: [{ from: "Pride and Prejudice.epub", to: "Jane Austen/Pride and Prejudice.epub" }] }],
+      movedCount: 1,
       notMoved: [],
+      notMovedCount: 0,
       unread: [],
       notSent: [],
       sharedPaths: [],
@@ -442,6 +445,112 @@ describe("grimmory_move_files", () => {
 
     expect(preview.items).toEqual(['book 7 "Pride and Prejudice": it has no files; only its library changes']);
     expect(result.json<FileMoveReport>().moved).toEqual([{ bookId: 7, title: "Pride and Prejudice", from: '"Reading"', to: '"Workbench"', files: [] }]);
+  });
+
+  describe("for a whole library", () => {
+    /** Grimmory's full book list holds these books; after a move request it holds `after` in their place. */
+    function serveList(books: Book[], after?: Book[]) {
+      let current = books;
+      h.fake.on("GET", "/api/v1/settings", settings(false));
+      h.fake.on("GET", "/api/v1/libraries", [reading("{authors}/{title}"), workbench("{title}")]);
+      h.fake.on("GET", "/api/v1/books", () => json(current));
+      h.fake.on("POST", "/api/v1/files/move", () => {
+        if (after) current = after;
+        return empty();
+      });
+    }
+    const bookReads = () => h.fake.apiRequests.filter((request) => /^\/api\/v1\/books\/(\d+|page)$/.test(request.path));
+
+    it("moves the books whose files are not where the pattern puts them, from Grimmory's full book list", async () => {
+      const others = [shelved(2, "Jane Austen/Emma.epub", "Emma"), shelved(3, "Persuasion.epub", "Persuasion", 2)];
+      serveList(
+        [shelved(1, "Pride and Prejudice.epub", "Pride and Prejudice"), ...others],
+        [shelved(1, "Jane Austen/Pride and Prejudice.epub", "Pride and Prejudice"), ...others],
+      );
+
+      const preview = (await h.call("grimmory_move_files", { libraryId: 1 })).json<Preview>();
+      const result = await h.confirmed("grimmory_move_files", { libraryId: 1 });
+
+      expect(preview.preview).toBe('This would move 1 file of 1 book in library "Reading" to its naming pattern.');
+      expect(preview.items).toEqual(['book 1 "Pride and Prejudice": `Pride and Prejudice.epub` → `Jane Austen/Pride and Prejudice.epub`']);
+      expect(preview.note).toContain("Into these folders: `Jane Austen` (1 file).");
+      expect(moveRequests().map((request) => request.body)).toEqual([{ moves: [{ bookId: 1, targetLibraryId: 1, targetLibraryPathId: 1 }] }]);
+      expect(result.json<FileMoveReport>()).toMatchObject({ movedCount: 1, notMovedCount: 0, leftOut: [], leftOutCount: 0, remaining: 0 });
+      expect(h.fake.apiRequests.find((request) => request.path === "/api/v1/books")?.query.get("stripForListView")).toBe("false");
+      expect(bookReads()).toHaveLength(0);
+    });
+
+    it("leaves out the books whose new paths it cannot tell, and names them", async () => {
+      const folder = shelved(4, "A Christmas Carol", "A Christmas Carol");
+      folder.primaryFile = { ...folder.primaryFile, folderBased: true };
+      serveList([shelved(1, "Pride and Prejudice.epub", "Pride and Prejudice"), folder]);
+
+      const preview = (await h.call("grimmory_move_files", { libraryId: 1 })).json<Preview>();
+
+      expect(preview.items).toHaveLength(1);
+      expect(preview.note).toContain(
+        'Left out, because where their files would go cannot be told: book 4 "A Christmas Carol" (The book is kept as a folder; ' +
+          "this server cannot yet tell where Grimmory moves folders). They can still be moved by ID, after a preview.",
+      );
+    });
+
+    it(`moves at most ${MAX_LIBRARY_MOVES} books a call, lists the first ${MOVE_LIST_LIMIT} moves, and says how many remain`, async () => {
+      const books = Array.from({ length: MAX_LIBRARY_MOVES + 2 }, (_, index) => shelved(index + 1, `Book ${index + 1}.epub`, `Title ${index + 1}`));
+      const after = books.map((book, index) => (index < MAX_LIBRARY_MOVES ? shelved(book.id!, `Jane Austen/Title ${book.id}.epub`, `Title ${book.id}`) : book));
+      serveList(books, after);
+
+      const preview = (await h.call("grimmory_move_files", { libraryId: 1 })).json<Preview>();
+      const result = await confirmedInMarkdown({ libraryId: 1 });
+
+      expect(preview.preview).toBe(`This would move ${MAX_LIBRARY_MOVES} files of ${MAX_LIBRARY_MOVES} books in library "Reading" to its naming pattern.`);
+      expect(preview.items).toHaveLength(MOVE_LIST_LIMIT);
+      expect(preview.note).toContain(`The list shows the first ${MOVE_LIST_LIMIT} of ${MAX_LIBRARY_MOVES} moves.`);
+      expect(preview.note).toContain("The files of 2 more books need moving: once these are moved, make the same call again for them.");
+      expect(moveRequests()).toHaveLength(MAX_LIBRARY_MOVES / 10);
+      expect(result.text).toContain(`# Moved the files of ${MAX_LIBRARY_MOVES} books`);
+      expect(result.text).toContain(`- and the files of ${MAX_LIBRARY_MOVES - MOVE_LIST_LIMIT} more books`);
+      expect(result.text).toContain("The files of 2 books of the library still need moving: make the same call again for them.");
+      expect(result.text.length).toBeLessThan(25_000);
+    });
+
+    it("checks the new paths against the other books of the full list, and refuses a move onto one's file", async () => {
+      // Book 2 is kept as a folder, so it is left out and its file stays where it is.
+      const emma = shelved(2, "Jane Austen/Emma.epub", "Emma");
+      emma.primaryFile = { ...emma.primaryFile, folderBased: true };
+      serveList([shelved(1, "Emma.epub", "Emma"), emma]);
+
+      const result = await h.call("grimmory_move_files", { libraryId: 1 });
+
+      expect(result.isError).toBe(true);
+      expect(result.text).toContain("- book 1: `Emma.epub` → `Jane Austen/Emma.epub`, onto the file of book 2");
+      expect(bookReads()).toHaveLength(0);
+      expect(moveRequests()).toHaveLength(0);
+    });
+
+    it("says when every file of the library is where its pattern puts it", async () => {
+      serveList([shelved(2, "Jane Austen/Emma.epub", "Emma")]);
+
+      const result = await h.call("grimmory_move_files", { libraryId: 1 });
+
+      expect(result.text).toBe('Nothing to move: every file of library "Reading" is already where its naming pattern puts it.');
+    });
+
+    it("refuses a library together with books or a target, and a library it cannot see", async () => {
+      serveList([]);
+
+      const results = [
+        await h.call("grimmory_move_files", { libraryId: 1, bookIds: [1] }),
+        await h.call("grimmory_move_files", {}),
+        await h.call("grimmory_move_files", { libraryId: 1, targetLibraryId: 2 }),
+        await h.call("grimmory_move_files", { libraryId: 9 }),
+      ];
+
+      expect(results.every((result) => result.isError)).toBe(true);
+      expect(results[0]!.text).toContain("Give bookIds or libraryId: exactly one of them");
+      expect(results[1]!.text).toContain("Give bookIds or libraryId: exactly one of them");
+      expect(results[2]!.text).toContain("targetLibraryId and targetFolderId go with bookIds only");
+      expect(results[3]!.text).toContain("Library 9 was not found, or this account cannot see it.");
+    });
   });
 
   it("asks first for a book kept as a folder, whose new paths it cannot tell", async () => {

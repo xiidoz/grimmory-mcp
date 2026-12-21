@@ -11,6 +11,7 @@ import {
   ListReviewsInputSchema,
   RefreshBookReviewsInputSchema,
 } from '../schemas/index.js';
+import { DeleteAllBookReviewsOutputSchema, DeleteReviewOutputSchema, ListReviewsOutputSchema, RefreshReviewsOutputSchema } from '../schemas/output.js';
 import type { AppSettingsSubset, BookReview } from '../types.js';
 import { asArray, failure, READ_ONLY_EXTERNAL, readBookFirst, RETRY_NOTE, type ToolServer, writeHints } from './common.js';
 
@@ -31,6 +32,7 @@ export function registerReviewTools(server: ToolServer, client: GrimmoryClient, 
         'only while its "Auto Download on Book Open" setting is on; reviews deleted with ' +
         'grimmory_delete_all_book_reviews can come back this way.',
       inputSchema: ListReviewsInputSchema,
+      outputSchema: ListReviewsOutputSchema,
       annotations: READ_ONLY_EXTERNAL,
     },
     async (args, ctx) => {
@@ -52,6 +54,7 @@ export function registerReviewTools(server: ToolServer, client: GrimmoryClient, 
         "Grimmory's Public Reviews settings. Refused when the book's reviews are locked (Grimmory would keep them) " +
         `or downloads are off (Grimmory would delete them and download none). ${RETRY_NOTE}`,
       inputSchema: RefreshBookReviewsInputSchema,
+      outputSchema: RefreshReviewsOutputSchema,
       annotations: writeHints({ destructive: true, idempotent: false, external: true }),
       permission: 'canEditMetadata',
     },
@@ -106,6 +109,7 @@ export function registerReviewTools(server: ToolServer, client: GrimmoryClient, 
     {
       description: `Delete one stored review. ${RETRY_NOTE}`,
       inputSchema: DeleteReviewInputSchema,
+      outputSchema: DeleteReviewOutputSchema,
       annotations: writeHints({ destructive: true, idempotent: true }),
       permission: 'canEditMetadata',
     },
@@ -125,6 +129,7 @@ export function registerReviewTools(server: ToolServer, client: GrimmoryClient, 
         'Delete every stored review of a book. They can be downloaded again with grimmory_refresh_reviews. ' +
         RETRY_NOTE,
       inputSchema: DeleteAllBookReviewsInputSchema,
+      outputSchema: DeleteAllBookReviewsOutputSchema,
       annotations: writeHints({ destructive: true, idempotent: true }),
       permission: 'canEditMetadata',
     },

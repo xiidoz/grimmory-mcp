@@ -20,6 +20,7 @@ import {
   UnmatchAuthorsInputSchema,
   UpdateAuthorInputSchema,
 } from '../schemas/index.js';
+import { AUTHOR_PHOTO_OUTCOMES, AutoMatchAuthorsOutputSchema, DeleteAuthorsOutputSchema, FindAuthorByNameOutputSchema, GetAuthorOutputSchema, GetBookAuthorsOutputSchema, ListAuthorsOutputSchema, MatchAuthorOutputSchema, QuickMatchAuthorOutputSchema, SearchAuthorMetadataOutputSchema, SearchAuthorPhotosOutputSchema, SetAuthorPhotoUrlOutputSchema, UnmatchAuthorsOutputSchema, UpdateAuthorOutputSchema } from '../schemas/output.js';
 import type { AuthorDetails, AuthorSearchResult, AuthorSummary, BrowsePage, CoverImage } from '../types.js';
 import { MAX_TIMEOUT_MS } from '../constants.js';
 import { mapWithLimit } from '../utils.js';
@@ -42,9 +43,8 @@ import {
 
 type Thumbnail = ApiResponse<Uint8Array | null>;
 
-/** Say what changed, from the author's thumbnail before and after a photo change. */
 /** What became of an author's photo, as its thumbnail before and after shows it. */
-type PhotoOutcome = 'unknown' | 'none' | 'added' | 'unchanged' | 'replaced';
+type PhotoOutcome = (typeof AUTHOR_PHOTO_OUTCOMES)[number];
 
 const PHOTO_OUTCOMES: Record<PhotoOutcome, string> = {
   unknown: 'Grimmory does not report whether the download worked; check the photo in Grimmory.',
@@ -110,6 +110,7 @@ export function registerAuthorTools(server: ToolServer, client: GrimmoryClient, 
         'List or search authors, one page at a time, with their IDs and book counts. Lists only authors with at ' +
         'least one book this account can see, admins included; books in the trash do not count.',
       inputSchema: ListAuthorsInputSchema,
+      outputSchema: ListAuthorsOutputSchema,
       annotations: READ_ONLY,
     },
     async (args, ctx) => {
@@ -130,6 +131,7 @@ export function registerAuthorTools(server: ToolServer, client: GrimmoryClient, 
     {
       description: 'Get one author by ID: name, description, ASIN and which fields are locked.',
       inputSchema: GetAuthorInputSchema,
+      outputSchema: GetAuthorOutputSchema,
       annotations: READ_ONLY,
     },
     async (args, ctx) => {
@@ -147,6 +149,7 @@ export function registerAuthorTools(server: ToolServer, client: GrimmoryClient, 
       description:
         'Find an author by exact name (case is ignored). For partial names use grimmory_list_authors with search.',
       inputSchema: FindAuthorByNameInputSchema,
+      outputSchema: FindAuthorByNameOutputSchema,
       annotations: READ_ONLY,
     },
     async (args, ctx) => {
@@ -171,6 +174,7 @@ export function registerAuthorTools(server: ToolServer, client: GrimmoryClient, 
     {
       description: "List the names of a book's authors.",
       inputSchema: GetBookAuthorsInputSchema,
+      outputSchema: GetBookAuthorsOutputSchema,
       annotations: READ_ONLY,
     },
     async (args, ctx) => {
@@ -197,6 +201,7 @@ export function registerAuthorTools(server: ToolServer, client: GrimmoryClient, 
         "keep the old name until a book's metadata is written again, and with \"Auto-Move Files on Metadata " +
         `Update" on, its files then move to the new name's folder. ${RETRY_NOTE}`,
       inputSchema: UpdateAuthorInputSchema,
+      outputSchema: UpdateAuthorOutputSchema,
       annotations: writeHints({ destructive: true, idempotent: true }),
       permission: 'canEditMetadata',
     },
@@ -231,6 +236,7 @@ export function registerAuthorTools(server: ToolServer, client: GrimmoryClient, 
         "by the author's own name when none is given, or looks up an ASIN directly. Returns candidates with " +
         'their ASIN for grimmory_match_author.',
       inputSchema: SearchAuthorMetadataInputSchema,
+      outputSchema: SearchAuthorMetadataOutputSchema,
       annotations: READ_ONLY_EXTERNAL,
       permission: 'canEditMetadata',
     },
@@ -269,6 +275,7 @@ export function registerAuthorTools(server: ToolServer, client: GrimmoryClient, 
         "the data and replaces the author's description, ASIN and photo, unless those fields are locked. " +
         RETRY_NOTE,
       inputSchema: MatchAuthorInputSchema,
+      outputSchema: MatchAuthorOutputSchema,
       annotations: writeHints({ destructive: true, idempotent: true, external: true }),
       permission: 'canEditMetadata',
     },
@@ -293,6 +300,7 @@ export function registerAuthorTools(server: ToolServer, client: GrimmoryClient, 
         "Replaces the author's description, ASIN and photo unless locked; the first result can be the wrong person. " +
         RETRY_NOTE,
       inputSchema: QuickMatchAuthorInputSchema,
+      outputSchema: QuickMatchAuthorOutputSchema,
       annotations: writeHints({ destructive: true, idempotent: false, external: true }),
       permission: 'canEditMetadata',
     },
@@ -316,6 +324,7 @@ export function registerAuthorTools(server: ToolServer, client: GrimmoryClient, 
         'to undo a wrong match. This cannot be undone. Grimmory ignores locks here, so authors with a locked ' +
         `description, ASIN or photo are refused. ${confirmAboveNote('authors')} ${RETRY_NOTE}`,
       inputSchema: UnmatchAuthorsInputSchema,
+      outputSchema: UnmatchAuthorsOutputSchema,
       annotations: writeHints({ destructive: true, idempotent: true }),
       permission: 'canEditMetadata',
     },
@@ -364,6 +373,7 @@ export function registerAuthorTools(server: ToolServer, client: GrimmoryClient, 
         "Search the web (DuckDuckGo image search, through Grimmory) for photos of an author. Searches the author's " +
         'name unless a query is given. Returns image URLs for grimmory_set_author_photo_url.',
       inputSchema: SearchAuthorPhotosInputSchema,
+      outputSchema: SearchAuthorPhotosOutputSchema,
       annotations: READ_ONLY_EXTERNAL,
       permission: 'canEditMetadata',
     },
@@ -407,6 +417,7 @@ export function registerAuthorTools(server: ToolServer, client: GrimmoryClient, 
         'grimmory_search_author_photos. Refused when the photo is locked. ' +
         RETRY_NOTE,
       inputSchema: SetAuthorPhotoUrlInputSchema,
+      outputSchema: SetAuthorPhotoUrlOutputSchema,
       annotations: writeHints({ destructive: true, idempotent: true, external: true }),
       permission: 'canEditMetadata',
     },
@@ -448,6 +459,7 @@ export function registerAuthorTools(server: ToolServer, client: GrimmoryClient, 
         'Delete authors and remove them from every book they are linked to. This cannot be undone. ' +
         `${confirmAboveNote('authors')} ${RETRY_NOTE}`,
       inputSchema: DeleteAuthorsInputSchema,
+      outputSchema: DeleteAuthorsOutputSchema,
       annotations: writeHints({ destructive: true, idempotent: true }),
       permission: 'canDeleteBook',
     },
@@ -487,6 +499,7 @@ export function registerAuthorTools(server: ToolServer, client: GrimmoryClient, 
         "the first result, replacing description, ASIN and photo unless locked. Reports which authors were " +
         `matched and which were not. ${confirmAboveNote('authors')} ${RETRY_NOTE}`,
       inputSchema: AutoMatchAuthorsInputSchema,
+      outputSchema: AutoMatchAuthorsOutputSchema,
       annotations: writeHints({ destructive: true, idempotent: false, external: true }),
       permission: 'canEditMetadata',
     },

@@ -4,6 +4,7 @@
 
 import { describe, expect, it } from "vitest";
 import {
+  DeleteAuthorsOutputSchema,
   DeleteNoteOutputSchema,
   GetBookOutputSchema,
   GetStatsOutputSchema,
@@ -35,5 +36,17 @@ describe("output schemas", () => {
     expect(ListFacetsOutputSchema.safeParse({ facets: [{ key: "language", title: "Language", hasValues: true }] }).success).toBe(true);
     expect(ListFacetsOutputSchema.safeParse({ content: [{ value: "en", books: 3 }], facet: "language" }).success).toBe(true);
     expect(ListFacetsOutputSchema.safeParse({ content: [], facets: [] }).success).toBe(false);
+
+    const preview = {
+      changed: false,
+      preview: "This would delete 2 authors.",
+      items: ["Jane Austen (7)", "Emily Bronte (8)"],
+      confirm: "token",
+      expires: "2026-12-21T12:00:00.000Z",
+      next: "To make the change, call grimmory_delete_authors again.",
+    };
+    expect(DeleteAuthorsOutputSchema.safeParse(preview).success).toBe(true);
+    expect(DeleteAuthorsOutputSchema.safeParse({ message: "Deleted 2 author(s).", authorIds: [7, 8] }).success).toBe(true);
+    expect(DeleteAuthorsOutputSchema.safeParse({ ...preview, changed: true }).success).toBe(false);
   });
 });

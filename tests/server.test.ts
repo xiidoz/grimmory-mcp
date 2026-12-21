@@ -152,7 +152,12 @@ describe("output schemas", () => {
     "grimmory_list_libraries", "grimmory_get_library", "grimmory_find_duplicates", "grimmory_list_shelves",
     "grimmory_get_shelf_books", "grimmory_get_stats", "grimmory_get_similar_books", "grimmory_get_recommendations",
     "grimmory_get_notebook", "grimmory_list_notes", "grimmory_create_note", "grimmory_delete_note",
-    "grimmory_update_read_status", "grimmory_update_rating", "grimmory_update_progress",
+    "grimmory_update_read_status", "grimmory_update_rating", "grimmory_update_progress", "grimmory_list_authors",
+    "grimmory_get_author", "grimmory_find_author_by_name", "grimmory_get_book_authors", "grimmory_update_author",
+    "grimmory_search_author_metadata", "grimmory_match_author", "grimmory_quick_match_author", "grimmory_unmatch_authors",
+    "grimmory_search_author_photos", "grimmory_set_author_photo_url", "grimmory_delete_authors",
+    "grimmory_auto_match_authors", "grimmory_list_reviews", "grimmory_refresh_reviews", "grimmory_delete_review",
+    "grimmory_delete_all_book_reviews", "grimmory_set_cover", "grimmory_regenerate_covers", "grimmory_get_sign_in_status",
   ];
 
   it("lists an object output schema for the tools that have one", async () => {

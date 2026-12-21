@@ -429,7 +429,8 @@ class AuthError extends Error {
  * How the server signs in: with a password from the environment or a file, with a session the login command
  * stored, or by the proxy in front of Grimmory.
  */
-export type SignInMethod = 'password' | 'password-file' | 'session' | 'proxy';
+export const SIGN_IN_METHODS = ['password', 'password-file', 'session', 'proxy'] as const;
+export type SignInMethod = (typeof SIGN_IN_METHODS)[number];
 
 /** What grimmory_get_sign_in_status reports. Holds no token and no password. */
 export interface SignInStatus {

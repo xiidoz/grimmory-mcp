@@ -16,7 +16,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 export const SESSION_FILE_ENV = 'GRIMMORY_MCP_SESSION_FILE';
 
 /** How `login` signed in. */
-export type SessionSource = 'password' | 'oidc' | 'refresh-token';
+export const SESSION_SOURCES = ['password', 'oidc', 'refresh-token'] as const;
+export type SessionSource = (typeof SESSION_SOURCES)[number];
 
 export interface StoredSession {
   /** Grimmory's address, as normaliseBaseUrl gives it. */

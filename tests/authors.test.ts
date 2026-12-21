@@ -52,6 +52,15 @@ describe("author reads", () => {
     expect(result.text).toContain("# Jane Austen");
   });
 
+  it("grimmory_find_author_by_name finds an author by the exact name", async () => {
+    h.fake.on("GET", "/api/v1/authors/by-name", austen());
+
+    const result = await h.call("grimmory_find_author_by_name", { name: "jane austen" });
+
+    expect(h.fake.single().query.get("name")).toBe("jane austen");
+    expect(result.json()).toMatchObject({ id: 7, name: "Jane Austen" });
+  });
+
   it("grimmory_find_author_by_name sends the exact name and maps Grimmory's 400 to not found", async () => {
     h.fake.on("GET", "/api/v1/authors/by-name", apiError(400, "d != java.lang.String"));
 

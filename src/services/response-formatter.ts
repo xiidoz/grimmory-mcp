@@ -31,7 +31,9 @@ import type {
   PagedModel,
   Shelf,
 } from '../types.js';
+import { TOP_KINDS } from '../enums.js';
 import type { BookMoves, PatternSource } from '../naming-pattern.js';
+import type { LibraryStatistics, RatedGroup, ReadingStatistics } from '../statistics.js';
 import type { PathCollisions, PathMeeting } from '../tools/path-check.js';
 import { andList, fitCount, fitItems, fitValue, stripHtml, truncateText, type FittedValue } from '../utils.js';
 
@@ -452,6 +454,23 @@ export function summariseBook(book: Book): Record<string, unknown> {
     if (value === undefined || value === null || (Array.isArray(value) && value.length === 0)) delete summary[key];
   }
   return summary;
+}
+
+/** A Markdown table, or a sentence when it has no rows. */
+function table(columns: string[], rows: Array<Array<string | number>>): string {
+  if (rows.length === 0) return 'No data.';
+  const line = (cells: Array<string | number>) => `| ${cells.map((cell) => String(cell).replaceAll('|', '\\|')).join(' | ')} |`;
+  return [line(columns), `|${'---|'.repeat(columns.length)}`, ...rows.map(line)].join('\n');
+}
+
+function distributionTable({ rows, other, average }: Distribution): string {
+  const counts = (rows ?? []).map((row): [string | number, number] => [row.value ?? 'none', row.books]);
+  if (other) counts.push(['other', other]);
+  return table(['Value', 'Books'], counts) + (average == null ? '' : `\n\nAverage: ${average}`);
+}
+
+function ratingTable(groups: RatedGroup[]): string {
+  return table(['Value', 'Books', 'Average rating'], groups.map((group) => [group.value, group.books, group.averageRating]));
 }
 
 // ---------------------------------------------------------------------------
@@ -991,26 +1010,54 @@ export class ResponseFormatter {
 
   // -- statistics ------------------------------------------------------------
 
-  formatDistributions(distributions: Record<string, Distribution>, format: ResponseFormat): FormattedResponse {
-    return this.format(distributions, format, {
-      markdown: (data) => {
-        const titles: Record<string, string> = {
-          status: 'Books by read status',
-          rating: 'Books by personal rating (1-10)',
-          stopped: 'Progress where reading stopped (percent)',
-        };
-        const parts = ['# Reading statistics'];
-        for (const [dimension, distribution] of Object.entries(data)) {
-          parts.push(`## ${titles[dimension] ?? dimension}`);
-          const rows = distribution.rows ?? [];
-          if (rows.length === 0) {
-            parts.push('No data.');
-            continue;
-          }
+  formatReadingStatistics(report: ReadingStatistics, format: ResponseFormat): FormattedResponse {
+    return this.format(report, format, {
+      markdown: ({ selection, status, rating, stopped, length, decade, outside, profile }) => {
+        const parts = ['# Reading statistics', selection];
+        if (status) parts.push('## Books by read status', distributionTable(status));
+        if (rating) parts.push('## Books by personal rating (1-10)', distributionTable(rating));
+        if (stopped) parts.push('## Progress where reading stopped (percent)', distributionTable(stopped));
+        if (length) parts.push('## Ratings by page count', ratingTable(length));
+        if (decade) parts.push('## Ratings by publication decade', ratingTable(decade));
+        if (outside) {
           parts.push(
-            ['| Value | Books |', '|---|---|', ...rows.map((row) => `| ${row.value ?? 'none'} | ${row.books} |`)].join('\n'),
+            '## Personal against outside ratings',
+            outside.books === 0
+              ? 'No data.'
+              : `Of ${books(outside.books)} with both ratings, this account rates ${outside.higher} higher, ${outside.same} the same and ` +
+                  `${outside.lower} lower. Average difference: ${outside.averageDifference} on the 1-10 scale.`,
           );
-          if (distribution.average != null) parts.push(`Average: ${distribution.average}`);
+        }
+        if (profile) {
+          const titles: Record<string, string> = { dna: 'Reading DNA (0-100)', habits: 'Reading Habits (0-100)' };
+          if (Object.keys(profile).length === 0) parts.push('## Reading profile', 'No data.');
+          for (const [name, scores] of Object.entries(profile)) {
+            parts.push(`## ${titles[name] ?? name}`, table(['Trait', 'Score'], Object.entries(scores)));
+          }
+        }
+        return parts.join('\n\n');
+      },
+    });
+  }
+
+  formatLibraryStatistics(report: LibraryStatistics, format: ResponseFormat): FormattedResponse {
+    return this.format(report, format, {
+      markdown: ({ selection, distributions, rankedBy, top }) => {
+        const measures = { books: 'number of books', read: 'books read', rating: 'average rating' };
+        const kinds = { author: 'authors', genre: 'genres', series: 'series', publisher: 'publishers', tag: 'tags', mood: 'moods' };
+        const parts = ['# Library statistics', selection];
+        parts.push('## Books by format', distributionTable(distributions.format));
+        parts.push('## Books by language', distributionTable(distributions.language));
+        parts.push('## Books by metadata score', distributionTable(distributions.metadataScore));
+        parts.push('## Books by page count', distributionTable(distributions.pages));
+        parts.push('## Books by publication decade', distributionTable(distributions.publicationDecade));
+        for (const kind of TOP_KINDS) {
+          const names = top?.[kind];
+          if (!names) continue;
+          parts.push(
+            `## Top ${kinds[kind]} by ${measures[rankedBy ?? 'books']}`,
+            table(['Name', 'Books', 'Read', 'Average rating'], names.map((each) => [each.name, each.books, each.read, each.averageRating ?? '-'])),
+          );
         }
         return parts.join('\n\n');
       },

@@ -26,6 +26,7 @@ import {
   BOOK_SORT_KEYS,
   CLEAR_FLAGS,
   DEFAULT_DUPLICATE_MATCHES,
+  DEFAULT_TOP_KINDS,
   DUPLICATE_MATCHES,
   LOCK_FIELD_ALIASES,
   LOCK_FIELDS,
@@ -33,9 +34,13 @@ import {
   METADATA_PROVIDERS,
   NOTEBOOK_ENTRY_TYPES,
   READ_STATUSES,
+  READING_DISTRIBUTION_DIMENSIONS,
+  READING_STATISTICS,
   SEARCHABLE_FACET_KEYS,
   SINCE_GRIMMORY_3_7,
   SPLIT_METADATA_TYPES,
+  TOP_KINDS,
+  TOP_MEASURES,
 } from '../enums.js';
 import { PATTERN_FIELDS } from '../naming-pattern.js';
 import { andList } from '../utils.js';
@@ -572,7 +577,48 @@ export const GetNotebookInputSchema = z
 // Statistics and recommendations
 // ---------------------------------------------------------------------------
 
-export const GetStatsInputSchema = z.object({ response_format: ResponseFormatSchema }).strict();
+/** The books a statistic counts. grimmory_list_books explains the facets, so that each tool need not. */
+const statisticsSelection = {
+  ...bookSelection,
+  facets: facetsField.describe('Facets the books must match, as grimmory_list_books takes them'),
+};
+
+export const GetStatsInputSchema = z
+  .object({
+    response_format: ResponseFormatSchema,
+    statistics: z
+      .array(z.enum(READING_STATISTICS, enumMessage('Each entry of statistics', READING_STATISTICS)), typeError('statistics must be a list such as ["status", "length"]'))
+      .min(1, { error: `statistics needs at least one of: ${READING_STATISTICS.join(', ')}` })
+      .transform((statistics) => [...new Set(statistics)])
+      .default([...READING_DISTRIBUTION_DIMENSIONS])
+      .describe(
+        'What to return: "status", "rating" (1-10) and "stopped" (the percent at which books not being read were left) count ' +
+          'books per value; "length" and "decade" give the average rating per page count band or publication decade, ' +
+          'from 1900 on; "outside" compares the ratings with the average of those stored from Goodreads, Amazon and other providers; "profile" gives ' +
+          `Grimmory's Reading DNA and Reading Habits scores (0-100). Default ${READING_DISTRIBUTION_DIMENSIONS.map((name) => `"${name}"`).join(', ')}.`,
+      ),
+    ...statisticsSelection,
+  })
+  .strict();
+
+export const GetLibraryStatsInputSchema = z
+  .object({
+    response_format: ResponseFormatSchema,
+    top: z
+      .array(z.enum(TOP_KINDS, enumMessage('Each entry of top', TOP_KINDS)), typeError('top must be a list such as ["author", "genre"]'))
+      .transform((kinds) => [...new Set(kinds)])
+      .default([...DEFAULT_TOP_KINDS])
+      .describe(`Lists of the top 10 names to add; [] adds none. Default ${DEFAULT_TOP_KINDS.map((kind) => `"${kind}"`).join(', ')}.`),
+    by: z
+      .enum(TOP_MEASURES, enumMessage('by', TOP_MEASURES))
+      .default('books')
+      .describe(
+        'What ranks the names: "books" (default), "read" (books this account has read) or "rating" (its average rating, ' +
+          'only for names with at least two rated books)',
+      ),
+    ...statisticsSelection,
+  })
+  .strict();
 
 export const GetSimilarBooksInputSchema = z
   .object({

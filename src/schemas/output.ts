@@ -12,7 +12,7 @@
 
 import { z } from 'zod';
 import { CONFIRM_ARGUMENT } from '../confirmation.js';
-import { READING_DISTRIBUTION_DIMENSIONS } from '../enums.js';
+import { LIBRARY_DISTRIBUTIONS, TOP_KINDS, TOP_MEASURES } from '../enums.js';
 import { PATTERN_SOURCES } from '../naming-pattern.js';
 import { SIGN_IN_METHODS } from '../services/grimmory-client.js';
 import { SESSION_SOURCES } from '../services/session-store.js';
@@ -219,7 +219,33 @@ export const GetShelfBooksOutputSchema = pagedList(bookSummary);
 // Statistics and the notebook
 // ---------------------------------------------------------------------------
 
-export const GetStatsOutputSchema = z.record(z.enum(READING_DISTRIBUTION_DIMENSIONS), distribution);
+/** Rated books per page count band or decade. */
+const ratedGroups = z.array(z.strictObject({ value: z.union([z.string(), z.number()]), books: z.number(), averageRating: z.number() }));
+
+export const GetStatsOutputSchema = z.strictObject({
+  selection: z.string(),
+  status: distribution.optional(),
+  rating: distribution.optional(),
+  stopped: distribution.optional(),
+  length: ratedGroups.optional(),
+  decade: ratedGroups.optional(),
+  outside: z
+    .strictObject({ books: z.number(), higher: z.number(), same: z.number(), lower: z.number(), averageDifference: z.number().optional() })
+    .optional(),
+  profile: z.record(z.string(), z.record(z.string(), z.number())).optional(),
+});
+
+export const GetLibraryStatsOutputSchema = z.strictObject({
+  selection: z.string(),
+  distributions: z.record(z.enum(LIBRARY_DISTRIBUTIONS), distribution),
+  rankedBy: z.enum(TOP_MEASURES).optional(),
+  top: z
+    .partialRecord(
+      z.enum(TOP_KINDS),
+      z.array(z.strictObject({ name: z.string(), books: z.number(), read: z.number(), averageRating: z.number().optional() })),
+    )
+    .optional(),
+});
 
 export const GetSimilarBooksOutputSchema = list(bookSummary);
 

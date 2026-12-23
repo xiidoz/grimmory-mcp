@@ -199,6 +199,7 @@ const ROLES: Record<Role, { permissions: string[]; libraries: LibraryName[] }> =
       "permissionManageLibrary",
       "permissionDeleteBook",
       "permissionAccessUserStats",
+      "permissionAccessLibraryStats",
     ],
     libraries: ["Reading", "Workbench"],
   },
@@ -253,7 +254,7 @@ export interface Reading {
 
 /**
  * 7. The state the read tests expect, all in Reading. `reader` reads and annotates two books; `librarian`, who may
- * see reading statistics, has read one and given up on another. Admin keeps a public shelf of the Sherlock Holmes
+ * see the statistics, has read one, given up on another and rated two. Admin keeps a public shelf of the Sherlock Holmes
  * novels and adds reviews, which Grimmory otherwise only downloads from a provider.
  */
 export const READING: Partial<Record<Role, Reading>> = {
@@ -282,7 +283,11 @@ export const READING: Partial<Record<Role, Reading>> = {
       ["The Sign of the Four.epub", "READ"],
       ["The Valley of Fear.epub", "ABANDONED"],
     ],
-    rating: [["The Sign of the Four.epub", 8]],
+    // Of the two, only the first has a publication date and only the second a page count.
+    rating: [
+      ["The Sign of the Four.epub", 8],
+      ["The Art of War.pdf", 6],
+    ],
     progress: [["The Valley of Fear.epub", 25]],
   },
 };
@@ -357,6 +362,8 @@ export const REVIEWS = {
     },
   ],
 };
+/** A rating out of 5 stars, as a provider would give it, for a book that `librarian` rated as well. */
+export const RATED_OUTSIDE = { file: "The Sign of the Four.epub", goodreadsRating: 4.5 };
 /** A book whose similar books the seed waits for, as Grimmory computes them in the background. */
 export const SIMILAR_TO = "The Sign of the Four.epub";
 
@@ -418,6 +425,10 @@ async function createReadingState(
   // Without REPLACE_WHEN_PROVIDED, Grimmory empties every field the request leaves out.
   await request("PUT", `books/${find(books, REVIEWS.file).id}/metadata?replaceMode=REPLACE_WHEN_PROVIDED`, token, {
     metadata: { bookReviews: REVIEWS.reviews },
+    clearFlags: {},
+  });
+  await request("PUT", `books/${find(books, RATED_OUTSIDE.file).id}/metadata?replaceMode=REPLACE_WHEN_PROVIDED`, token, {
+    metadata: { goodreadsRating: RATED_OUTSIDE.goodreadsRating },
     clearFlags: {},
   });
 

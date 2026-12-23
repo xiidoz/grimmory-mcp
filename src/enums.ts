@@ -295,6 +295,23 @@ export const CONTENT_RATINGS = ['EVERYONE', 'TEEN', 'MATURE', 'ADULT', 'EXPLICIT
 /** Dimensions of GET /api/v1/stats/reading/distribution/{dimension} (controller/ReadingStatsController.java). */
 export const READING_DISTRIBUTION_DIMENSIONS = ['status', 'rating', 'stopped'] as const;
 
+/** The statistics of grimmory_get_stats: Grimmory's distributions, and those the server condenses. */
+export const READING_STATISTICS = [...READING_DISTRIBUTION_DIMENSIONS, 'length', 'decade', 'outside', 'profile'] as const;
+
+/** service/stats/BookQueries.java, PAGE_BANDS: the page count bands, from the shortest books to the longest. */
+export const PAGE_BANDS = ['up-to-100', '101-to-200', '201-to-300', '301-to-500', '501-to-750', '751-to-1000', 'over-1000'] as const;
+
+/** service/stats/BookQueries.java, METADATA_BANDS: the bands of the metadata score, from the best to the worst. */
+export const METADATA_SCORE_BANDS = ['excellent', 'good', 'fair', 'poor', 'very-poor'] as const;
+
+/** What grimmory_get_library_stats counts the books by, under its own names. */
+export const LIBRARY_DISTRIBUTIONS = ['format', 'language', 'metadataScore', 'pages', 'publicationDecade'] as const;
+
+/** The kinds of GET /api/v1/stats/library/top/{kind}, and what it ranks them by (controller/LibraryStatsController.java). */
+export const TOP_KINDS = ['author', 'genre', 'series', 'publisher', 'tag', 'mood'] as const;
+export const DEFAULT_TOP_KINDS = ['author', 'genre', 'series'] as const satisfies readonly (typeof TOP_KINDS)[number][];
+export const TOP_MEASURES = ['books', 'read', 'rating'] as const;
+
 export type ReadStatus = (typeof READ_STATUSES)[number];
 export type BookFileType = (typeof BOOK_FILE_TYPES)[number];
 export type MetadataProvider = (typeof METADATA_PROVIDERS)[number];
@@ -305,3 +322,7 @@ export type AuthorSortKey = (typeof AUTHOR_SORT_KEYS)[number];
 export type LockField = (typeof LOCK_FIELDS)[number];
 export type ClearFlag = (typeof CLEAR_FLAGS)[number];
 export type ReadingDistributionDimension = (typeof READING_DISTRIBUTION_DIMENSIONS)[number];
+export type ReadingStatistic = (typeof READING_STATISTICS)[number];
+export type LibraryDistribution = (typeof LIBRARY_DISTRIBUTIONS)[number];
+export type TopKind = (typeof TOP_KINDS)[number];
+export type TopMeasure = (typeof TOP_MEASURES)[number];

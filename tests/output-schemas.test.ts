@@ -21,6 +21,7 @@ describe("output schemas", () => {
     const books = { content: [{ id: 7, title: "Emma", fileType: "EPUB", newField: 1 }], page, hasNext: false };
     expect(ListBooksOutputSchema.safeParse(books).success).toBe(true);
     expect(GetStatsOutputSchema.safeParse({
+      selection: "For all books this account can see.",
       status: { rows: [{ value: null, books: 3, share: 0.5 }], average: null },
       rating: { rows: [] },
       stopped: { rows: [{ value: 40, books: 1 }] },
@@ -33,7 +34,7 @@ describe("output schemas", () => {
     expect(ListBooksOutputSchema.safeParse({ page, hasNext: false }).success).toBe(false);
     expect(ListBooksOutputSchema.safeParse({ content: [] }).success).toBe(false);
     expect(DeleteNoteOutputSchema.safeParse({ message: "Deleted note 7.", noteId: 7, extra: 1 }).success).toBe(false);
-    expect(GetStatsOutputSchema.safeParse({ status: { rows: [] }, rating: { rows: [] } }).success).toBe(false);
+    expect(GetStatsOutputSchema.safeParse({ status: { rows: [] } }).success).toBe(false);
   });
 
   it("take either answer of a tool that has two", () => {

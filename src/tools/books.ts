@@ -10,35 +10,11 @@ import { SEARCHABLE_FACET_KEYS } from '../enums.js';
 import { GetBookInputSchema, GetBooksInputSchema, GetSeriesInputSchema, ListBooksInputSchema, ListFacetsInputSchema } from '../schemas/index.js';
 import { GetBookOutputSchema, GetBooksOutputSchema, GetSeriesOutputSchema, ListBooksOutputSchema, ListFacetsOutputSchema } from '../schemas/output.js';
 import type { Book, BrowsePage, FacetGroupsResponse } from '../types.js';
-import { andList } from '../utils.js';
-import { asArray, facetParam, failure, READ_ONLY, type ToolServer } from './common.js';
+import { asArray, facetParam, failure, READ_ONLY, selectionNote, selectionParams, type ToolServer } from './common.js';
 
 /** Grimmory's sort parameter: the key, with `-` in front for descending. */
 export function sortParam(sort: string, dir: 'asc' | 'desc'): string {
   return dir === 'desc' ? `-${sort}` : sort;
-}
-
-/** The books that a call of grimmory_list_books or grimmory_list_facets selects. */
-interface BookSelection {
-  libraryId?: number | undefined;
-  search?: string | undefined;
-  facets?: string[] | undefined;
-}
-
-/** Grimmory's parameters for a selection of books: the library is one more facet. */
-function selectionParams(selection: BookSelection) {
-  const facets = [...(selection.libraryId === undefined ? [] : [`library:${selection.libraryId}`]), ...(selection.facets ?? [])];
-  return { facet: facetParam(facets), query: selection.search };
-}
-
-/** 'For library 3, the search "holmes" and the facets "genre:Poetry", "-read_status:READ".', or undefined for all books. */
-function selectionNote(selection: BookSelection): string | undefined {
-  const parts = [
-    selection.libraryId === undefined ? undefined : `library ${selection.libraryId}`,
-    selection.search === undefined ? undefined : `the search "${selection.search}"`,
-    selection.facets?.length ? `the facet${selection.facets.length === 1 ? '' : 's'} ${selection.facets.map((facet) => `"${facet}"`).join(', ')}` : undefined,
-  ].filter((part): part is string => part !== undefined);
-  return parts.length > 0 ? `For ${andList(parts)}.` : undefined;
 }
 
 /** The most books of one series that grimmory_get_series reads: ten pages of the book list. */

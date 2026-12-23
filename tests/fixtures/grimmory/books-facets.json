@@ -573,7 +573,7 @@
           "rel": "facet",
           "key": "goodreads_rating",
           "title": "Goodreads Rating",
-          "hasItems": false
+          "hasItems": true
         },
         "links": []
       },

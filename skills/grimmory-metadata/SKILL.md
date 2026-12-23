@@ -1,5 +1,6 @@
 ---
-description: ALWAYS use this skill when the user mentions ISBN, book metadata, covers, catalog management, field locking, sidecar files, ComicInfo, bulk edits, organizing book files, or metadata enrichment. Triggers on: ISBN lookup, update book metadata, fetch metadata for many books, review fetched metadata, change a cover, lock fields, export/import sidecars, batch operations, consolidate metadata, preview matches, delete metadata fields, move or rename book files.
+name: grimmory-metadata
+description: "ALWAYS use this skill when the user mentions ISBN, book metadata, covers, catalog management, field locking, sidecar files, ComicInfo, bulk edits, organizing book files, or metadata enrichment. Triggers on: ISBN lookup, update book metadata, fetch metadata for many books, review fetched metadata, change a cover, lock fields, export/import sidecars, batch operations, consolidate metadata, preview matches, delete metadata fields, move or rename book files."
 ---
 
 # Grimmory Metadata Management
@@ -7,6 +8,8 @@ description: ALWAYS use this skill when the user mentions ISBN, book metadata, c
 Book metadata operations - from individual ISBN lookups to bulk management and sidecar files.
 
 ## Available Tools
+
+If a tool named here is missing from your tool list, it is turned off in the server, was not allowed at the sign-in, or needs a permission that the Grimmory account lacks. Tell the user so instead of working around it; grimmory_get_sign_in_status shows the account's permissions.
 
 In Grimmory a lock stops only Grimmory's own automatic updates, not edits. grimmory_update_book_metadata and grimmory_bulk_edit_metadata refuse locked fields anyway; unlock a field only when the user asks for the change.
 

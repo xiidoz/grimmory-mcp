@@ -39,7 +39,7 @@ jobs:
       - run: npm run test:coverage
       - run: npm run smoke
       - run: npm run check:docs
-      - run: npm pack --dry-run
+      - run: npm run check:package
 
   docker:
     name: Docker image

@@ -10,7 +10,7 @@ import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import type { McpServer } from "@modelcontextprotocol/server";
 import { GrimmoryClient } from "../../src/services/grimmory-client.js";
 import type { PageInfo, summariseBook } from "../../src/services/response-formatter.js";
-import { createGrimmoryServer } from "../../src/server.js";
+import { createGrimmoryServer, type GrimmoryServerOptions } from "../../src/server.js";
 import { recordedAnswer } from "./recorded.js";
 import { confirmToken } from "./confirm-token.js";
 import { checkAnswer } from "./answer-check.js";
@@ -205,6 +205,7 @@ export interface Harness {
  * @param options.readOnly  leave only the read tools on (GRIMMORY_MCP_READ_ONLY).
  * @param options.disable  tools to turn off by full name (GRIMMORY_MCP_DISABLE_TOOLS).
  * @param options.client  a client of the test's own.
+ * @param options.skills  the skills to serve; none by default.
  */
 export async function createHarness(
   options: {
@@ -214,6 +215,7 @@ export async function createHarness(
     longTimeoutMs?: number;
     /** A client of the test's own, in place of one signed in as "reader". */
     client?: GrimmoryClient;
+    skills?: GrimmoryServerOptions["skills"];
   } = {},
 ): Promise<Harness> {
   const fake = new FakeGrimmory();
@@ -231,6 +233,7 @@ export async function createHarness(
   const { server } = createGrimmoryServer(client, {
     readOnly: options.readOnly,
     disabled: options.disable && new Set(options.disable),
+    skills: options.skills,
   });
 
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();

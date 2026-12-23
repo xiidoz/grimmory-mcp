@@ -1,8 +1,8 @@
 // Compare the README and the skills with the tools the server registers.
 // Run after `npm run build`: it loads the built modules from dist/ and sends no requests.
 
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { join, sep } from 'node:path';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -208,21 +208,21 @@ for (const { number, text } of prose) {
 if (stated === 0) report(README, `states the number of tools nowhere this script recognises ("${expected} tools").`);
 
 // ---------------------------------------------------------------------------
-// Skills (their test-results.md files are upstream leftovers and not checked)
+// Skills
 // ---------------------------------------------------------------------------
 
-const skillsDir = join(root, 'skills');
-const skillFiles = existsSync(skillsDir)
-  ? readdirSync(skillsDir, { recursive: true })
-      .map((path) => `skills/${path.split(sep).join('/')}`)
-      .filter((path) => path.endsWith('/SKILL.md') || /\/evals\/[^/]+\.json$/.test(path))
-      .sort()
-  : [];
-for (const file of skillFiles) {
+const skills = readdirSync(join(root, 'skills')).sort();
+for (const skill of skills) {
+  const file = `skills/${skill}/SKILL.md`;
   const text = readFileSync(join(root, file), 'utf8').replace(/\r\n?/g, '\n');
   checkToolNames(file, text);
   checkToolSwitches(file, text);
 }
+
+// The README's table of the skills: one row per skill, and none for others.
+const skillRows = (section('Skills', true) ?? []).flatMap(({ text }) => text.match(/^\| `(grimmory-[a-z-]+)` \|/)?.[1] ?? []);
+for (const skill of skills) if (!skillRows.includes(skill)) report(README, `the table of skills lacks ${skill}.`);
+for (const row of skillRows) if (!skills.includes(row)) report(README, `the table of skills names ${row}, which is not in skills/.`);
 
 if (problems.length > 0) {
   for (const problem of problems) console.error(problem);
@@ -230,6 +230,6 @@ if (problems.length > 0) {
   process.exitCode = 1;
 } else {
   console.log(
-    `check-docs: ${README} and ${skillFiles.length} skill files match the ${expected} registered tools.`,
+    `check-docs: ${README} and ${skills.length} skills match the ${expected} registered tools.`,
   );
 }

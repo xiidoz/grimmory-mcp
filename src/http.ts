@@ -18,6 +18,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import type { AddressInfo } from 'node:net';
 import { toNodeHandler } from '@modelcontextprotocol/node';
 import { createMcpHandler, type AuthInfo } from '@modelcontextprotocol/server';
+import type { SkillsExtension } from '@modelcontextprotocol/server/ext/skills';
 import { caller } from './confirmation.js';
 import type { ClientMetadataReader } from './oauth/clients.js';
 import { Grants } from './oauth/grants.js';
@@ -132,6 +133,7 @@ export interface HttpServerOptions {
   client: GrimmoryClient;
   readOnly: boolean;
   disabled: ReadonlySet<string>;
+  skills?: SkillsExtension;
   settings: HttpSettings;
   /** For tests: how client metadata documents are read. */
   clientMetadata?: ClientMetadataReader;
@@ -178,7 +180,7 @@ export async function startHttpServer(options: HttpServerOptions): Promise<HttpS
     (context) => {
       const grant = grantOf(context.authInfo);
       const readOnly = options.readOnly || grant?.grant.access === 'read';
-      return createGrimmoryServer(grant?.client ?? client, { readOnly, disabled: options.disabled }).server;
+      return createGrimmoryServer(grant?.client ?? client, { readOnly, disabled: options.disabled, skills: options.skills }).server;
     },
     { onerror: report },
   );

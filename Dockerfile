@@ -54,6 +54,7 @@ WORKDIR /app
 COPY package.json LICENSE ./
 COPY --from=deps /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
+COPY skills/ ./skills/
 
 # The port of `http`. The image has no health check: it serves stdio as well, where there is nothing to check;
 # a Compose file can check GET /health over HTTP (see the README).

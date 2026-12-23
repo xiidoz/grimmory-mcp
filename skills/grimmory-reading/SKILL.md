@@ -9,6 +9,8 @@ Track what you're reading, how much you've read, and what you think of books.
 
 ## Available Tools
 
+If a tool named here is missing from your tool list, it is turned off in the server, was not allowed at the sign-in, or needs a permission that the Grimmory account lacks. Tell the user so instead of working around it; grimmory_get_sign_in_status shows the account's permissions.
+
 - **grimmory_update_read_status** - Change a book's status
   - Status options:
     - `UNREAD` - Not started

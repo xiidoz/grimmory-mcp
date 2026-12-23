@@ -7,10 +7,12 @@ import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { SkillsClient } from "@modelcontextprotocol/client/ext/skills";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CONFIRM_ABOVE } from "../src/constants.js";
 import { readHttpSettings, startHttpServer, type HttpServer } from "../src/http.js";
 import { GrimmoryClient } from "../src/services/grimmory-client.js";
+import { loadServedSkills } from "../src/skills.js";
 import { setLogging } from "../src/utils.js";
 import { checkAnswer } from "./helpers/answer-check.js";
 import { confirmToken } from "./helpers/confirm-token.js";
@@ -46,9 +48,18 @@ afterEach(async () => {
 });
 
 /** Starts the server on a free port, with the test token and these settings on top. */
-async function start(env: Record<string, string> = {}, options: { readOnly?: boolean } = {}): Promise<HttpServer> {
+async function start(
+  env: Record<string, string> = {},
+  options: { readOnly?: boolean; skills?: Awaited<ReturnType<typeof loadServedSkills>> } = {},
+): Promise<HttpServer> {
   const settings = readHttpSettings({ GRIMMORY_MCP_HTTP_TOKEN: TOKEN, GRIMMORY_MCP_HTTP_PORT: "0", ...env });
-  server = await startHttpServer({ client: grimmory, readOnly: options.readOnly ?? false, disabled: new Set(), settings });
+  server = await startHttpServer({
+    client: grimmory,
+    readOnly: options.readOnly ?? false,
+    disabled: new Set(),
+    skills: options.skills,
+    settings,
+  });
   return server;
 }
 
@@ -190,6 +201,17 @@ describe("the HTTP server", () => {
     expect(transport.protocolVersion).toBe(LEGACY);
     expect(transport.sessionId).toBeUndefined();
     expect((await call(client, "grimmory_get_sign_in_status")).isError).toBe(false);
+  });
+
+  it.each([MODERN, LEGACY] as const)("serves its skills to clients of %s", async (revision) => {
+    await start({}, { skills: await loadServedSkills() });
+    const { client } = await connect({ revision });
+    const skills = new SkillsClient(client);
+
+    const listed = (await skills.list()).skills;
+
+    expect(listed).toHaveLength(5);
+    for (const skill of listed) expect((await skills.read(skill)).verified, skill.uri).toBe(true);
   });
 
   it("confirms a preview in a later request", async () => {

@@ -16,7 +16,7 @@ Thank you for considering a contribution. This document says how the project is 
 git clone https://github.com/xiidoz/grimmory-mcp.git
 cd grimmory-mcp
 npm ci            # installs the tools and the commit message hook, and builds dist/
-npm run check     # lint, typecheck, tests with coverage, build, smoke test and docs check
+npm run check     # lint, typecheck, tests with coverage, build, smoke test, docs check and package check
 ```
 
 The commands, the tests and the layout of `src/` are described under [Development](README.md#development) in the README.
@@ -73,6 +73,7 @@ The convention is checked twice. `npm ci` installs a git hook that rejects a mal
 - **The description begins with the change:** what was wrong or missing, as a user met it, then what is different now. Say how it was tested, and whether against the fake Grimmory only or against a throwaway instance as well.
 - `npm run check` passes. CI runs it on Linux and Windows, with Node.js 24 and 26, runs the integration tests and smoke-tests the Docker image.
 - A new or changed tool comes with tests against the fake Grimmory, and with the README's tool tables and the skills updated: `npm run check:docs` compares them with the tools the server registers.
+- Everything in `skills/` reaches the users: the server serves it, and the npm package and the Docker image contain it. So the folder holds only skills, each with a `name` and a `description` in its header. Put the description in quotes when it contains a colon followed by a space.
 - `CHANGELOG.md` and the version in `package.json` are not edited by hand: release-please writes them.
 
 Open the pull request against `main` of **xiidoz/grimmory-mcp**. This repository is a fork, and GitHub offers the original repository, bannert1337/grimmory-mcp, as the base of a new pull request: change it. With the GitHub CLI, name the repository: `gh pr create --repo xiidoz/grimmory-mcp --base main`.

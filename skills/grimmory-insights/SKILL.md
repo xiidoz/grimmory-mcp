@@ -1,5 +1,5 @@
 ---
-description: ALWAYS use this skill when the user mentions reading statistics, book recommendations, reviews, or their reading notebook. Triggers on: library stats, reading analytics, book suggestions, similar books, what to read next, review management, external reviews, notebook entries, highlights, bookmarks, books with notes, reading history, rating distributions, reading habits.
+description: ALWAYS use this skill when the user mentions reading statistics, book recommendations, reviews, or their reading notebook. Triggers on: library stats, reading analytics, book suggestions, similar books, what to read next, series progress, review management, external reviews, notebook entries, highlights, bookmarks, books with notes, reading history, rating distributions, reading habits.
 ---
 
 # Grimmory Insights & Recommendations
@@ -26,6 +26,13 @@ Access reading analytics, recommendations of similar books, reviews, and your re
   - For the finished books themselves, use grimmory_list_books (sort "dateFinished", dir "desc")
   - Takes libraryId, search and facets, as grimmory_list_books does
   - Needs the "View User Reading Statistics" permission or admin
+- **grimmory_list_series** - List your progress in each series, 50 series per page
+  - Returns per series: its state, its books, how many are read, the share read, your average rating and the title to read next
+  - The first page adds the totals of completed, in-progress and not-started series and the average share read, of all series whatever name and state ask for
+  - `name` finds series by part of their name; `state` is "in-progress", "paused", "not-started", "completed" or "abandoned"; `sort` is "progress" (default), "rating", "books" or "name"
+  - The title to read next is never a book being read now; for that one, and for missing numbers, use grimmory_get_series
+  - Takes libraryId, search and facets, as grimmory_list_books does
+  - Needs the "View User Reading Statistics" permission or admin
 - **grimmory_get_library_stats** - Get what the library holds
   - Returns: books per format, language, metadata score, page count and publication decade, and the top 10 authors, genres and series
   - `top` chooses the lists: author, genre, series, publisher, tag, mood; `by` ranks them by "books" (default), "read" or "rating"
@@ -38,6 +45,7 @@ Access reading analytics, recommendations of similar books, reviews, and your re
   - Requires bookId; limit 1-25 (default 10)
   - Works from one book, not from your reading history or ratings
   - For "what should I read next?", pick a book the user rated highly or finished recently (grimmory_list_books, sort "personalRating" or "dateFinished", dir "desc"), then skip results already READ
+  - To go on with a series instead, use grimmory_list_series with state "in-progress"
   - grimmory_get_recommendations is an old name for this tool and will be removed; use grimmory_get_similar_books
 
 ### Reviews Management
@@ -63,6 +71,7 @@ These are reviews Grimmory stored from metadata providers such as Goodreads or A
 "Show me my library statistics"
 "How many books have I read this year?"
 "When do I read most, and what is my longest streak?"
+"Which series have I started but not finished?"
 "What's my average rating?"
 "How many books am I currently reading?"
 "Show me a breakdown by read status"

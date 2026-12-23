@@ -153,6 +153,87 @@ describe("grimmory_get_reading_activity", () => {
   });
 });
 
+describe("grimmory_list_series", () => {
+  interface SeriesList {
+    content: Record<string, unknown>[];
+    page: object;
+    hasNext: boolean;
+    totals?: object;
+  }
+  const libraryId = () => readSeed().libraries.Reading.id;
+  const listSeries = async (args: object) => {
+    const result = await as.call("librarian", "grimmory_list_series", { libraryId: libraryId(), ...args });
+    expect(result.isError, result.text).toBe(false);
+    return result.json<SeriesList>();
+  };
+  /** The series of the Reading library with their numbers of books. */
+  const inLibrary = () => {
+    const names = readManifest()
+      .books.filter((book) => book.file.startsWith("Reading/"))
+      .flatMap((book) => book.metadata.seriesName ?? []);
+    return [...new Set(names)].map((series) => ({ series, books: names.filter((name) => name === series).length }));
+  };
+  /** The librarian has read the first of the three, given up on the last and not begun the one between. */
+  const holmes = {
+    series: "Sherlock Holmes",
+    state: "in-progress",
+    books: 3,
+    read: 1,
+    percentRead: 50,
+    averageRating: ratingOf("The Sign of the Four.epub"),
+    nextToRead: "The Hound of the Baskervilles",
+  };
+
+  it("gives each series with the account's progress and the next book, and the totals", async () => {
+    const all = inLibrary();
+
+    const list = await listSeries({});
+
+    expect(list.content[0]).toEqual(holmes);
+    expect(list.content.slice(1)).toEqual(
+      expect.arrayContaining(
+        all
+          .filter(({ series }) => series !== holmes.series)
+          .map((each) => ({ ...each, state: "not-started", read: 0, percentRead: 0, nextToRead: expect.any(String) as unknown })),
+      ),
+    );
+    expect(list.content).toHaveLength(all.length);
+    expect(list.page).toEqual({ number: 0, size: 50, totalElements: all.length, totalPages: 1 });
+    expect(list.hasNext).toBe(false);
+    expect(list.totals).toEqual({ series: all.length, completed: 0, inProgress: 1, notStarted: all.length - 1, averagePercentRead: 50 / all.length });
+  });
+
+  it("finds series by name and state, and sorts them", async () => {
+    const names = async (args: object) => (await listSeries(args)).content.map(({ series }) => series);
+    const all = inLibrary();
+
+    expect(await names({ name: "HOLMES" })).toEqual([holmes.series]);
+    expect(await names({ state: "in-progress" })).toEqual([holmes.series]);
+    expect(await names({ name: "holmes", state: "completed" })).toEqual([]);
+    expect((await names({ sort: "rating" }))[0]).toBe(holmes.series);
+    expect((await listSeries({ sort: "books" })).content.map(({ books }) => books)).toEqual(all.map(({ books }) => books).sort((a, b) => b - a));
+    // The names begin with different letters.
+    expect(await names({ sort: "name" })).toEqual(all.map(({ series }) => series).sort());
+  });
+
+  it("counts only the books of the selection", async () => {
+    const list = await listSeries({ facets: ["read_status:READ"] });
+
+    expect(list.content).toEqual([{ series: holmes.series, state: "completed", books: 1, read: 1, percentRead: 100, averageRating: holmes.averageRating }]);
+    expect(list.totals).toEqual({ series: 1, completed: 1, inProgress: 0, notStarted: 0, averagePercentRead: 100 });
+  });
+
+  it("gives a page past the last one empty, with the number of series", async () => {
+    const list = await listSeries({ page: 1 });
+
+    expect(list).toMatchObject({ content: [], hasNext: false, page: { number: 1, size: 50, totalElements: inLibrary().length, totalPages: 1 } });
+  });
+
+  it("is left out without the View User Reading Statistics permission, which Grimmory requires", async () => {
+    await as.expectWithheld("reader", "grimmory_list_series", {}, /"View User Reading Statistics" permission is missing/);
+  });
+});
+
 describe("grimmory_get_library_stats", () => {
   const { id: libraryId } = readSeed().libraries.Reading;
   const books = readManifest().books.filter((book) => book.file.startsWith("Reading/"));

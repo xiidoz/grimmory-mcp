@@ -39,6 +39,8 @@ import {
   SEARCHABLE_FACET_KEYS,
   SINCE_GRIMMORY_3_7,
   SPLIT_METADATA_TYPES,
+  SERIES_SORTS,
+  SERIES_STATES,
   TOP_KINDS,
   TOP_MEASURES,
 } from '../enums.js';
@@ -624,6 +626,20 @@ export const GetReadingActivityInputSchema = z
     timeZone: parsedText('timeZone must be a time zone of the IANA database, such as "Europe/Berlin"', timeZoneName)
       .optional()
       .describe('The time zone in which days and hours count, such as "Europe/Berlin". Default: the zone of this server, which the answer names.'),
+    ...statisticsSelection,
+  })
+  .strict();
+
+export const ListSeriesInputSchema = z
+  .object({
+    response_format: ResponseFormatSchema,
+    page: pageField.describe('Page number, starting at 0; a page has 50 series'),
+    name: nonEmptyText('name', 200).optional().describe('Only series with this text in their name, in any case'),
+    state: z.enum(SERIES_STATES, enumMessage('state', SERIES_STATES)).optional().describe('Only series in this state'),
+    sort: z
+      .enum(SERIES_SORTS, enumMessage('sort', SERIES_SORTS))
+      .default('progress')
+      .describe('Order: "progress" (largest share read first, default), "rating" (highest first), "books" (most first) or "name"'),
     ...statisticsSelection,
   })
   .strict();

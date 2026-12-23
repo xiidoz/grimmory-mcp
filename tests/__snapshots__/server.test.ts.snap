@@ -146,6 +146,12 @@ exports[`annotations > keeps the annotations stable 1`] = `
     true,
     false,
   ],
+  "grimmory_get_library_stats": [
+    true,
+    false,
+    true,
+    false,
+  ],
   "grimmory_get_lock_fields": [
     true,
     false,

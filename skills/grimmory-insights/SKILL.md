@@ -11,10 +11,17 @@ Access reading analytics, recommendations of similar books, reviews, and your re
 ### Statistics
 
 - **grimmory_get_stats** - Get your reading statistics
-  - Returns: books per read status, books per personal rating (1-10), and the progress at which unfinished books were left
+  - Returns by default: books per read status, books per personal rating (1-10), and the progress at which unfinished books were left
+  - `statistics` asks for others: "length" and "decade" (average rating by page count or publication decade), "outside" (your ratings against those of Goodreads, Amazon and others), "profile" (Reading DNA and Reading Habits scores)
+  - Takes libraryId, search and facets, as grimmory_list_books does, to count only those books
   - Has no dates: for a period such as "this year", list books with grimmory_list_books (sort "dateFinished", dir "desc") and count
   - Has no average rating: work it out from the rating rows (divide by 2 for stars)
   - Needs the "View User Reading Statistics" permission or admin
+- **grimmory_get_library_stats** - Get what the library holds
+  - Returns: books per format, language, metadata score, page count and publication decade, and the top 10 authors, genres and series
+  - `top` chooses the lists: author, genre, series, publisher, tag, mood; `by` ranks them by "books" (default), "read" or "rating"
+  - Takes libraryId, search and facets, as grimmory_list_books does
+  - Needs the "View Library Statistics" permission or admin
 
 ### Recommendations
 

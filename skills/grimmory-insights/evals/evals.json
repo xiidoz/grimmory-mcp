@@ -4,14 +4,14 @@
     {
       "id": 1,
       "prompt": "Show me my library statistics",
-      "expected_output": "Call grimmory_get_stats and display statistics",
+      "expected_output": "Call grimmory_get_library_stats and display what the library holds",
       "files": [],
       "assertions": [
         {
-          "name": "gets_stats",
+          "name": "gets_library_stats",
           "description": "Should retrieve library statistics",
           "type": "tool_call",
-          "tool_name": "grimmory_get_stats"
+          "tool_name": "grimmory_get_library_stats"
         }
       ]
     },

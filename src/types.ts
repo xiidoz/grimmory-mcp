@@ -521,11 +521,56 @@ export type SidecarSyncStatus = 'IN_SYNC' | 'OUTDATED' | 'MISSING' | 'CONFLICT' 
 // Statistics
 // ---------------------------------------------------------------------------
 
-/** model/dto/stats/StatsResponses.java: GET /stats/reading/distribution/{dimension}. */
+/** model/dto/stats/StatsResponses.java: GET /stats/reading/distribution/{dimension} and /stats/library/distribution/{dimension}. */
 export interface Distribution {
   rows: Array<{ value: string | number | null; books: number }>;
   other?: number | null;
   average?: number | null;
+}
+
+/** StatsResponses.Rows, which holds the cells below. */
+export interface StatRows<T> {
+  rows: T[];
+}
+
+/** GET /stats/reading/length: rated books per page count band and personal rating. */
+export interface LengthCell {
+  band: string;
+  rating: number;
+  books: number;
+}
+
+/** GET /stats/reading/decade: rated books per publication decade and personal rating. */
+export interface DecadeCell {
+  decade: number;
+  rating: number;
+  books: number;
+}
+
+/**
+ * GET /stats/reading/comparison: books per outside rating, in half stars from 0 to 10, and personal rating from 1 to
+ * 10. gapSum adds up how many stars, of 5, the personal ratings are above the outside ones.
+ */
+export interface ComparisonCell {
+  outside: number;
+  rating: number;
+  books: number;
+  gapSum: number;
+}
+
+/** GET /stats/reading/profile: a score from 0 to 100 of Reading DNA ("dna") or Reading Habits ("habits"). */
+export interface ProfileRow {
+  profile: string;
+  trait: string;
+  score: number;
+}
+
+/** GET /stats/library/top/{kind}: a name with its books, also per read status, and its average personal rating. */
+export interface TopName {
+  name: string;
+  books: number;
+  statuses?: Array<{ status: string; books: number }> | null;
+  rating?: number | null;
 }
 
 // ---------------------------------------------------------------------------

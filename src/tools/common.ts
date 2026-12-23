@@ -348,12 +348,36 @@ export function confirmation(
 }
 
 /**
- * The facet parameter of Grimmory's book list, such as ["author:Austen, Jane"]. Grimmory v3.6.0 splits a lone facet at
- * its commas, so a single facet is sent twice; v3.7.0 takes it whole, and the second copy changes nothing.
+ * The facet parameter of Grimmory's book list and statistics, such as ["author:Austen, Jane"]. Grimmory v3.6.0 splits a
+ * lone facet at its commas, and v3.7.0 still does for the library statistics, so a single facet is sent twice; where
+ * Grimmory takes it whole, the second copy changes nothing.
  */
 export function facetParam(facets: readonly string[]): string[] | undefined {
   if (facets.length === 0) return undefined;
   return facets.length === 1 ? [facets[0]!, facets[0]!] : [...facets];
+}
+
+/** The books that a call selects, for the book list, its facets or a statistic. */
+export interface BookSelection {
+  libraryId?: number | undefined;
+  search?: string | undefined;
+  facets?: string[] | undefined;
+}
+
+/** Grimmory's parameters for a selection of books: the library is one more facet. */
+export function selectionParams(selection: BookSelection) {
+  const facets = [...(selection.libraryId === undefined ? [] : [`library:${selection.libraryId}`]), ...(selection.facets ?? [])];
+  return { facet: facetParam(facets), query: selection.search };
+}
+
+/** 'For library 3, the search "holmes" and the facets "genre:Poetry", "-read_status:READ".', or undefined for all books. */
+export function selectionNote(selection: BookSelection): string | undefined {
+  const parts = [
+    selection.libraryId === undefined ? undefined : `library ${selection.libraryId}`,
+    selection.search === undefined ? undefined : `the search "${selection.search}"`,
+    selection.facets?.length ? `the facet${selection.facets.length === 1 ? '' : 's'} ${selection.facets.map((facet) => `"${facet}"`).join(', ')}` : undefined,
+  ].filter((part): part is string => part !== undefined);
+  return parts.length > 0 ? `For ${andList(parts)}.` : undefined;
 }
 
 /**

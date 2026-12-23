@@ -9,6 +9,8 @@ Manage authors in Grimmory: search, update, match with author data from Audible,
 
 ## Available Tools
 
+If a tool named here is missing from your tool list, it is turned off in the server, was not allowed at the sign-in, or needs a permission that the Grimmory account lacks. Tell the user so instead of working around it; grimmory_get_sign_in_status shows the account's permissions.
+
 ### Author Discovery
 
 - **grimmory_list_authors** - List authors with pagination and search

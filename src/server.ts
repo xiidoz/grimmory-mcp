@@ -3,6 +3,7 @@
  */
 
 import { McpServer } from '@modelcontextprotocol/server';
+import type { SkillsExtension } from '@modelcontextprotocol/server/ext/skills';
 import type { GrimmoryClient } from './services/grimmory-client.js';
 import { ResponseFormatter } from './services/response-formatter.js';
 import { registerAuthorTools } from './tools/authors.js';
@@ -31,6 +32,8 @@ export const SERVER_VERSION = '0.1.0'; // x-release-please-version
 
 export interface GrimmoryServerOptions extends ToolSelection {
   formatter?: ResponseFormatter;
+  /** The skills to serve besides the tools, from loadServedSkills. One set does for any number of servers. */
+  skills?: SkillsExtension;
 }
 
 /**
@@ -42,7 +45,7 @@ export function createGrimmoryServer(
   client: GrimmoryClient,
   options: GrimmoryServerOptions = {},
 ): { server: McpServer; tools: GatedToolServer } {
-  const server = new McpServer({ name: SERVER_NAME, version: SERVER_VERSION });
+  const server = new McpServer({ name: SERVER_NAME, version: SERVER_VERSION }, { extensions: options.skills ? [options.skills] : [] });
   const tools = createToolServer(server, { readOnly: options.readOnly, disabled: options.disabled });
   const formatter = options.formatter ?? new ResponseFormatter();
 

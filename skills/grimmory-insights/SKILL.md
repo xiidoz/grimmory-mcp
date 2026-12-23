@@ -1,5 +1,6 @@
 ---
-description: ALWAYS use this skill when the user mentions reading statistics, book recommendations, reviews, or their reading notebook. Triggers on: library stats, reading analytics, book suggestions, similar books, what to read next, series progress, review management, external reviews, notebook entries, highlights, bookmarks, books with notes, reading history, rating distributions, reading habits.
+name: grimmory-insights
+description: "ALWAYS use this skill when the user mentions reading statistics, book recommendations, reviews, or their reading notebook. Triggers on: library stats, reading analytics, book suggestions, similar books, what to read next, series progress, review management, external reviews, notebook entries, highlights, bookmarks, books with notes, reading history, rating distributions, reading habits."
 ---
 
 # Grimmory Insights & Recommendations
@@ -7,6 +8,8 @@ description: ALWAYS use this skill when the user mentions reading statistics, bo
 Access reading analytics, recommendations of similar books, reviews, and your reading notebook with all notes and highlights.
 
 ## Available Tools
+
+If a tool named here is missing from your tool list, it is turned off in the server, was not allowed at the sign-in, or needs a permission that the Grimmory account lacks. Tell the user so instead of working around it; grimmory_get_sign_in_status shows the account's permissions.
 
 ### Statistics
 

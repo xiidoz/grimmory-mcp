@@ -20,6 +20,7 @@ import { DISABLE_TOOLS_ENV, ENABLE_TOOLS_ENV, READ_ONLY_ENV, TESTED_GRIMMORY } f
 import { readHttpSettings, startHttpServer, type HttpServer, type HttpSettings } from './http.js';
 import { createGrimmoryServer } from './server.js';
 import { ConfigurationError, GrimmoryClient, readClientConfig, type GrimmoryClientConfig } from './services/grimmory-client.js';
+import { loadServedSkills } from './skills.js';
 import { parseReadOnly, parseToolNames } from './tools/common.js';
 import { logError, logInfo } from './utils.js';
 
@@ -126,10 +127,12 @@ async function main(transport: 'stdio' | 'http', args: string[] = []) {
     if (!authResult.success) logInfo('The server starts anyway: its tools answer with the reason until a sign-in works.');
   }
 
+  const skills = await loadServedSkills();
+
   // Over stdio, the SDK builds a server when the client's first message arrives, and builds a second one when a client
   // asks server/discover and then opens with initialize after all. The first one is built here, for the log line; over
   // HTTP, every request gets one of its own.
-  const created = createGrimmoryServer(client, { readOnly, disabled });
+  const created = createGrimmoryServer(client, { readOnly, disabled, skills });
   const { tools } = created;
   const unknown = [...disabled].filter((name) => !tools.registered.includes(name));
   if (unknown.length > 0) logInfo(`${DISABLE_TOOLS_ENV} ignores ${unknown.join(', ')}: there is no such tool.`);
@@ -143,14 +146,14 @@ async function main(transport: 'stdio' | 'http', args: string[] = []) {
   );
 
   if (httpSettings) {
-    httpServer = await startHttpServer({ client, readOnly, disabled, settings: httpSettings });
+    httpServer = await startHttpServer({ client, readOnly, disabled, skills, settings: httpSettings });
     logInfo(`Serving MCP at ${httpServer.url}`);
     return;
   }
 
   let unused: McpServer | undefined = created.server;
   const nextServer = (): McpServer => {
-    const server = unused ?? createGrimmoryServer(client, { readOnly, disabled }).server;
+    const server = unused ?? createGrimmoryServer(client, { readOnly, disabled, skills }).server;
     unused = undefined;
     return server;
   };

@@ -9,6 +9,7 @@ Tested with **Grimmory v3.6.0 and v3.7.0**.
 ## Features
 
 - **70 tools** for books, libraries, shelves, authors, reading status, notes, reviews, metadata, metadata fetch jobs, covers, file moves, sidecar files and statistics
+- **Five skills** that tell the assistant how to use the tools together, for clients that load skills from MCP servers. See [Skills](#skills)
 - **Write tools are marked as such**, so clients that honour MCP tool annotations can ask before each change. Turn them all off with one setting, or single tools by name
 - **Checks before risky changes**: a change to many books first shows what it would change and waits for a confirmation, and the server refuses metadata changes that would make Grimmory move one book's file onto another's. See [Safety](#safety)
 - **Signs in with a session you store once in a terminal**, also through Grimmory's single sign-on, so that no password sits in the client's configuration; or with username and password, or through the proxy in front of Grimmory. Renews the session on its own. Starts even when the sign-in fails, and says why in every tool's answer
@@ -519,6 +520,27 @@ What these notes say Grimmory does holds for the versions the server is tested w
 |---|---|
 | `grimmory_get_sign_in_status` | How the server signs in to Grimmory, whether that works, and why not; never shows a password or token |
 
+## Skills
+
+Besides its tools, the server offers five [skills](https://agentskills.io): instructions on which tools to use for a task and what to watch out for. The assistant loads one when your request fits it.
+
+| Skill | What it is for |
+|---|---|
+| `grimmory-library` | Libraries, shelves, series, and finding books |
+| `grimmory-reading` | Reading status, progress, ratings and book notes |
+| `grimmory-insights` | Statistics, what to read next, reviews, and highlights from Grimmory's reader |
+| `grimmory-metadata` | Editing and fetching metadata, covers, locks, sidecar files and moving book files |
+| `grimmory-authors` | Author details, matching with Audible, and author photos |
+
+There is nothing to install. Clients that support MCP's [Skills extension](https://modelcontextprotocol.io/extensions/skills/overview) get the skills from the server, in the version that fits its tools:
+
+- **Claude Code** from version 2.1.331 on, in the terminal, the IDE extensions and the desktop app, but not with `claude -p` or the Agent SDK ([where they are supported](https://code.claude.com/docs/en/mcp#where-mcp-skills-are-supported)). With the server added as `grimmory`, a skill's command is `/grimmory:grimmory-library`. To keep Claude Code from loading them, add the rule `Skill(mcp__grimmory__*)` to `deny` in its permissions.
+- **Chats in Claude**, on the web and in the desktop and mobile apps, when the server is added as a connector ([where they load](https://claude.com/docs/connectors/building/skills)).
+
+On Team and Enterprise plans, the organization may have to turn on skills from MCP servers first. All other clients use the tools without the skills. For a client that reads skills from disk, copy the folders in `skills/` to where it looks for them, and copy them again after an update.
+
+The server offers all five skills even when some tools are turned off or the account lacks their permissions. Each skill tells the assistant what a missing tool means.
+
 ## Examples
 
 ```
@@ -548,6 +570,7 @@ What these notes say Grimmory does holds for the versions the server is tested w
 ### Using the tools
 
 - **A tool is missing.** The account may lack its permission (see [Permissions](#permissions)), or `GRIMMORY_MCP_READ_ONLY` or `GRIMMORY_MCP_DISABLE_TOOLS` turned it off (see [Turning tools off](#turning-tools-off)).
+- **The skills are missing.** Check that your client supports them (see [Skills](#skills)). Claude Code shows them only when `/mcp` lists a **Protocol** for the server, which takes a start within 3 seconds; the server signs in to Grimmory first, so a slow Grimmory can delay it. Select **Reconnect** there to try again. If the server cannot read a skill, its log says so.
 - **403 or "Access denied".** The library is not assigned to the account, or an admin took away a permission since the server last read them; see [Permissions](#permissions).
 - **"answered with its web page".** `GRIMMORY_URL` points somewhere other than Grimmory, or your Grimmory version lacks this route. The server is tested with the Grimmory versions named at the top.
 
@@ -577,14 +600,15 @@ npm run typecheck         # type-check the source and the tests
 npm run lint              # lint with ESLint and typescript-eslint
 npm run smoke             # start the built server against a fake Grimmory
 npm run check:docs        # compare the README and the skills with the registered tools
-npm run check             # lint, typecheck, test:coverage, build, smoke and check:docs
+npm run check:package     # check which files the npm package would hold
+npm run check             # lint, typecheck, test:coverage, build, smoke, check:docs and check:package
 ```
 
-The tests replace `fetch` with a fake Grimmory, so they need no server. The fake answers as a real Grimmory answered in the integration tests (the recordings in `tests/fixtures/grimmory/`), and the tests check the method, path, query and body of every request. The smoke test starts `dist/index.js` against a small fake Grimmory on 127.0.0.1 and checks the protocol, both the 2026-07-28 opening and the 2025 one, the tool list, also for an account without permissions, sign-in failure and shutdown, over stdio and with `http`, and OAuth's sign-in page with single sign-on. `SMOKE_IMAGE=grimmory-mcp npm run smoke` runs it against a Docker image instead; with Docker Desktop, also set `SMOKE_DOCKER_HOST=host.docker.internal`.
+The tests replace `fetch` with a fake Grimmory, so they need no server. The fake answers as a real Grimmory answered in the integration tests (the recordings in `tests/fixtures/grimmory/`), and the tests check the method, path, query and body of every request. The smoke test starts `dist/index.js` against a small fake Grimmory on 127.0.0.1 and checks the protocol, both the 2026-07-28 opening and the 2025 one, the tool list, also for an account without permissions, the skills, sign-in failure and shutdown, over stdio and with `http`, and OAuth's sign-in page with single sign-on. `SMOKE_IMAGE=grimmory-mcp npm run smoke` runs it against a Docker image instead; with Docker Desktop, also set `SMOKE_DOCKER_HOST=host.docker.internal`.
 
 The integration tests need Docker. `npm run test:integration` builds the server and starts, with `integration/compose.yaml`, the newest of the tested Grimmory versions, MariaDB, and Dex as Grimmory's OIDC provider. It seeds them with two libraries, five accounts with different permissions and one that signs in through Dex, shelves, reading state, notes and reviews, and calls the tools through the built server as a client would: first the tools that only read, then those that write. A proxy between the server and Grimmory records the requests and the answers, and the recordings that the fake answers from must still match them: a difference fails the run, and `npm run test:integration -- -u` writes the new answers into the recordings. Grimmory stays off the internet: the seed switches off everything in it that reaches out, and its container gets a DNS server that answers nothing, for the author searches that no setting covers. The libraries hold a fixed test set of public-domain books, committed under `integration/library/`: EPUBs from [Standard Ebooks](https://standardebooks.org), and comics, a PDF and audiobooks made by `integration/build-library.mjs`. `integration/library/library.json` lists them, with the metadata Grimmory stores for each, which the tests compare against. The tests use a copy of the set, and everything is removed afterwards; `npm run test:integration -- --keep` leaves the instance running, as the tests left it, and `node integration/run.mjs --down` removes it. `GRIMMORY_IT_IMAGE` runs them against another Grimmory image, named with its tag, and `GRIMMORY_IT_TRANSPORT=http` talks to the server over HTTP instead of stdio. CI runs them over both, and also against the older tested version, without comparing the recordings, which hold the newest version's answers.
 
-GitHub Actions runs `npm ci`, these checks and `npm pack --dry-run` on Linux and Windows with Node.js 24 and 26, runs the integration tests on Linux and smoke-tests the Docker image. Every day it also runs the integration tests against Grimmory's newest release and nightly image, if they are new, and keeps an issue open while they fail.
+GitHub Actions runs `npm ci` and these checks on Linux and Windows with Node.js 24 and 26, runs the integration tests on Linux and smoke-tests the Docker image. Every day it also runs the integration tests against Grimmory's newest release and nightly image, if they are new, and keeps an issue open while they fail.
 
 ```
 src/
@@ -593,6 +617,7 @@ src/
 ├── http.ts                    # MCP over Streamable HTTP: the token, the checks, the shutdown
 ├── lib.ts                     # library entry: what other programs import
 ├── server.ts                  # builds the MCP server and registers the tools
+├── skills.ts                  # reads the skills that the server serves
 ├── permissions.ts             # Grimmory's permissions, and the tools each one unlocks
 ├── confirmation.ts            # the signed tokens that confirm a large change
 ├── naming-pattern.ts          # where Grimmory puts a book's files
@@ -609,10 +634,11 @@ src/
 │   ├── locked-file.ts         # files that several processes change
 │   └── response-formatter.ts  # structured content, and its text as JSON or Markdown
 └── tools/                     # one file per tool group; common.ts holds what they share
+skills/                        # the skills: one folder each, with its SKILL.md
 tests/                         # Vitest tests against a fake Grimmory
 tests/integration/             # Vitest tests against a real Grimmory
 integration/                   # the integration stack: compose file, test set, seed and runner
-scripts/                       # smoke test and documentation check
+scripts/                       # smoke test, documentation check and package check
 ```
 
 ## Contributing

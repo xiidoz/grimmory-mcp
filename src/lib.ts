@@ -23,6 +23,7 @@ export {
   type SignInStatus,
   type SseResult,
 } from './services/grimmory-client.js';
+export { loadServedSkills } from './skills.js';
 export { ResponseFormatter, type FormattedResponse, type ResponseFormat } from './services/response-formatter.js';
 export { PERMISSION_LABELS, type Account, type Permission } from './permissions.js';
 export {

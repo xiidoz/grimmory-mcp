@@ -1,11 +1,13 @@
 ---
 name: grimmory-library
-description: Use for interacting with Grimmory book libraries. Trigger on: library management, shelf browsing, book discovery, searching collections, listing books, pagination, filtering.
+description: "Use for interacting with Grimmory book libraries. Trigger on: library management, shelf browsing, book discovery, searching collections, listing books, pagination, filtering."
 ---
 
 # Grimmory Library Management
 
 ## Available Tools
+
+If a tool named here is missing from your tool list, it is turned off in the server, was not allowed at the sign-in, or needs a permission that the Grimmory account lacks. Tell the user so instead of working around it; grimmory_get_sign_in_status shows the account's permissions.
 
 ### Library Management
 - **grimmory_list_libraries** - List all libraries

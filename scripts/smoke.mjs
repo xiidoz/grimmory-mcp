@@ -16,7 +16,7 @@
 
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { createServer, get, request as httpRequest } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -71,6 +71,9 @@ const ENVELOPE = {
   'io.modelcontextprotocol/clientInfo': INITIALIZE.clientInfo,
 };
 
+/** The skills the server must serve, as skills/ holds them; the image has a copy of its own. */
+const SKILLS = readdirSync(new URL('../skills', import.meta.url));
+
 /** What dist/lib.js must export. */
 const LIBRARY_EXPORTS = [
   'createGrimmoryServer',
@@ -79,6 +82,7 @@ const LIBRARY_EXPORTS = [
   'GrimmoryClient',
   'ConfigurationError',
   'readClientConfig',
+  'loadServedSkills',
   'ResponseFormatter',
   'parseToolNames',
   'parseReadOnly',
@@ -528,6 +532,18 @@ function expectNames(names, expected) {
   }
 }
 
+/** Throw unless the server lists every skill and hands out its file. `ask` sends a request and gives its result. */
+async function expectSkills(ask) {
+  const { skills } = await ask('skills/list', {});
+  expectNames(skills.map((skill) => skill.frontmatter.name), SKILLS);
+  for (const { uri, frontmatter } of skills) {
+    const { contents } = await ask('resources/read', { uri });
+    const file = readFileSync(new URL(`../skills/${frontmatter.name}/SKILL.md`, import.meta.url), 'utf8');
+    if (contents?.[0]?.text !== file) throw new Error(`${uri} is not the file in skills/: ${excerpt(contents?.[0]?.text ?? '')}`);
+  }
+  return `all ${skills.length} skills, each as in skills/`;
+}
+
 /** Throw unless a grimmory_list_libraries result names the fake library. */
 function expectLibraryListed(result) {
   const text = (result?.content ?? []).map((part) => part.text ?? '').join('\n');
@@ -602,6 +618,8 @@ async function checkSession(tools) {
         return `all ${names.length} tools`;
       });
 
+      await check('skills/list and resources/read', () => expectSkills((method, params) => server.request(method, params)));
+
       await check('tools/call grimmory_list_libraries', async () => {
         expectLibraryListed(await server.request('tools/call', { name: 'grimmory_list_libraries', arguments: {} }));
         return 'lists the fake library';
@@ -673,6 +691,9 @@ async function checkModernSession(tools) {
       expectLibraryListed(await server.request('tools/call', params));
       return `all ${names.length} tools; grimmory_list_libraries lists the fake library`;
     });
+    await check('skills/list and resources/read (2026-07-28)', () =>
+      expectSkills((method, params) => server.request(method, { ...params, _meta: ENVELOPE })),
+    );
   });
 }
 
@@ -1083,7 +1104,7 @@ async function checkHttp(tools) {
     return message.result;
   };
   const modern = (method, params = {}) =>
-    rpc(method, { ...params, _meta: ENVELOPE }, { 'Mcp-Protocol-Version': '2026-07-28', 'Mcp-Method': method, ...(params.name ? { 'Mcp-Name': params.name } : {}) });
+    rpc(method, { ...params, _meta: ENVELOPE }, { 'Mcp-Protocol-Version': '2026-07-28', 'Mcp-Method': method, ...((params.name ?? params.uri) ? { 'Mcp-Name': params.name ?? params.uri } : {}) });
   const failedBefore = failed;
   try {
     let serving = false;
@@ -1127,6 +1148,7 @@ async function checkHttp(tools) {
       expectLibraryListed(await modern('tools/call', { name: 'grimmory_list_libraries', arguments: {} }));
       return `all ${names.length} tools; grimmory_list_libraries lists the fake library`;
     });
+    await check('http: skills/list and resources/read (2026-07-28)', () => expectSkills(modern));
     await check('http: initialize and tools/call (2025)', async () => {
       const result = await rpc('initialize', INITIALIZE);
       if (result?.protocolVersion !== INITIALIZE.protocolVersion) throw new Error(`initialize agreed on ${result?.protocolVersion}`);

@@ -2,11 +2,23 @@
  * Grimmory MCP Server - Statistics
  *
  * Grimmory gives the statistics as the cells of its charts, such as one number of books for each pair of page count
- * band and rating. The functions here condense them into one row per band, decade or name.
+ * band and rating. The functions here condense them into one row per band, decade, name, weekday or hour.
  */
 
 import { METADATA_SCORE_BANDS, PAGE_BANDS, type LibraryDistribution, type TopKind, type TopMeasure } from './enums.js';
-import type { ComparisonCell, DecadeCell, Distribution, LengthCell, ProfileRow, TopName } from './types.js';
+import type { Period } from './period.js';
+import type {
+  ActivityMonth,
+  ComparisonCell,
+  DecadeCell,
+  Distribution,
+  FinishedBook,
+  FinishTimes,
+  LengthCell,
+  ProfileRow,
+  ReadingSlots,
+  TopName,
+} from './types.js';
 
 /** The statistics of grimmory_get_stats: those asked for, and the books they count. */
 export interface ReadingStatistics {
@@ -52,6 +64,54 @@ export interface RankedName {
   read: number;
   averageRating?: number;
 }
+
+/** The answer of grimmory_get_reading_activity: what Grimmory has for the period. */
+export interface ReadingActivity {
+  period: string;
+  timeZone: string;
+  selection: string;
+  readingTime: ReadingTime;
+  books?: BookActivity;
+  /** The number of days with a session. */
+  readingDays?: number;
+  sessionsPerDay?: Record<string, number>;
+  streaks?: { current: number; longest: number };
+  genres?: Array<{ genre: string; minutes: number }>;
+  daysToFinish?: DaysToFinish;
+  sessions?: Array<{ bookId: number; title: string; start: string; end: string }>;
+  notes: string[];
+}
+
+export interface ReadingTime {
+  minutes: number;
+  /** All seven, with how many of them the period had since the first session. */
+  weekdays: Array<{ weekday: string; minutes: number; days: number }>;
+  /** The hours in which reading began. */
+  hours: Array<{ hour: number; minutes: number }>;
+}
+
+interface BookCounts {
+  added: number;
+  finished: number;
+  pagesFinished: number;
+  backlogChange: number;
+}
+
+/** The books of a period, and of each of its months or years with any. */
+export interface BookActivity extends BookCounts {
+  breakdown?: Array<{ period: string } & BookCounts>;
+}
+
+export interface DaysToFinish {
+  books: number;
+  median?: number;
+  quickest?: { title: string; days: number };
+  longest?: { title: string; days: number };
+  /** With up to five titles each, the quickest first. */
+  bands: Array<{ band: string; books: number; titles: Array<{ title: string; days: number }> }>;
+}
+
+const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 
 const round = (value: number) => Math.round(value * 100) / 100;
 
@@ -140,4 +200,51 @@ export function rankedNames(rows: TopName[]): RankedName[] {
     read: (statuses ?? []).find(({ status }) => status === 'READ')?.books ?? 0,
     ...(rating == null ? {} : { averageRating: round(rating) }),
   }));
+}
+
+export const minutes = (seconds: number) => Math.round(seconds / 60);
+
+/** The title of a book, which Grimmory may not have. */
+export const titleOf = (book: { title: string | null }) => book.title ?? 'Untitled';
+
+/** The reading time in all, per weekday and per hour. */
+export function readingTime({ rows, days }: ReadingSlots): ReadingTime {
+  const sum = (kept: (row: ReadingSlots['rows'][number]) => boolean) =>
+    minutes(rows.filter(kept).reduce((seconds, row) => seconds + row.seconds, 0));
+  const hours = [...new Set(rows.map((row) => row.hour))].sort((a, b) => a - b);
+  return {
+    minutes: sum(() => true),
+    weekdays: WEEKDAYS.map((weekday, index) => ({ weekday, minutes: sum((row) => row.weekday === index + 1), days: days[index] ?? 0 })),
+    hours: hours.map((hour) => ({ hour, minutes: sum((row) => row.hour === hour) })),
+  };
+}
+
+/** The books of a period: of all time per year, of a year per month. */
+export function bookActivity({ kind, text }: Period, months: ActivityMonth[]): BookActivity {
+  const count = (rows: ActivityMonth[]): BookCounts => {
+    const sum = (value: (row: ActivityMonth) => number) => rows.reduce((total, row) => total + value(row), 0);
+    return {
+      added: sum((row) => row.added),
+      finished: sum((row) => row.finished),
+      pagesFinished: sum((row) => row.finishedPages),
+      backlogChange: sum((row) => row.backlogChange),
+    };
+  };
+  const rows = kind === 'all' ? months : months.filter(({ month }) => month.startsWith(text));
+  if (kind === 'month') return count(rows);
+  const partOf = ({ month }: ActivityMonth) => (kind === 'all' ? month.slice(0, 4) : month);
+  const parts = [...new Set(rows.map(partOf))];
+  return { ...count(rows), breakdown: parts.map((period) => ({ period, ...count(rows.filter((row) => partOf(row) === period)) })) };
+}
+
+/** The days from the first session of a book to its finish date. */
+export function daysToFinish({ rows, median, quickest, longest }: FinishTimes): DaysToFinish {
+  const finished = (book: FinishedBook) => ({ title: titleOf(book), days: book.days });
+  return {
+    books: rows.reduce((sum, row) => sum + row.books, 0),
+    ...(median == null ? {} : { median }),
+    ...(quickest ? { quickest: finished(quickest) } : {}),
+    ...(longest ? { longest: finished(longest) } : {}),
+    bands: rows.map(({ band, books, titles }) => ({ band, books, titles: titles.map(finished) })),
+  };
 }

@@ -14,8 +14,17 @@ Access reading analytics, recommendations of similar books, reviews, and your re
   - Returns by default: books per read status, books per personal rating (1-10), and the progress at which unfinished books were left
   - `statistics` asks for others: "length" and "decade" (average rating by page count or publication decade), "outside" (your ratings against those of Goodreads, Amazon and others), "profile" (Reading DNA and Reading Habits scores)
   - Takes libraryId, search and facets, as grimmory_list_books does, to count only those books
-  - Has no dates: for a period such as "this year", list books with grimmory_list_books (sort "dateFinished", dir "desc") and count
+  - Has no dates: for a period such as "this year", use grimmory_get_reading_activity
   - Has no average rating: work it out from the rating rows (divide by 2 for stars)
+  - Needs the "View User Reading Statistics" permission or admin
+- **grimmory_get_reading_activity** - Get how much you read in a period, and when
+  - `period`: "all", a year "2026", a month "2026-12" or an ISO week "2026-W52"; the current year by default
+  - Returns: reading time in all, per weekday and per hour; except for a week, also books added and finished, pages finished, change of the backlog and days with reading
+  - A year or all time adds the streaks; a year the days it took to finish the books; all time the reading time per genre; a month the sessions per day; a week its single sessions
+  - `timeZone` such as "Europe/Berlin" sets where days begin; give the user's zone when you know it and the answer names another
+  - Reading time counts only sessions in Grimmory's web reader and from apps that send them, not reading on a Kobo or KOReader: say so when it looks too low
+  - For the finished books themselves, use grimmory_list_books (sort "dateFinished", dir "desc")
+  - Takes libraryId, search and facets, as grimmory_list_books does
   - Needs the "View User Reading Statistics" permission or admin
 - **grimmory_get_library_stats** - Get what the library holds
   - Returns: books per format, language, metadata score, page count and publication decade, and the top 10 authors, genres and series
@@ -53,6 +62,7 @@ These are reviews Grimmory stored from metadata providers such as Goodreads or A
 ```
 "Show me my library statistics"
 "How many books have I read this year?"
+"When do I read most, and what is my longest streak?"
 "What's my average rating?"
 "How many books am I currently reading?"
 "Show me a breakdown by read status"

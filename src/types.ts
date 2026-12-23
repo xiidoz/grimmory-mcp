@@ -573,6 +573,52 @@ export interface TopName {
   rating?: number | null;
 }
 
+/** GET /stats/reading/slots: reading time per weekday (1 is Monday) and hour, and how many of each weekday, from Monday, the period has. */
+export interface ReadingSlots {
+  rows: Array<{ weekday: number; hour: number; seconds: number }>;
+  days: number[];
+}
+
+/** GET /stats/reading/activity: a month, such as "2026-12", in which books were added or finished. */
+export interface ActivityMonth {
+  month: string;
+  added: number;
+  finished: number;
+  finishedPages: number;
+  backlogChange: number;
+}
+
+/** GET /stats/reading/days: the days of a year with sessions, and the streaks of all time. */
+export interface ReadingDays {
+  rows: Array<{ day: string; sessions: number }>;
+  streaks: { current: number; longest: number; readingDays: number };
+}
+
+/** GET /stats/reading/genres: reading time of a genre. */
+export interface GenreTime {
+  genre: string;
+  seconds: number;
+}
+
+/** GET /stats/reading/week: the sessions of a week, of which Grimmory gives at most 200. */
+export interface ReadingWeek {
+  rows: Array<{ bookId: number; title: string | null; start: string; end: string }>;
+  truncated: boolean;
+}
+
+/** GET /stats/reading/days-to-finish: books by the days from their first session to their finish date. */
+export interface FinishTimes {
+  rows: Array<{ band: string; books: number; titles: FinishedBook[] }>;
+  median?: number | null;
+  quickest?: FinishedBook | null;
+  longest?: FinishedBook | null;
+}
+
+export interface FinishedBook {
+  title: string | null;
+  days: number;
+}
+
 // ---------------------------------------------------------------------------
 // Settings (only what this server reads)
 // ---------------------------------------------------------------------------

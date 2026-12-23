@@ -27,6 +27,10 @@ const decadeOf = (date: string | undefined) => Math.floor(Number(date?.slice(0, 
 /** The librarian's rating of a book in the Reading library. */
 const ratingOf = (file: string) => READING.librarian!.rating!.find(([rated]) => rated === file)![1];
 
+/** The number of books per value, as rows in no fixed order. */
+const counts = (values: (string | number | null)[]) =>
+  expect.arrayContaining([...new Set(values)].map((value) => ({ value, books: values.filter((each) => each === value).length }))) as unknown;
+
 const as = accounts();
 afterAll(() => as.close());
 
@@ -39,11 +43,10 @@ describe("grimmory_get_stats", () => {
 
     expect(result.isError, result.text).toBe(false);
     const { status, rating } = result.json<{ status: Distribution; rating: Distribution }>();
-    const statuses = librarian.status!.map(([, value]) => ({ value, books: 1 }));
-    expect(status.rows).toEqual(
-      expect.arrayContaining([...statuses, { value: "UNSET", books: books - statuses.length }]),
-    );
-    expect(status.rows).toHaveLength(statuses.length + 1);
+    const statuses = librarian.status!.map(([, value]) => value);
+    const unset = Array<string>(books - statuses.length).fill("UNSET");
+    expect(status.rows).toEqual(counts([...statuses, ...unset]));
+    expect(status.rows).toHaveLength(new Set(statuses).size + 1);
     expect(rating.rows).toEqual(expect.arrayContaining(librarian.rating!.map(([, value]) => ({ value, books: 1 }))));
   });
 
@@ -79,13 +82,80 @@ describe("grimmory_get_stats", () => {
   });
 });
 
+describe("grimmory_get_reading_activity", () => {
+  const { id: libraryId } = readSeed().libraries.Reading;
+  const { pageCount } = readManifest().books.find((book) => book.file === "Reading/The Art of War.pdf")!.metadata;
+  const activity = async (period: string, timeZone: string) => {
+    const result = await as.call("librarian", "grimmory_get_reading_activity", { period, timeZone, libraryId });
+    expect(result.isError, result.text).toBe(false);
+    return result.json<Record<string, unknown> & { readingTime: { minutes: number; weekdays: { minutes: number; days: number }[]; hours: unknown } }>();
+  };
+
+  it("counts a year's days and hours in the time zone, across midnight, the clock change and New Year", async () => {
+    const berlin = await activity("2025", "Europe/Berlin");
+    const utc = await activity("2025", "UTC");
+
+    expect(berlin).toMatchObject({
+      period: "2025",
+      timeZone: "Europe/Berlin",
+      selection: `For library ${libraryId}.`,
+      books: { added: 0, finished: 1, pagesFinished: pageCount, breakdown: [{ period: "2025-06", finished: 1 }] },
+      readingDays: 3,
+      streaks: { current: 0, longest: 3 },
+      daysToFinish: { books: 0, bands: [] },
+    });
+    expect(berlin.readingTime.minutes).toBe(150);
+    // From the first session, on Saturday, to the end of the year.
+    expect(berlin.readingTime.weekdays.map(({ minutes, days }) => [minutes, days])).toEqual([[45, 10], [0, 10], [0, 10], [0, 9], [0, 9], [40, 10], [65, 10]]);
+    expect(berlin.readingTime.hours).toEqual([{ hour: 0, minutes: 30 }, { hour: 2, minutes: 35 }, { hour: 8, minutes: 45 }, { hour: 23, minutes: 40 }]);
+
+    const finished = { title: "The Sign of the Four", days: 67 };
+    expect(utc).toMatchObject({
+      books: { finished: 2, breakdown: [{ period: "2025-06" }, { period: "2025-12" }] },
+      daysToFinish: { books: 1, median: 67, quickest: finished, longest: finished, bands: [{ band: "2-to-3-months", books: 1, titles: [finished] }] },
+    });
+    expect(utc.readingTime.weekdays.map(({ minutes }) => minutes)).toEqual([45, 0, 0, 0, 0, 70, 35]);
+  });
+
+  it("gives all time per year, with the time per genre", async () => {
+    const books = readManifest().books.filter((book) => book.file.startsWith("Reading/")).length;
+
+    const all = await activity("all", "Europe/Berlin");
+
+    // Both books were finished before they were added, so they never were in the backlog.
+    expect(all).toMatchObject({ books: { added: books, finished: 2, pagesFinished: pageCount, backlogChange: books - 2 }, readingDays: 3, streaks: { longest: 3 } });
+    expect(all.genres).toContainEqual({ genre: "Detective and mystery stories", minutes: 150 });
+  });
+
+  it("gives a month's sessions per day", async () => {
+    expect(await activity("2025-10", "Europe/Berlin")).toMatchObject({
+      books: { added: 0, finished: 0 },
+      readingDays: 3,
+      sessionsPerDay: { "2025-10-25": 1, "2025-10-26": 3, "2025-10-27": 1 },
+    });
+  });
+
+  it("gives a week's sessions, with their start and end in the time zone", async () => {
+    const week = await activity("2025-W43", "Europe/Berlin");
+
+    const session = { bookId: bookId("Reading/The Sign of the Four.epub"), title: "The Sign of the Four" };
+    expect(week.sessions).toEqual([
+      { ...session, start: "2025-10-25T23:30:00+02:00", end: "2025-10-26T00:10:00+02:00" },
+      { ...session, start: "2025-10-26T00:30:00+02:00", end: "2025-10-26T01:00:00+02:00" },
+      { ...session, start: "2025-10-26T02:30:00+02:00", end: "2025-10-26T02:50:00+02:00" },
+      { ...session, start: "2025-10-26T02:30:00+01:00", end: "2025-10-26T02:45:00+01:00" },
+    ]);
+    expect(week.readingTime.minutes).toBe(105);
+  });
+
+  it("is left out without the View User Reading Statistics permission, which Grimmory requires", async () => {
+    await as.expectWithheld("reader", "grimmory_get_reading_activity", {}, /"View User Reading Statistics" permission is missing/);
+  });
+});
+
 describe("grimmory_get_library_stats", () => {
   const { id: libraryId } = readSeed().libraries.Reading;
   const books = readManifest().books.filter((book) => book.file.startsWith("Reading/"));
-
-  /** The number of books per value, as rows in no fixed order. */
-  const counts = (values: (string | number | null)[]) =>
-    expect.arrayContaining([...new Set(values)].map((value) => ({ value, books: values.filter((each) => each === value).length }))) as unknown;
 
   it("counts the books of a library as the test set has them", async () => {
     const result = await as.call("librarian", "grimmory_get_library_stats", { libraryId, top: ["author"] });
@@ -110,7 +180,12 @@ describe("grimmory_get_library_stats", () => {
 
     expect(read.json<object>()).toMatchObject({
       rankedBy: "read",
-      top: { author: [{ name: "Arthur Conan Doyle", books: 3, read: 1, averageRating: ratingOf("The Sign of the Four.epub") }] },
+      top: {
+        author: [
+          { name: "Arthur Conan Doyle", books: 3, read: 1, averageRating: ratingOf("The Sign of the Four.epub") },
+          { name: "Sun Tzu", books: 1, read: 1, averageRating: ratingOf("The Art of War.pdf") },
+        ],
+      },
     });
     expect(rating.json<object>()).toMatchObject({ rankedBy: "rating", top: { author: [] } });
   });

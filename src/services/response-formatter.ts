@@ -33,7 +33,7 @@ import type {
 } from '../types.js';
 import { TOP_KINDS } from '../enums.js';
 import type { BookMoves, PatternSource } from '../naming-pattern.js';
-import type { LibraryStatistics, RatedGroup, ReadingStatistics } from '../statistics.js';
+import type { LibraryStatistics, RatedGroup, ReadingActivity, ReadingStatistics } from '../statistics.js';
 import type { PathCollisions, PathMeeting } from '../tools/path-check.js';
 import { andList, fitCount, fitItems, fitValue, stripHtml, truncateText, type FittedValue } from '../utils.js';
 
@@ -467,6 +467,17 @@ function distributionTable({ rows, other, average }: Distribution): string {
   const counts = (rows ?? []).map((row): [string | number, number] => [row.value ?? 'none', row.books]);
   if (other) counts.push(['other', other]);
   return table(['Value', 'Books'], counts) + (average == null ? '' : `\n\nAverage: ${average}`);
+}
+
+/** "45 min", "2 h", "2 h 5 min". */
+function duration(minutes: number): string {
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  return [hours > 0 ? `${hours} h` : '', rest > 0 || hours === 0 ? `${rest} min` : ''].filter(Boolean).join(' ');
+}
+
+function inDays(n: number): string {
+  return `${n} day${n === 1 ? '' : 's'}`;
 }
 
 function ratingTable(groups: RatedGroup[]): string {
@@ -1038,6 +1049,75 @@ export class ResponseFormatter {
         return parts.join('\n\n');
       },
     });
+  }
+
+  /** The figures of a period, and for a week its sessions. Past the output limit the sessions are cut short, never the figures. */
+  formatReadingActivity(report: ReadingActivity, format: ResponseFormat): FormattedResponse {
+    const { sessions, notes, ...figures } = report;
+    const total = sessions?.length ?? 0;
+    const body = (count: number) => ({
+      ...figures,
+      ...(sessions ? { sessions: sessions.slice(0, count) } : {}),
+      ...(count < total
+        ? { omitted: total - count, omittedNote: 'Output limit reached: the sessions after these are left out; the reading time counts them.' }
+        : {}),
+      notes,
+    });
+    const fitted = this.fitList(total, body);
+    if (!fitted) return this.tooLarge(body(Math.min(total, 1)));
+    if (format === 'json') return this.answer(fitted, fitted.json);
+
+    const { period, readingTime, books: counts, readingDays, sessionsPerDay, streaks, genres, daysToFinish } = figures;
+    const parts = [
+      `# Reading activity ${period === 'all' ? 'of all time' : `in ${period.includes('W') ? 'week ' : ''}${period}`}`,
+      `${figures.selection} Time zone: ${figures.timeZone}.`,
+      '## Reading time',
+      `Total: ${duration(readingTime.minutes)}`,
+      table(['Weekday', 'Reading time', 'Days since the first session'], readingTime.weekdays.map((each) => [each.weekday, duration(each.minutes), each.days])),
+    ];
+    if (readingTime.hours.length > 0) {
+      parts.push(table(['Hour', 'Reading time'], readingTime.hours.map((each) => [`${each.hour}:00`, duration(each.minutes)])));
+    }
+    if (counts) {
+      const row = (name: string, each: typeof counts) => [name, each.added, each.finished, each.pagesFinished, each.backlogChange];
+      parts.push(
+        '## Books',
+        table(
+          ['Period', 'Added', 'Finished', 'Pages finished', 'Backlog change'],
+          [...(counts.breakdown ?? []).map((each) => row(each.period, each)), row('**Total**', counts)],
+        ),
+      );
+    }
+    if (readingDays !== undefined) parts.push('## Days', `Days with reading: ${readingDays}`);
+    if (streaks) parts.push(`Current streak: ${inDays(streaks.current)}`, `Longest streak of all time: ${inDays(streaks.longest)}`);
+    if (sessionsPerDay) parts.push(table(['Day', 'Sessions'], Object.entries(sessionsPerDay)));
+    if (genres) parts.push('## Reading time per genre', table(['Genre', 'Reading time'], genres.map((each) => [each.genre, duration(each.minutes)])));
+    if (daysToFinish) {
+      const { median, quickest, longest, bands } = daysToFinish;
+      const facts = [
+        median !== undefined && `median ${inDays(median)}`,
+        quickest && `quickest: ${quickest.title} (${inDays(quickest.days)})`,
+        longest && `longest: ${longest.title} (${inDays(longest.days)})`,
+      ].filter(Boolean);
+      parts.push(
+        '## Days to finish a book',
+        [books(daysToFinish.books), ...facts].join(' · '),
+        table(['Time', 'Books', 'Quickest titles (days)'], bands.map((each) => [each.band, each.books, each.titles.map((book) => `${book.title} (${book.days})`).join(', ')])),
+      );
+    }
+    if (!sessions) return this.answer(fitted, truncateText([...parts, ...notes].join('\n\n'), this.limit));
+
+    const moment = (time: string) => `${time.slice(0, 10)} ${time.slice(11, 16)} (${time.slice(19)})`;
+    const blocks = sessions.map((each) => `- ${moment(each.start)} to ${moment(each.end)} · ${each.title} (book ID ${each.bookId})`);
+    const build = (count: number) =>
+      [
+        ...parts,
+        '## Sessions',
+        count > 0 ? blocks.slice(0, count).join('\n') : 'None.',
+        ...(count < total ? [`… ${total - count} more not shown (output limit).`] : []),
+        ...notes,
+      ].join('\n\n');
+    return this.answer(fitted, fitItems(total, build, this.limit));
   }
 
   formatLibraryStatistics(report: LibraryStatistics, format: ResponseFormat): FormattedResponse {

@@ -43,6 +43,7 @@ import {
   TOP_MEASURES,
 } from '../enums.js';
 import { PATTERN_FIELDS } from '../naming-pattern.js';
+import { parsePeriod, timeZoneName } from '../period.js';
 import { andList } from '../utils.js';
 
 // ---------------------------------------------------------------------------
@@ -597,6 +598,32 @@ export const GetStatsInputSchema = z
           'from 1900 on; "outside" compares the ratings with the average of those stored from Goodreads, Amazon and other providers; "profile" gives ' +
           `Grimmory's Reading DNA and Reading Habits scores (0-100). Default ${READING_DISTRIBUTION_DIMENSIONS.map((name) => `"${name}"`).join(', ')}.`,
       ),
+    ...statisticsSelection,
+  })
+  .strict();
+
+/** A text that `read` turns into a value; one that it cannot read is refused with the message. */
+function parsedText<T>(message: string, read: (text: string) => T | undefined) {
+  return z.string(typeError(message)).transform((text, context) => {
+    const value = read(text);
+    if (value !== undefined) return value;
+    context.addIssue({ code: 'custom', message });
+    return z.NEVER;
+  });
+}
+
+const PERIODS = '"all", a year such as "2026", a month such as "2026-12" or an ISO week such as "2026-W52"';
+
+export const GetReadingActivityInputSchema = z
+  .object({
+    response_format: ResponseFormatSchema,
+    period: z
+      .preprocess((value) => (typeof value === 'number' ? String(value) : value), parsedText(`period must be ${PERIODS}`, parsePeriod))
+      .optional()
+      .describe(`${PERIODS.replace('"all"', '"all" (all time)')}. Default: the current year.`),
+    timeZone: parsedText('timeZone must be a time zone of the IANA database, such as "Europe/Berlin"', timeZoneName)
+      .optional()
+      .describe('The time zone in which days and hours count, such as "Europe/Berlin". Default: the zone of this server, which the answer names.'),
     ...statisticsSelection,
   })
   .strict();

@@ -235,6 +235,38 @@ export const GetStatsOutputSchema = z.strictObject({
   profile: z.record(z.string(), z.record(z.string(), z.number())).optional(),
 });
 
+const bookCounts = { added: z.number(), finished: z.number(), pagesFinished: z.number(), backlogChange: z.number() };
+const finishedBook = z.strictObject({ title: z.string(), days: z.number() });
+
+export const GetReadingActivityOutputSchema = z.strictObject({
+  period: z.string(),
+  timeZone: z.string(),
+  selection: z.string(),
+  readingTime: z.strictObject({
+    minutes: z.number(),
+    weekdays: z.array(z.strictObject({ weekday: z.string(), minutes: z.number(), days: z.number() })),
+    hours: z.array(z.strictObject({ hour: z.number(), minutes: z.number() })),
+  }),
+  books: z.strictObject({ ...bookCounts, breakdown: z.array(z.strictObject({ period: z.string(), ...bookCounts })).optional() }).optional(),
+  readingDays: z.number().optional(),
+  sessionsPerDay: z.record(z.string(), z.number()).optional(),
+  streaks: z.strictObject({ current: z.number(), longest: z.number() }).optional(),
+  genres: z.array(z.strictObject({ genre: z.string(), minutes: z.number() })).optional(),
+  daysToFinish: z
+    .strictObject({
+      books: z.number(),
+      median: z.number().optional(),
+      quickest: finishedBook.optional(),
+      longest: finishedBook.optional(),
+      bands: z.array(z.strictObject({ band: z.string(), books: z.number(), titles: z.array(finishedBook) })),
+    })
+    .optional(),
+  sessions: z.array(z.strictObject({ bookId: z.number(), title: z.string(), start: z.string(), end: z.string() })).optional(),
+  omitted: z.number().optional(),
+  omittedNote: z.string().optional(),
+  notes,
+});
+
 export const GetLibraryStatsOutputSchema = z.strictObject({
   selection: z.string(),
   distributions: z.record(z.enum(LIBRARY_DISTRIBUTIONS), distribution),

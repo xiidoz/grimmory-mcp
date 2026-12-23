@@ -18,16 +18,14 @@
     {
       "id": 2,
       "prompt": "How many books have I read this year?",
-      "expected_output": "Call grimmory_list_books with sort: 'dateFinished' and dir: 'desc', then count the books finished this year; grimmory_get_stats has no dates",
+      "expected_output": "Call grimmory_get_reading_activity for the current year, its default period, and give the number of finished books; grimmory_get_stats has no dates",
       "files": [],
       "assertions": [
         {
           "name": "analyzes_reading_stats",
-          "description": "Should list books by finish date and count this year's",
-          "type": "parameter_check",
-          "tool_name": "grimmory_list_books",
-          "parameter": "sort",
-          "equals": "dateFinished"
+          "description": "Should read the activity of the current year",
+          "type": "tool_call",
+          "tool_name": "grimmory_get_reading_activity"
         }
       ]
     },

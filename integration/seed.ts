@@ -241,9 +241,11 @@ function find(books: Map<string, { id: number; fileId: number }>, file: string) 
   return book;
 }
 
-/** What one account has done with books: read status, rating, progress, notes, highlights and bookmarks. */
+/** What one account has done with books: read status, finish date, sessions, rating, progress, notes, highlights and bookmarks. */
 export interface Reading {
   status?: [file: string, status: string][];
+  finished?: [file: string, moment: string][];
+  sessions?: { file: string; start: string; minutes: number }[];
   rating?: [file: string, rating: number][];
   progress?: [file: string, percent: number][];
   notes?: { file: string; title: string; content: string }[];
@@ -254,7 +256,7 @@ export interface Reading {
 
 /**
  * 7. The state the read tests expect, all in Reading. `reader` reads and annotates two books; `librarian`, who may
- * see the statistics, has read one, given up on another and rated two. Admin keeps a public shelf of the Sherlock Holmes
+ * see the statistics, has read two, given up on another and rated two. Admin keeps a public shelf of the Sherlock Holmes
  * novels and adds reviews, which Grimmory otherwise only downloads from a provider.
  */
 export const READING: Partial<Record<Role, Reading>> = {
@@ -281,7 +283,21 @@ export const READING: Partial<Record<Role, Reading>> = {
   librarian: {
     status: [
       ["The Sign of the Four.epub", "READ"],
+      ["The Art of War.pdf", "READ"],
       ["The Valley of Fear.epub", "ABANDONED"],
+    ],
+    // In Berlin, the first is finished in 2026.
+    finished: [
+      ["The Sign of the Four.epub", "2025-12-31T23:30:00Z"],
+      ["The Art of War.pdf", "2025-06-15T12:00:00Z"],
+    ],
+    // In Berlin, at 23:30, at 00:30, at 02:30 before and after the clock went back from 03:00 to 02:00, and at 08:00.
+    sessions: [
+      { file: "The Sign of the Four.epub", start: "2025-10-25T21:30:00Z", minutes: 40 },
+      { file: "The Sign of the Four.epub", start: "2025-10-25T22:30:00Z", minutes: 30 },
+      { file: "The Sign of the Four.epub", start: "2025-10-26T00:30:00Z", minutes: 20 },
+      { file: "The Sign of the Four.epub", start: "2025-10-26T01:30:00Z", minutes: 15 },
+      { file: "The Valley of Fear.epub", start: "2025-10-27T07:00:00Z", minutes: 45 },
     ],
     // Of the two, only the first has a publication date and only the second a page count.
     rating: [
@@ -378,6 +394,21 @@ async function applyReading(token: string, books: Map<string, { id: number; file
   }
   for (const [file, status] of reading.status ?? []) {
     await request("POST", "books/status", token, { bookIds: [find(books, file).id], status });
+  }
+  // After the status, which sets the finish date of a book that becomes READ to now.
+  for (const [file, dateFinished] of reading.finished ?? []) {
+    await request("POST", "books/progress", token, { bookId: find(books, file).id, dateFinished });
+  }
+  for (const { file, start, minutes } of reading.sessions ?? []) {
+    await request("POST", "reading-sessions", token, {
+      bookId: find(books, file).id,
+      bookType: "EPUB",
+      startTime: start,
+      endTime: new Date(Date.parse(start) + minutes * 60_000).toISOString(),
+      durationSeconds: minutes * 60,
+      startProgress: 0,
+      endProgress: 10,
+    });
   }
   for (const [file, rating] of reading.rating ?? []) {
     await request("PUT", "books/personal-rating", token, { ids: [find(books, file).id], rating });

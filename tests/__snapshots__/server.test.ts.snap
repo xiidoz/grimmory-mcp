@@ -170,6 +170,12 @@ exports[`annotations > keeps the annotations stable 1`] = `
     true,
     false,
   ],
+  "grimmory_get_reading_activity": [
+    true,
+    false,
+    true,
+    false,
+  ],
   "grimmory_get_recommendations": [
     true,
     false,

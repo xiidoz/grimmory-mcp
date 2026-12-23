@@ -7,26 +7,69 @@ import { apiPath } from '../services/grimmory-client.js';
 import type { FormattedResponse, ResponseFormatter } from '../services/response-formatter.js';
 import { RECOMMENDATION_LIMIT } from '../constants.js';
 import { NOTEBOOK_ENTRY_TYPES, type ReadingStatistic } from '../enums.js';
+import { localClock, mondayOf, parsePeriod, serverTimeZone } from '../period.js';
 import { PERMISSION_LABELS } from '../permissions.js';
-import { GetLibraryStatsInputSchema, GetNotebookInputSchema, GetSimilarBooksInputSchema, GetStatsInputSchema } from '../schemas/index.js';
-import { GetLibraryStatsOutputSchema, GetNotebookOutputSchema, GetSimilarBooksOutputSchema, GetStatsOutputSchema } from '../schemas/output.js';
 import {
+  GetLibraryStatsInputSchema,
+  GetNotebookInputSchema,
+  GetReadingActivityInputSchema,
+  GetSimilarBooksInputSchema,
+  GetStatsInputSchema,
+} from '../schemas/index.js';
+import {
+  GetLibraryStatsOutputSchema,
+  GetNotebookOutputSchema,
+  GetReadingActivityOutputSchema,
+  GetSimilarBooksOutputSchema,
+  GetStatsOutputSchema,
+} from '../schemas/output.js';
+import {
+  bookActivity,
   byDecade,
   byMetadataScore,
   byPageBand,
   compareRatings,
+  daysToFinish,
+  minutes,
   rankedNames,
   ratingsByDecade,
   ratingsByLength,
+  readingTime,
   scoresByProfile,
+  titleOf,
   type LibraryStatistics,
+  type ReadingActivity,
   type ReadingStatistics,
 } from '../statistics.js';
-import type { Book, Distribution, NotebookEntry, PagedModel, StatRows, TopName } from '../types.js';
+import type {
+  ActivityMonth,
+  Book,
+  Distribution,
+  FinishTimes,
+  GenreTime,
+  NotebookEntry,
+  PagedModel,
+  ReadingDays,
+  ReadingSlots,
+  ReadingWeek,
+  StatRows,
+  TopName,
+} from '../types.js';
 import { asArray, failure, READ_ONLY, selectionNote, selectionParams, type BookSelection, type ToolServer } from './common.js';
 
 /** What a statistic without a selection covers. */
 const ALL_BOOKS = 'For all books this account can see.';
+
+/** What the figures of grimmory_get_reading_activity rest on. */
+const SESSIONS_ONLY =
+  "Reading time counts only recorded sessions: those in Grimmory's web reader and those that other apps send. Progress synced from a " +
+  'Kobo or KOReader has none. A session counts in full for the day and hour in which it began.';
+const FINISH_DATE = 'A book counts as finished on its finish date: the day it was marked as read, unless another date was set.';
+const FROM_FIRST_SESSION = 'The days to finish run from the first session of a book, and leave out books without one.';
+const ALL_TIME_STREAKS = 'The streaks are of all time, not only of the year.';
+const PER_GENRE = 'The time of a book counts for each of its genres.';
+const WEEK_FULL = 'Grimmory lists at most 200 sessions of a week, the earliest first; the reading time counts all of them.';
+const BEGAN_BEFORE = 'The first session began before the week, so the reading time does not count it.';
 
 /** Grimmory did not give a statistic. */
 class StatisticRefused extends Error {
@@ -47,6 +90,7 @@ export function registerStatsTools(server: ToolServer, client: GrimmoryClient, f
       return result.data;
     };
     return {
+      read,
       distribution: async (path: string): Promise<Distribution> => (await read<Distribution>(path)) ?? { rows: [] },
       rows: async <T>(path: string, params?: Record<string, string>): Promise<T[]> => (await read<StatRows<T>>(path, params))?.rows ?? [],
     };
@@ -96,6 +140,103 @@ export function registerStatsTools(server: ToolServer, client: GrimmoryClient, f
         const report: ReadingStatistics = { selection: selectionNote(args) ?? ALL_BOOKS };
         Object.assign(report, ...read);
         return formatter.formatReadingStatistics(report, args.response_format);
+      });
+    },
+  );
+
+  // -- grimmory_get_reading_activity -----------------------------------------
+
+  server.registerTool(
+    'grimmory_get_reading_activity',
+    {
+      description:
+        'How much this account read in a period, and when, for all books or a selection: reading time in all, per weekday and per ' +
+        'hour, books added and finished, pages finished, the change of the backlog and the days with reading. A month adds the ' +
+        'sessions per day, a year the reading streaks and the days it took to finish the books, all time the streaks and the ' +
+        'reading time per genre. A week has only the reading time and its single sessions. For the finished books themselves, ' +
+        'use grimmory_list_books with sort "dateFinished".',
+      inputSchema: GetReadingActivityInputSchema,
+      outputSchema: GetReadingActivityOutputSchema,
+      annotations: READ_ONLY,
+      permission: 'canAccessUserStats',
+    },
+    async (args, ctx) => {
+      const timeZone = args.timeZone ?? serverTimeZone();
+      const clock = localClock(timeZone);
+      const thisYear = clock(new Date()).slice(0, 4);
+      const period = args.period ?? parsePeriod(thisYear)!;
+      const { read, rows } = statistics(args, ctx.mcpReq.signal);
+      const tz = { tz: timeZone };
+
+      const time = async () => readingTime((await read<ReadingSlots>('reading/slots', { ...tz, period: period.text })) ?? { rows: [], days: [] });
+      const books = async () => bookActivity(period, await rows<ActivityMonth>('reading/activity', tz));
+      /** The days of a year with reading, with the streaks and the number of such days of all time. */
+      const days = async (year: string) => {
+        const answer = await read<ReadingDays>('reading/days', { ...tz, year });
+        const { readingDays, ...streaks } = answer?.streaks ?? { current: 0, longest: 0, readingDays: 0 };
+        return { rows: answer?.rows ?? [], streaks, readingDays };
+      };
+
+      const figures: Record<typeof period.kind, () => Promise<Omit<ReadingActivity, 'period' | 'timeZone' | 'selection'>>> = {
+        all: async () => {
+          const [readingTime, counts, { streaks, readingDays }, genres] = await Promise.all([
+            time(),
+            books(),
+            days(thisYear),
+            rows<GenreTime>('reading/genres', tz),
+          ]);
+          return {
+            readingTime,
+            books: counts,
+            readingDays,
+            streaks,
+            genres: genres.map(({ genre, seconds }) => ({ genre, minutes: minutes(seconds) })),
+            notes: [SESSIONS_ONLY, FINISH_DATE, PER_GENRE],
+          };
+        },
+        year: async () => {
+          const [readingTime, counts, year, times] = await Promise.all([
+            time(),
+            books(),
+            days(period.text),
+            read<FinishTimes>('reading/days-to-finish', { ...tz, year: period.text }),
+          ]);
+          return {
+            readingTime,
+            books: counts,
+            readingDays: year.rows.length,
+            streaks: year.streaks,
+            daysToFinish: daysToFinish(times ?? { rows: [] }),
+            notes: [SESSIONS_ONLY, FINISH_DATE, FROM_FIRST_SESSION, ALL_TIME_STREAKS],
+          };
+        },
+        month: async () => {
+          const [readingTime, counts, year] = await Promise.all([time(), books(), days(period.text.slice(0, 4))]);
+          const month = year.rows.filter(({ day }) => day.startsWith(period.text));
+          return {
+            readingTime,
+            books: counts,
+            readingDays: month.length,
+            sessionsPerDay: Object.fromEntries(month.map(({ day, sessions }) => [day, sessions])),
+            notes: [SESSIONS_ONLY, FINISH_DATE],
+          };
+        },
+        week: async () => {
+          const [readingTime, week] = await Promise.all([time(), read<ReadingWeek>('reading/week', { ...tz, week: period.text })]);
+          const sessions = (week?.rows ?? []).map((session) => ({
+            bookId: session.bookId,
+            title: titleOf(session),
+            start: clock(new Date(session.start)),
+            end: clock(new Date(session.end)),
+          }));
+          const early = sessions[0] !== undefined && sessions[0].start < mondayOf(period.text)!;
+          return { readingTime, sessions, notes: [SESSIONS_ONLY, ...(early ? [BEGAN_BEFORE] : []), ...(week?.truncated ? [WEEK_FULL] : [])] };
+        },
+      };
+
+      return orRefusal('canAccessUserStats', async () => {
+        const report = { period: period.text, timeZone, selection: selectionNote(args) ?? ALL_BOOKS, ...(await figures[period.kind]()) };
+        return formatter.formatReadingActivity(report, args.response_format);
       });
     },
   );

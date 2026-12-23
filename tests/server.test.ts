@@ -27,7 +27,7 @@ const READ_ONLY = [
   "grimmory_get_notebook", "grimmory_get_sidecar", "grimmory_get_sidecar_status", "grimmory_get_sign_in_status",
   "grimmory_preview_file_moves", "grimmory_find_path_collisions", "grimmory_list_facets", "grimmory_get_series",
   "grimmory_get_books", "grimmory_list_metadata_providers", "grimmory_find_duplicates", "grimmory_get_metadata_fetch",
-  "grimmory_get_library_stats",
+  "grimmory_get_library_stats", "grimmory_get_reading_activity",
 ];
 
 async function listTools(harness: Harness) {
@@ -50,7 +50,7 @@ describe("turning tools off", () => {
 
     const names = (await listTools(h)).map((tool) => tool.name);
 
-    expect(names).toHaveLength(68);
+    expect(names).toHaveLength(69);
     expect(names).toContain("grimmory_delete_authors");
     expect(names).toContain("grimmory_update_book_metadata");
   });
@@ -68,7 +68,7 @@ describe("turning tools off", () => {
 
     const names = (await listTools(h)).map((tool) => tool.name);
 
-    expect(names).toHaveLength(66);
+    expect(names).toHaveLength(67);
     expect(names).not.toContain("grimmory_delete_authors");
     expect(names).not.toContain("grimmory_list_books");
     expect(names).toContain("grimmory_update_rating");
@@ -104,7 +104,7 @@ describe("annotations", () => {
     h = await createHarness();
     const tools = await listTools(h);
 
-    expect(tools).toHaveLength(68);
+    expect(tools).toHaveLength(69);
     expect(tools.filter((t) => t.annotations?.readOnlyHint === true).map((t) => t.name).sort()).toEqual([...READ_ONLY].sort());
     for (const tool of tools.filter((t) => !READ_ONLY.includes(t.name))) {
       expect(tool.annotations?.readOnlyHint, tool.name).toBe(false);
@@ -152,7 +152,7 @@ describe("output schemas", () => {
     h = await createHarness();
     const tools = await listTools(h);
 
-    expect(tools).toHaveLength(68);
+    expect(tools).toHaveLength(69);
     expect(tools.filter((t) => !t.outputSchema).map((t) => t.name)).toEqual([]);
     for (const tool of tools) {
       const schema = tool.outputSchema as { type?: string; anyOf?: Array<{ type?: string }> };

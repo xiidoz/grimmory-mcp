@@ -272,6 +272,12 @@ exports[`annotations > keeps the annotations stable 1`] = `
     true,
     true,
   ],
+  "grimmory_list_series": [
+    true,
+    false,
+    true,
+    false,
+  ],
   "grimmory_list_shelves": [
     true,
     false,

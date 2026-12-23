@@ -312,6 +312,10 @@ export const TOP_KINDS = ['author', 'genre', 'series', 'publisher', 'tag', 'mood
 export const DEFAULT_TOP_KINDS = ['author', 'genre', 'series'] as const satisfies readonly (typeof TOP_KINDS)[number][];
 export const TOP_MEASURES = ['books', 'read', 'rating'] as const;
 
+/** The states and orders of GET /api/v1/stats/reading/series (service/stats/SeriesQueries.java). */
+export const SERIES_STATES = ['in-progress', 'paused', 'not-started', 'completed', 'abandoned'] as const;
+export const SERIES_SORTS = ['progress', 'rating', 'books', 'name'] as const;
+
 export type ReadStatus = (typeof READ_STATUSES)[number];
 export type BookFileType = (typeof BOOK_FILE_TYPES)[number];
 export type MetadataProvider = (typeof METADATA_PROVIDERS)[number];

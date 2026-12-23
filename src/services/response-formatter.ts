@@ -33,7 +33,7 @@ import type {
 } from '../types.js';
 import { TOP_KINDS } from '../enums.js';
 import type { BookMoves, PatternSource } from '../naming-pattern.js';
-import type { LibraryStatistics, RatedGroup, ReadingActivity, ReadingStatistics } from '../statistics.js';
+import type { LibraryStatistics, RatedGroup, ReadingActivity, ReadingStatistics, SeriesCounts, SeriesProgress } from '../statistics.js';
 import type { PathCollisions, PathMeeting } from '../tools/path-check.js';
 import { andList, fitCount, fitItems, fitValue, stripHtml, truncateText, type FittedValue } from '../utils.js';
 
@@ -79,6 +79,8 @@ interface ListOptions<T> {
   header?: string;
   /** Fields added to the JSON form, beside the items. */
   fields?: Record<string, unknown>;
+  /** How to see the items that the size limit leaves out; by default with a smaller page size. */
+  advice?: string;
   empty?: string;
 }
 
@@ -569,6 +571,7 @@ export class ResponseFormatter {
     const total = items.length;
     const toJson = options.json ?? ((item: T) => item);
     const jsonItems = items.map(toJson);
+    const advice = options.advice ?? 'ask for a smaller page size';
     const body = (count: number) => {
       const out: Record<string, unknown> = { content: jsonItems.slice(0, count) };
       if (options.page) {
@@ -577,7 +580,7 @@ export class ResponseFormatter {
       }
       if (count < total) {
         out.omitted = total - count;
-        out.omittedNote = 'Output limit reached: ask for a smaller page size to see these items.';
+        out.omittedNote = `Output limit reached: ${advice} to see these items.`;
       }
       if (options.note) out.note = options.note;
       Object.assign(out, options.fields);
@@ -604,7 +607,7 @@ export class ResponseFormatter {
     const build = (count: number) => {
       const parts = [header.join('\n\n'), blocks.slice(0, count).join('\n')];
       if (count < total) {
-        parts.push(`… ${total - count} more not shown (output limit). Ask for a smaller page size to see them.`);
+        parts.push(`… ${total - count} more not shown (output limit). ${advice.charAt(0).toUpperCase()}${advice.slice(1)} to see them.`);
       }
       return parts.join('\n\n');
     };
@@ -1118,6 +1121,32 @@ export class ResponseFormatter {
         ...notes,
       ].join('\n\n');
     return this.answer(fitted, fitItems(total, build, this.limit));
+  }
+
+  formatSeriesList(series: SeriesProgress[], page: PageInfo, selection: string, totals: SeriesCounts | undefined, format: ResponseFormat): FormattedResponse {
+    const summary = totals && [
+      `${totals.series} series in all: ${totals.completed} completed, ${totals.inProgress} in progress, ${totals.notStarted} not started`,
+      ...(totals.averagePercentRead === undefined ? [] : [`on average ${totals.averagePercentRead}% read`]),
+    ];
+    return this.list(series, format, {
+      title: 'Series',
+      page,
+      header: [selection, ...(summary ? [summary.join(' · ')] : [])].join('\n\n'),
+      note:
+        "The share read leaves out abandoned books and those marked as won't read. The next book to read is the first in series " +
+        'order still waiting to be read, so not one being read now.',
+      fields: { selection, ...(totals ? { totals } : {}) },
+      advice: 'narrow the list with name, state or libraryId',
+      markdown: (each) =>
+        [
+          `- **${each.series}**`,
+          each.state,
+          `${each.read} of ${books(each.books)} read${each.percentRead === undefined ? '' : ` (${each.percentRead}%)`}`,
+          ...(each.averageRating === undefined ? [] : [`average rating ${each.averageRating}`]),
+          ...(each.nextToRead === undefined ? [] : [`next: ${each.nextToRead}`]),
+        ].join(' · '),
+      empty: 'No series found.',
+    });
   }
 
   formatLibraryStatistics(report: LibraryStatistics, format: ResponseFormat): FormattedResponse {

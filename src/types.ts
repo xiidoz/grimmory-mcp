@@ -619,6 +619,32 @@ export interface FinishedBook {
   days: number;
 }
 
+/** GET /stats/reading/series: ten series, and how many match in all. */
+export interface SeriesStatsPage {
+  rows: SeriesStats[];
+  matching: number;
+}
+
+export interface SeriesStats {
+  series: string;
+  state: string;
+  books: number;
+  read: number;
+  /** The share read, from 0 to 1, of the books neither abandoned nor marked as won't read; null without any. */
+  completion?: number | null;
+  rating?: number | null;
+  nextUnread?: string | null;
+}
+
+/** GET /stats/reading/series/summary: the totals of all series. */
+export interface SeriesTotals {
+  total: number;
+  averageCompletion?: number | null;
+  completed: number;
+  inProgress: number;
+  notStarted: number;
+}
+
 // ---------------------------------------------------------------------------
 // Settings (only what this server reads)
 // ---------------------------------------------------------------------------

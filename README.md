@@ -1,6 +1,6 @@
 # Grimmory MCP Server
 
-A [Model Context Protocol (MCP)](https://modelcontextprotocol.io) server for [Grimmory](https://github.com/grimmory-tools/grimmory), the self-hosted book library. It lets AI assistants such as Claude read and manage a Grimmory library through 69 tools.
+A [Model Context Protocol (MCP)](https://modelcontextprotocol.io) server for [Grimmory](https://github.com/grimmory-tools/grimmory), the self-hosted book library. It lets AI assistants such as Claude read and manage a Grimmory library through 70 tools.
 
 This is a fork of [bannert1337/grimmory-mcp](https://github.com/bannert1337/grimmory-mcp), the original server by bannert1337, repaired and checked against a real Grimmory. Install it from this fork until the changes are available upstream.
 
@@ -8,7 +8,7 @@ Tested with **Grimmory v3.6.0 and v3.7.0**.
 
 ## Features
 
-- **69 tools** for books, libraries, shelves, authors, reading status, notes, reviews, metadata, metadata fetch jobs, covers, file moves, sidecar files and statistics
+- **70 tools** for books, libraries, shelves, authors, reading status, notes, reviews, metadata, metadata fetch jobs, covers, file moves, sidecar files and statistics
 - **Write tools are marked as such**, so clients that honour MCP tool annotations can ask before each change. Turn them all off with one setting, or single tools by name
 - **Checks before risky changes**: a change to many books first shows what it would change and waits for a confirmation, and the server refuses metadata changes that would make Grimmory move one book's file onto another's. See [Safety](#safety)
 - **Signs in with a session you store once in a terminal**, also through Grimmory's single sign-on, so that no password sits in the client's configuration; or with username and password, or through the proxy in front of Grimmory. Renews the session on its own. Starts even when the sign-in fails, and says why in every tool's answer
@@ -346,7 +346,7 @@ What an account may do is set in Grimmory under user management. After signing i
 | Manage Library | `lookup_isbn`, `batch_isbn_lookup`, `find_duplicates` |
 | Manage Library and Move/Organize Files | `move_files` |
 | Delete Books | `delete_authors` |
-| View User Reading Statistics | `get_stats`, `get_reading_activity` |
+| View User Reading Statistics | `get_stats`, `get_reading_activity`, `list_series` |
 | View Library Statistics | `get_library_stats` |
 | Full Administrator Access | `recalculate_match_scores` |
 
@@ -507,6 +507,7 @@ What these notes say Grimmory does holds for the versions the server is tested w
 |---|---|
 | `grimmory_get_stats` | Your reading statistics: books by status, by rating, and where you stopped; on request also your ratings by book length and decade and against outside ratings, and your reading profile |
 | `grimmory_get_reading_activity` | How much you read in a week, month or year or of all time, and when: reading time by weekday and hour, books added and finished, pages, days with reading and streaks, genres, days to finish a book, or a week's single sessions |
+| `grimmory_list_series` | Your progress in each series: its state, books, how many you have read, your average rating and the title to read next; with the totals of completed, in-progress and not-started series |
 | `grimmory_get_library_stats` | What the library holds: books by format, language, metadata score, page count and publication decade, and the top authors, genres, series, publishers, tags or moods |
 | `grimmory_get_similar_books` | Books similar to a given book |
 | `grimmory_get_recommendations` | Old name of `grimmory_get_similar_books`; will be removed |
@@ -528,6 +529,7 @@ What these notes say Grimmory does holds for the versions the server is tested w
 "Add a note to book 123 about the ending"
 "How many books did I finish, by rating?"
 "How much did I read this year, and at what time of day?"
+"Which series have I started, and what comes next in each?"
 ```
 
 ## Troubleshooting

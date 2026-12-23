@@ -267,6 +267,32 @@ export const GetReadingActivityOutputSchema = z.strictObject({
   notes,
 });
 
+export const ListSeriesOutputSchema = list(
+  z.strictObject({
+    series: z.string(),
+    state: z.string(),
+    books: z.number(),
+    read: z.number(),
+    percentRead: z.number().optional(),
+    averageRating: z.number().optional(),
+    nextToRead: z.string().optional(),
+  }),
+  {
+    page: pageInfo,
+    hasNext: z.boolean(),
+    selection: z.string(),
+    totals: z
+      .strictObject({
+        series: z.number(),
+        completed: z.number(),
+        inProgress: z.number(),
+        notStarted: z.number(),
+        averagePercentRead: z.number().optional(),
+      })
+      .optional(),
+  },
+);
+
 export const GetLibraryStatsOutputSchema = z.strictObject({
   selection: z.string(),
   distributions: z.record(z.enum(LIBRARY_DISTRIBUTIONS), distribution),

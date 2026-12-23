@@ -17,6 +17,8 @@ import type {
   LengthCell,
   ProfileRow,
   ReadingSlots,
+  SeriesStats,
+  SeriesTotals,
   TopName,
 } from './types.js';
 
@@ -80,6 +82,26 @@ export interface ReadingActivity {
   daysToFinish?: DaysToFinish;
   sessions?: Array<{ bookId: number; title: string; start: string; end: string }>;
   notes: string[];
+}
+
+/** A series of grimmory_list_series, with the account's progress in it. */
+export interface SeriesProgress {
+  series: string;
+  state: string;
+  books: number;
+  read: number;
+  percentRead?: number;
+  averageRating?: number;
+  nextToRead?: string;
+}
+
+/** All series of a selection, by their state. */
+export interface SeriesCounts {
+  series: number;
+  completed: number;
+  inProgress: number;
+  notStarted: number;
+  averagePercentRead?: number;
 }
 
 export interface ReadingTime {
@@ -203,6 +225,28 @@ export function rankedNames(rows: TopName[]): RankedName[] {
 }
 
 export const minutes = (seconds: number) => Math.round(seconds / 60);
+
+export function seriesProgress({ series, state, books, read, completion, rating, nextUnread }: SeriesStats): SeriesProgress {
+  return {
+    series,
+    state,
+    books,
+    read,
+    ...(completion == null ? {} : { percentRead: round(completion * 100) }),
+    ...(rating == null ? {} : { averageRating: round(rating) }),
+    ...(nextUnread == null ? {} : { nextToRead: nextUnread }),
+  };
+}
+
+export function seriesCounts({ total, completed, inProgress, notStarted, averageCompletion }: SeriesTotals): SeriesCounts {
+  return {
+    series: total,
+    completed,
+    inProgress,
+    notStarted,
+    ...(averageCompletion == null ? {} : { averagePercentRead: round(averageCompletion * 100) }),
+  };
+}
 
 /** The title of a book, which Grimmory may not have. */
 export const titleOf = (book: { title: string | null }) => book.title ?? 'Untitled';

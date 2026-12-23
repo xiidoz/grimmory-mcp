@@ -15,6 +15,7 @@ import {
   GetReadingActivityInputSchema,
   GetSimilarBooksInputSchema,
   GetStatsInputSchema,
+  ListSeriesInputSchema,
 } from '../schemas/index.js';
 import {
   GetLibraryStatsOutputSchema,
@@ -22,6 +23,7 @@ import {
   GetReadingActivityOutputSchema,
   GetSimilarBooksOutputSchema,
   GetStatsOutputSchema,
+  ListSeriesOutputSchema,
 } from '../schemas/output.js';
 import {
   bookActivity,
@@ -36,6 +38,8 @@ import {
   ratingsByLength,
   readingTime,
   scoresByProfile,
+  seriesCounts,
+  seriesProgress,
   titleOf,
   type LibraryStatistics,
   type ReadingActivity,
@@ -52,6 +56,8 @@ import type {
   ReadingDays,
   ReadingSlots,
   ReadingWeek,
+  SeriesStatsPage,
+  SeriesTotals,
   StatRows,
   TopName,
 } from '../types.js';
@@ -70,6 +76,10 @@ const ALL_TIME_STREAKS = 'The streaks are of all time, not only of the year.';
 const PER_GENRE = 'The time of a book counts for each of its genres.';
 const WEEK_FULL = 'Grimmory lists at most 200 sessions of a week, the earliest first; the reading time counts all of them.';
 const BEGAN_BEFORE = 'The first session began before the week, so the reading time does not count it.';
+
+/** Grimmory gives ten series per page; grimmory_list_series puts five of its pages into one. */
+const GRIMMORY_SERIES_PAGE = 10;
+const SERIES_PAGES = 5;
 
 /** Grimmory did not give a statistic. */
 class StatisticRefused extends Error {
@@ -237,6 +247,46 @@ export function registerStatsTools(server: ToolServer, client: GrimmoryClient, f
       return orRefusal('canAccessUserStats', async () => {
         const report = { period: period.text, timeZone, selection: selectionNote(args) ?? ALL_BOOKS, ...(await figures[period.kind]()) };
         return formatter.formatReadingActivity(report, args.response_format);
+      });
+    },
+  );
+
+  // -- grimmory_list_series --------------------------------------------------
+
+  server.registerTool(
+    'grimmory_list_series',
+    {
+      description:
+        "This account's progress in each series, for all books or a selection, 50 series per page: the state of the series, its books, " +
+        'how many are read, the share read, the average personal rating (1-10) and the title to read next. The first page adds the ' +
+        'totals of all series of the selection, whatever name and state ask for. For the books of one series, use grimmory_get_series.',
+      inputSchema: ListSeriesInputSchema,
+      outputSchema: ListSeriesOutputSchema,
+      annotations: READ_ONLY,
+      permission: 'canAccessUserStats',
+    },
+    async (args, ctx) => {
+      const { read } = statistics(args, ctx.mcpReq.signal);
+      const filter = { ...(args.name ? { search: args.name } : {}), ...(args.state ? { state: args.state } : {}), sort: args.sort };
+      const seriesPage = async (page: number) =>
+        (await read<SeriesStatsPage>('reading/series', { ...filter, page: String(page) })) ?? { rows: [], matching: 0 };
+
+      return orRefusal('canAccessUserStats', async () => {
+        const first = args.page * SERIES_PAGES;
+        const [start, totals] = await Promise.all([
+          seriesPage(first),
+          args.page === 0 ? read<SeriesTotals>('reading/series/summary') : undefined,
+        ]);
+        const last = Math.min(first + SERIES_PAGES, Math.ceil(start.matching / GRIMMORY_SERIES_PAGE));
+        const rest = await Promise.all(Array.from({ length: Math.max(0, last - first - 1) }, (_, index) => seriesPage(first + 1 + index)));
+        const size = SERIES_PAGES * GRIMMORY_SERIES_PAGE;
+        return formatter.formatSeriesList(
+          [start, ...rest].flatMap(({ rows }) => rows).map(seriesProgress),
+          { number: args.page, size, totalElements: start.matching, totalPages: Math.ceil(start.matching / size) },
+          selectionNote(args) ?? ALL_BOOKS,
+          totals && seriesCounts(totals),
+          args.response_format,
+        );
       });
     },
   );

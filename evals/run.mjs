@@ -10,15 +10,13 @@
  *   npm run evals -- --max-cost-usd <usd>  start no more runs once they have cost this much
  *   npm run evals -- --keep                leave Grimmory running afterwards
  *   npm run evals -- --reuse               use the Grimmory that --keep left running
- *   npm run evals -- --keep-temp           keep the conversations: the output names a temporary folder for each run,
- *                                          with the conversation in out/trace.jsonl; delete these folders afterwards
  *
  * It needs Docker and a signed-in Claude Code: `claude plugin eval` runs the cases, and every run is a conversation
  * that counts against the plan or the API key of whoever starts it. The costs it prints are list prices.
  *
  * A case is a folder evals/<skill>/<case>/ in the format of `claude plugin eval`
- * (https://code.claude.com/docs/en/plugin-evals): the question in prompt.md and its checks in graders/. The reports stay in
- * integration/.run/evals/ until Grimmory is started anew.
+ * (https://code.claude.com/docs/en/plugin-evals): the question in prompt.md and its checks in graders/. The reports
+ * and the conversations stay in integration/.run/evals/ until Grimmory is started anew.
  */
 
 import { spawn } from 'node:child_process';
@@ -27,14 +25,15 @@ import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
+import { changesMetadata, createReader } from './account.mjs';
 import { down, prepare, requireBuild, ROOT, RUN, saveLog, SEED, start } from '../integration/grimmory.mjs';
 
 const CASES = dirname(fileURLToPath(import.meta.url));
 const SKILLS = readdirSync(join(ROOT, 'skills'));
 /** One folder per call, so that --reuse keeps the earlier reports to compare with. */
 const OUT = join(RUN, 'evals', new Date().toISOString().replace(/\W/g, '-'));
-/** Sees both libraries, has read some of the books and may change metadata. */
-const ACCOUNT = 'librarian';
+const SERVER = join(OUT, 'server');
+const ACCOUNTS = join(OUT, 'accounts');
 /** The names of the checks that count how often a skill was used; the score leaves them out. */
 const USED = 'used-';
 
@@ -46,53 +45,78 @@ const { values: options } = parseArgs({
     'max-cost-usd': { type: 'string' },
     keep: { type: 'boolean', default: false },
     reuse: { type: 'boolean', default: false },
-    'keep-temp': { type: 'boolean', default: false },
   },
 });
 
+/** The cases to run: the skill each belongs to, by the case's name. */
+const cases = new Map(SKILLS.filter((skill) => existsSync(join(CASES, skill))).flatMap((skill) => readdirSync(join(CASES, skill)).map((name) => [name, skill])));
+if (options.case) {
+  const wanted = new RegExp(`^${options.case.replace(/[^\w*-]/g, '\\$&').replaceAll('*', '.*')}$`);
+  for (const name of [...cases.keys()].filter((name) => !wanted.test(name))) cases.delete(name);
+}
 /**
- * A plugin with the built server and the cases, and for "with" the skills. The server is a copy without skills/ next
- * to it, so that neither plugin offers them over MCP as well.
+ * Each group is a call of `claude plugin eval` per side. The runs of the first group overlap; a case that changes
+ * metadata has a group of its own, whose runs follow one another.
  */
-function writePlugin(side) {
-  const plugin = join(OUT, side);
+const groups = [
+  { group: 'reading', names: [...cases.keys()].filter((name) => !changesMetadata(name)), concurrency: 3 },
+  ...[...cases.keys()].filter(changesMetadata).map((name) => ({ group: name, names: [name], concurrency: 1, metadataOf: name })),
+].filter(({ names }) => names.length > 0);
+
+/** Makes an account for every run, before the first one starts, so that a run does not wait for its account. */
+async function writeAccounts() {
+  mkdirSync(ACCOUNTS, { recursive: true });
+  const seed = JSON.parse(readFileSync(SEED, 'utf8'));
+  let left = cases.size * Number(options.runs) * 2;
+  const makeSome = async () => {
+    while (left-- > 0) {
+      const account = await createReader(seed);
+      writeFileSync(join(ACCOUNTS, `${account.username}.json`), JSON.stringify(account));
+    }
+  };
+  await Promise.all(Array.from({ length: 6 }, makeSome));
+}
+
+/**
+ * A plugin with a group's cases and the built server, and for "with" the skills. The server is a copy without skills/
+ * next to it, so that neither plugin offers them over MCP as well.
+ */
+function writePlugin(side, { group, names, metadataOf }) {
+  const plugin = join(OUT, side, group, 'plugin');
   mkdirSync(join(plugin, '.claude-plugin'), { recursive: true });
   writeFileSync(join(plugin, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'grimmory', version: '0.0.0', description: 'Evaluation' }));
-  cpSync(join(ROOT, 'dist'), join(plugin, 'server', 'dist'), { recursive: true });
-  const env = { GRIMMORY_URL: '${EVAL_GRIMMORY_URL}', GRIMMORY_USERNAME: '${EVAL_GRIMMORY_USERNAME}', GRIMMORY_PASSWORD: '${EVAL_GRIMMORY_PASSWORD}' };
-  const server = { command: process.execPath, args: [join(plugin, 'server', 'dist', 'index.js')], env };
-  writeFileSync(join(plugin, '.mcp.json'), JSON.stringify({ mcpServers: { grimmory: server } }));
+  const args = [join(CASES, 'server.mjs'), join(SERVER, 'dist', 'index.js'), SEED, ACCOUNTS, ...(metadataOf ? [metadataOf] : [])];
+  writeFileSync(join(plugin, '.mcp.json'), JSON.stringify({ mcpServers: { grimmory: { command: process.execPath, args } } }));
+  const save = [process.execPath, join(CASES, 'save-conversation.mjs'), CASES, join(OUT, side, 'conversations')];
+  const command = save.map((part) => `"${part.replaceAll('\\', '/')}"`).join(' ');
+  mkdirSync(join(plugin, 'hooks'));
+  writeFileSync(join(plugin, 'hooks', 'hooks.json'), JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'command', command }] }] } }));
 
-  for (const skill of SKILLS) {
-    if (side === 'with') cpSync(join(ROOT, 'skills', skill), join(plugin, 'skills', skill), { recursive: true });
-    if (!existsSync(join(CASES, skill))) continue;
-    cpSync(join(CASES, skill), join(plugin, 'evals', skill), { recursive: true });
+  if (side === 'with') cpSync(join(ROOT, 'skills'), join(plugin, 'skills'), { recursive: true });
+  for (const name of names) {
+    const target = join(plugin, 'evals', name);
+    cpSync(join(CASES, cases.get(name), name), target, { recursive: true });
     if (side === 'without') continue;
-    for (const name of readdirSync(join(CASES, skill))) {
-      // With "min: 0" the check always passes, and its explanation says how often the skill was used.
-      for (const used of SKILLS) {
-        const check = `---\ntype: tool_used\ntool: Skill\ninput_match: '${used}'\nmin: 0\nweight: 0.001\n---\n`;
-        writeFileSync(join(plugin, 'evals', skill, name, 'graders', `${USED}${used}.md`), check);
-      }
+    // With "min: 0" the check always passes, and its explanation says how often the skill was used.
+    for (const skill of SKILLS) {
+      const check = `---\ntype: tool_used\ntool: Skill\ninput_match: '${skill}'\nmin: 0\nweight: 0.001\n---\n`;
+      writeFileSync(join(target, 'graders', `${USED}${skill}.md`), check);
     }
   }
   return plugin;
 }
 
-/** Runs the cases with one plugin, its output marked with the side, and resolves with the exit code: 0 when every run finished. */
-function evaluate(side, seed) {
-  const plugin = writePlugin(side);
-  const { username, password } = seed.accounts[ACCOUNT];
+const reportOf = (side, { group }) => join(OUT, side, group, 'report');
+
+/** Runs a group's cases on one side, its output marked with the side, and resolves with the exit code: 0 when every run finished. */
+function evaluate(side, group) {
   // No score fails the run (threshold 0): the comparison is the result.
-  const args = ['plugin', 'eval', plugin, '--trust-plugin', '--no-publish', '--ablation', 'none', '--mocks', 'off', '--threshold', '0'];
-  args.push('--model', options.model, '--runs', options.runs, '--concurrency', '3', '--output-dir', join(OUT, `${side}-report`));
-  if (options['max-cost-usd']) args.push('--max-cost-usd', String(Number(options['max-cost-usd']) / 2));
-  if (options.case) args.push('--case', options.case);
-  if (options['keep-temp']) args.push('--keep-temp');
+  const args = ['plugin', 'eval', writePlugin(side, group), '--trust-plugin', '--no-publish', '--ablation', 'none', '--mocks', 'off', '--threshold', '0'];
+  args.push('--model', options.model, '--runs', options.runs, '--concurrency', String(group.concurrency), '--output-dir', reportOf(side, group));
+  if (options['max-cost-usd']) args.push('--max-cost-usd', String((Number(options['max-cost-usd']) / 2) * (group.names.length / cases.size)));
   args.push('--allow-tools', 'mcp__plugin_grimmory_grimmory__*');
   return new Promise((resolve, reject) => {
-    const env = { ...process.env, EVAL_GRIMMORY_URL: seed.url, EVAL_GRIMMORY_USERNAME: username, EVAL_GRIMMORY_PASSWORD: password };
-    const child = spawn('claude', args, { env, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn('claude', args, { stdio: ['ignore', 'pipe', 'pipe'] });
     for (const stream of [child.stdout, child.stderr]) {
       createInterface({ input: stream }).on('line', (line) => {
         if (!line.includes(` ${USED}`)) console.log(`[${side}] ${line}`);
@@ -121,15 +145,20 @@ function skillsUsed(runs) {
     .join(', ');
 }
 
-/** What one side came to, or undefined when it ended without a result. */
+/** What one side came to over all groups, or undefined when a group ended without a result. */
 function readResult(side) {
-  const file = join(OUT, `${side}-report`, 'aggregate-result.json');
-  if (!existsSync(file)) return undefined;
-  const result = JSON.parse(readFileSync(file, 'utf8'));
-  const cases = result.cases.map(({ name, arms: { with: runs } }) => {
+  const files = groups.map((group) => join(reportOf(side, group), 'aggregate-result.json'));
+  if (!files.every((file) => existsSync(file))) return undefined;
+  const results = files.map((file) => JSON.parse(readFileSync(file, 'utf8')));
+  const summaries = results.flatMap((result) => result.cases).map(({ name, arms: { with: runs } }) => {
     return { name, score: mean(runs.map(scoreOf)), usd: mean(runs.map((run) => run.costUsd)), seconds: mean(runs.map((run) => run.durationSeconds)), skills: skillsUsed(runs) };
   });
-  return { ...result, cases };
+  return {
+    cases: [...cases.keys()].flatMap((name) => summaries.find((summary) => summary.name === name) ?? []),
+    costUsd: sum(results.map((result) => result.costUsd)),
+    claudeVersion: results[0].claudeVersion,
+    partial: results.some((result) => result.partial),
+  };
 }
 
 /** Prints the two results next to each other. */
@@ -159,17 +188,24 @@ function printComparison(withSkills, without) {
   for (const row of table) console.log(row.map((cell, column) => cell.padEnd(widths[column])).join('  ').trimEnd());
   console.log(`\n${options.model}, Claude Code ${withSkills.claudeVersion}. All runs: $${(withSkills.costUsd + without.costUsd).toFixed(2)} at list prices.`);
   if (withSkills.partial || without.partial) console.log('Not every run took place, so the scores do not compare.');
-  console.log(`Reports: ${join(OUT, 'with-report', 'report.html')} and ${join(OUT, 'without-report', 'report.html')}`);
+  console.log(`Reports and conversations: ${OUT}`);
 }
 
 async function main() {
+  if (cases.size === 0) throw new Error(`No case in evals/ is named ${options.case}.`);
   requireBuild();
   if (!options.reuse) prepare();
   else if (!existsSync(SEED)) throw new Error('There is no Grimmory to reuse: start one with --keep first.');
   try {
     if (!options.reuse) await start();
-    const seed = JSON.parse(readFileSync(SEED, 'utf8'));
-    const codes = await Promise.all([evaluate('with', seed), evaluate('without', seed)]);
+    cpSync(join(ROOT, 'dist'), join(SERVER, 'dist'), { recursive: true });
+    await writeAccounts();
+    const codes = await Promise.all(
+      groups.map(async (group) => {
+        if (group.metadataOf) return Math.max(await evaluate('with', group), await evaluate('without', group));
+        return Math.max(...(await Promise.all([evaluate('with', group), evaluate('without', group)])));
+      }),
+    );
     const [withSkills, without] = [readResult('with'), readResult('without')];
     if (withSkills && without) printComparison(withSkills, without);
     return Math.max(...codes);

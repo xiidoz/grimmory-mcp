@@ -599,7 +599,8 @@ npm run test:integration  # run the integration tests against a real Grimmory in
 npm run typecheck         # type-check the source and the tests
 npm run lint              # lint with ESLint and typescript-eslint
 npm run smoke             # start the built server against a fake Grimmory
-npm run check:docs        # compare the README and the skills with the registered tools
+npm run evals             # measure with Claude Code what the skills add to the tools
+npm run check:docs        # compare the README, the skills and the evaluations with the registered tools
 npm run check:package     # check which files the npm package would hold
 npm run check             # lint, typecheck, test:coverage, build, smoke, check:docs and check:package
 ```
@@ -608,7 +609,9 @@ The tests replace `fetch` with a fake Grimmory, so they need no server. The fake
 
 The integration tests need Docker. `npm run test:integration` builds the server and starts, with `integration/compose.yaml`, the newest of the tested Grimmory versions, MariaDB, and Dex as Grimmory's OIDC provider. It seeds them with two libraries, five accounts with different permissions and one that signs in through Dex, shelves, reading state, notes and reviews, and calls the tools through the built server as a client would: first the tools that only read, then those that write. A proxy between the server and Grimmory records the requests and the answers, and the recordings that the fake answers from must still match them: a difference fails the run, and `npm run test:integration -- -u` writes the new answers into the recordings. Grimmory stays off the internet: the seed switches off everything in it that reaches out, and its container gets a DNS server that answers nothing, for the author searches that no setting covers. The libraries hold a fixed test set of public-domain books, committed under `integration/library/`: EPUBs from [Standard Ebooks](https://standardebooks.org), and comics, a PDF and audiobooks made by `integration/build-library.mjs`. `integration/library/library.json` lists them, with the metadata Grimmory stores for each, which the tests compare against. The tests use a copy of the set, and everything is removed afterwards; `npm run test:integration -- --keep` leaves the instance running, as the tests left it, and `node integration/run.mjs --down` removes it. `GRIMMORY_IT_IMAGE` runs them against another Grimmory image, named with its tag, and `GRIMMORY_IT_TRANSPORT=http` talks to the server over HTTP instead of stdio. CI runs them over both, and also against the older tested version, without comparing the recordings, which hold the newest version's answers.
 
-GitHub Actions runs `npm ci` and these checks on Linux and Windows with Node.js 24 and 26, runs the integration tests on Linux and smoke-tests the Docker image. Every day it also runs the integration tests against Grimmory's newest release and nightly image, if they are new, and keeps an issue open while they fail.
+The evaluations ask Claude questions about the same test library, with and without the skills; [CONTRIBUTING.md](CONTRIBUTING.md#evaluating-the-skills) says how to run them and how to add one.
+
+GitHub Actions runs `npm ci` and the checks of `npm run check` on Linux and Windows with Node.js 24 and 26, runs the integration tests on Linux and smoke-tests the Docker image. Every day it also runs the integration tests against Grimmory's newest release and nightly image, if they are new, and keeps an issue open while they fail.
 
 ```
 src/
@@ -638,6 +641,7 @@ skills/                        # the skills: one folder each, with its SKILL.md
 tests/                         # Vitest tests against a fake Grimmory
 tests/integration/             # Vitest tests against a real Grimmory
 integration/                   # the integration stack: compose file, test set, seed and runner
+evals/                         # questions for Claude that measure the skills, and their runner
 scripts/                       # smoke test, documentation check and package check
 ```
 

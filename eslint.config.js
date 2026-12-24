@@ -4,7 +4,7 @@ import globals from 'globals';
 import tseslint from 'typescript-eslint';
 
 export default defineConfig(
-  globalIgnores(['dist/', 'coverage/', '.local/']),
+  globalIgnores(['dist/', 'coverage/', '.local/', 'integration/.run/']),
   eslint.configs.recommended,
   {
     files: ['**/*.ts'],

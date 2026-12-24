@@ -119,6 +119,11 @@ export function olderTestedGrimmory(): boolean {
   return TESTED_GRIMMORY_VERSIONS.slice(0, -1).some((version) => readSeed().version === `v${version}`);
 }
 
+/** Whether the Grimmory under test is newer than the tested versions, such as a nightly image. */
+export function newerGrimmory(): boolean {
+  return !TESTED_GRIMMORY_VERSIONS.some((version) => readSeed().version === `v${version}`);
+}
+
 /** The ID Grimmory gave the book in this file of the test set, such as "Reading/The Raven.epub". */
 export function bookId(file: string): number {
   const id = readSeed().books[file];

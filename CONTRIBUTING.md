@@ -52,7 +52,7 @@ The type says what kind of change it is, and with that what it does to the versi
 | `perf` | faster or leaner, same behaviour | patch version |
 | `revert` | taking back an earlier commit | patch version |
 | `docs` | documentation only | none |
-| `test` | tests only | none |
+| `test` | tests and evaluations only | none |
 | `refactor` | restructuring without a change in behaviour | none |
 | `style` | formatting, no change in meaning | none |
 | `build` | packaging, development dependencies, the Dockerfile's build stages | none |
@@ -79,6 +79,29 @@ The convention is checked twice. `npm ci` installs a git hook that rejects a mal
 Open the pull request against `main` of **xiidoz/grimmory-mcp**. This repository is a fork, and GitHub offers the original repository, bannert1337/grimmory-mcp, as the base of a new pull request: change it. With the GitHub CLI, name the repository: `gh pr create --repo xiidoz/grimmory-mcp --base main`.
 
 `main` only takes pull requests, and only those that contain its latest commit and have passed the checks "CI passed" and "Conventional Commits". A pull request that was opened before another one was merged has to be brought up to date first, with "Update branch" or by rebasing it; its checks then run again.
+
+## Evaluating the skills
+
+`npm run evals` measures what the skills add to the tools. It asks Claude the questions in `evals/` about the integration tests' library, once with the skills and once with the server's tools alone, and prints both scores next to each other. Run it before and after you change a skill, and put the two results in the pull request.
+
+```sh
+npm run evals                                          # every case three times per side, with Sonnet
+npm run evals -- --model haiku                         # with another model
+npm run evals -- --case two-spellings --runs 1 --keep  # one case, once; Grimmory stays for the next call
+npm run evals -- --case two-spellings --reuse          # again, with that Grimmory
+npm run evals -- --max-cost-usd 5                      # start no more runs once they have cost this much
+```
+
+It needs Docker and a signed-in [Claude Code](https://code.claude.com/docs), whose `claude plugin eval` runs the cases. Every run is a conversation that counts against your plan or API key, so CI does not run them. All cases together take about three minutes, and cost about $8.50 with Sonnet and $0.50 with Haiku at list prices.
+
+**Reading the result.** A score is the share of a case's checks that passed, averaged over its runs. With three runs, one that goes wrong moves a score by up to 0.33, so a small difference in a single case says little: repeat the case with more `--runs`, and read what Claude did. The conversations and the reports are in the folder that the last lines name. "Skills used" shows in how many runs Claude opened which skill; it does not count.
+
+**Writing a case.** A case is a folder `evals/<skill>/<case>/` in the [format of `claude plugin eval`](https://code.claude.com/docs/en/plugin-evals): `prompt.md` holds the question, and each file in `graders/` one check.
+
+- Ask as a user would, without naming a tool. Good cases have a catch that the skill is there for, such as a rating out of five where Grimmory stores one out of ten.
+- Check what comes out, not the way there: what the answer says, or that the right change was made. Prefer fixed checks (`regex`, `tool_used`) to a model's judgement (`llm`). An answer that asks before it changes something can be as right as one that makes the change.
+- Watch each check fail and pass before you rely on it: a pattern that is too loose accepts a wrong answer.
+- Every run signs in with an account of its own, so a case may change read status, progress, ratings and notes. Metadata is shared by all accounts: add a case that changes it to `METADATA` in `evals/account.mjs`, which puts it back before each run.
 
 ## Releases
 

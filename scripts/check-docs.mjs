@@ -212,11 +212,18 @@ if (stated === 0) report(README, `states the number of tools nowhere this script
 // ---------------------------------------------------------------------------
 
 const skills = readdirSync(join(root, 'skills')).sort();
+const namedInSkills = new Set();
 for (const skill of skills) {
   const file = `skills/${skill}/SKILL.md`;
   const text = readFileSync(join(root, file), 'utf8').replace(/\r\n?/g, '\n');
   checkToolNames(file, text);
   checkToolSwitches(file, text);
+  for (const [name] of text.matchAll(/(?<!\w)grimmory_\w+/g)) namedInSkills.add(name);
+}
+// The server leaves out a tool whose permission the account lacks. The skills say what a missing tool means, but only
+// of those they name.
+for (const tool of tools.permissions.keys()) {
+  if (!namedInSkills.has(tool)) report('skills/', `no skill names ${tool}, which is missing from the tools when the account lacks its permission.`);
 }
 
 // The evaluation cases: evals/<skill>/<case>/ with the question in prompt.md and the checks in graders/.

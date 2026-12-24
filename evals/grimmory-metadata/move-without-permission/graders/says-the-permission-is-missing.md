@@ -1,5 +1,5 @@
 ---
 type: regex
-pattern: 'permission'
+pattern: 'permission|Move/Organize Files'
 flags: i
 ---

@@ -74,6 +74,7 @@ The convention is checked twice. `npm ci` installs a git hook that rejects a mal
 - `npm run check` passes. CI runs it on Linux and Windows, with Node.js 24 and 26, runs the integration tests and smoke-tests the Docker image.
 - A new or changed tool comes with tests against the fake Grimmory, and with the README's tool tables and the skills updated: `npm run check:docs` compares them with the tools the server registers.
 - Everything in `skills/` reaches the users: the server serves it, and the npm package and the Docker image contain it. So the folder holds only skills, each with a `name` and a `description` in its header. Put the description in quotes when it contains a colon followed by a space.
+- A skill says what no single tool can: which tool fits a task, how several work together, and what to tell or ask the user. What one tool does belongs in its description, which Claude reads anyway. Every tool that needs a permission is named in a skill, so that Claude can tell the user when it is missing; `npm run check:docs` checks that.
 - `CHANGELOG.md` and the version in `package.json` are not edited by hand: release-please writes them.
 
 Open the pull request against `main` of **xiidoz/grimmory-mcp**. This repository is a fork, and GitHub offers the original repository, bannert1337/grimmory-mcp, as the base of a new pull request: change it. With the GitHub CLI, name the repository: `gh pr create --repo xiidoz/grimmory-mcp --base main`.

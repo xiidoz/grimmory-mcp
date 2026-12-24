@@ -104,8 +104,72 @@ describe("ISBN lookups", () => {
 
     const result = await h.call("grimmory_batch_isbn_lookup", { isbns: ["9780141439518", "0141439513"] });
 
-    expect(h.fake.apiRequests.map((r) => r.body)).toEqual([{ isbn: "9780141439518" }, { isbn: "0141439513" }]);
+    const lookups = h.fake.apiRequests.filter((r) => r.path.endsWith("/isbn-lookup"));
+    expect(lookups.map((r) => r.body)).toEqual([{ isbn: "9780141439518" }, { isbn: "0141439513" }]);
     expect(result.json<ListJson<{ found: boolean }>>().content.map((r) => r.found)).toEqual([true, false]);
+  });
+
+  describe("when nothing is found", () => {
+    /** Grimmory finds nothing; it would ask the providers named for the title, and those in `on` are on. */
+    function nothingFound(title: Record<string, string | null> | undefined, on: string[]) {
+      h.fake.on("POST", "/api/v1/books/metadata/isbn-lookup", () => empty(404));
+      h.fake.on("GET", "/api/v1/settings", { defaultMetadataRefreshOptions: { fieldOptions: { title, publisher: { p1: "Amazon" } } } });
+      h.fake.on("GET", "/api/v1/metadata/providers", createMetadataProviders().map(({ name }) => ({ name, enabled: on.includes(name!) })));
+    }
+    const lookup = () => h.call("grimmory_lookup_isbn", { isbn: "9780141439518" });
+    const NOT_FOUND = "Error: No provider found metadata for ISBN 9780141439518.";
+
+    it("says that no provider was asked while those Grimmory asks are off, though another is on", async () => {
+      nothingFound({ p1: "GoodReads", p2: "Google", p3: null, p4: "Google" }, ["Amazon"]);
+
+      const result = await lookup();
+
+      expect(result.isError).toBe(true);
+      expect(result.text).toBe(
+        "Error: No provider was asked for ISBN 9780141439518, so this says nothing about the book: the providers that " +
+          "Grimmory asks for an ISBN (GoodReads and Google) are turned off. An admin can turn one on in Grimmory's metadata " +
+          "provider settings, or name another for the title in the default fetch settings.",
+      );
+    });
+
+    it("knows that Grimmory asks Google when its settings name no provider for the title", async () => {
+      nothingFound(undefined, []);
+
+      expect((await lookup()).text).toContain("the only provider that Grimmory asks for an ISBN (Google) is turned off.");
+    });
+
+    it("says that no provider found it when one of them was asked", async () => {
+      nothingFound({ p1: "GoodReads", p2: "Google" }, ["Google"]);
+
+      expect((await lookup()).text).toBe(NOT_FOUND);
+    });
+
+    it.each(["/api/v1/settings", "/api/v1/metadata/providers"])("says no more than that when %s cannot be read", async (path) => {
+      nothingFound({ p1: "GoodReads" }, []);
+      h.fake.on("GET", path, () => apiError(500, "boom"));
+
+      expect((await lookup()).text).toBe(NOT_FOUND);
+    });
+
+    it("notes it once for a batch", async () => {
+      nothingFound({ p1: "GoodReads" }, []);
+
+      const result = await h.call("grimmory_batch_isbn_lookup", { isbns: ["9780141439518", "0141439513"] });
+
+      expect(result.isError).toBe(false);
+      expect(result.json<{ note: string }>().note).toMatch(/^No provider was asked, so this says nothing about the books: /);
+      expect(h.fake.apiRequests.filter((r) => r.path === "/api/v1/metadata/providers")).toHaveLength(1);
+    });
+  });
+
+  it("reads neither the settings nor the providers when the book is found", async () => {
+    h.fake.on("POST", "/api/v1/books/metadata/isbn-lookup", { title: "Pride and Prejudice" });
+
+    const batch = await h.call("grimmory_batch_isbn_lookup", { isbns: ["9780141439518"] });
+    await h.call("grimmory_lookup_isbn", { isbn: "9780141439518" });
+
+    expect(batch.json<{ note?: string }>().note).toBeUndefined();
+    expect(h.fake.apiRequests.map((r) => r.method)).toEqual(["POST", "POST"]);
   });
 });
 

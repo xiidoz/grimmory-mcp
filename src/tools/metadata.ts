@@ -42,6 +42,7 @@ import {
 } from '../schemas/output.js';
 import { andList, mapWithLimit } from '../utils.js';
 import type {
+  AppSettingsSubset,
   Book,
   BookMetadata,
   BulkMetadataUpdateRequest,
@@ -146,6 +147,28 @@ const LOCK_NAME: Record<string, string> = { genres: 'categories' };
 export function lockedFields(metadata: BookMetadata | undefined, fields: readonly string[]): string[] {
   if (!metadata) return [];
   return fields.filter((field) => metadata[`${LOCK_NAME[field] ?? field}Locked`] === true);
+}
+
+/**
+ * Why an ISBN lookup asked nobody: every provider that Grimmory would ask is turned off, which its answer does not
+ * tell from a book that no provider knows. Grimmory asks those that its default fetch settings name for the title,
+ * else Google (BookMetadataService.lookupByIsbn). Undefined when one of them is on, or that cannot be read.
+ */
+async function isbnProvidersOff(client: GrimmoryClient, signal: AbortSignal): Promise<string | undefined> {
+  const [settings, status] = await Promise.all([
+    client.get<AppSettingsSubset>('settings', undefined, { signal }),
+    client.get<MetadataProviderStatus[]>('metadata/providers', undefined, { signal }),
+  ]);
+  if (!settings.success || !status.success) return undefined;
+  const { p1, p2, p3, p4 } = settings.data?.defaultMetadataRefreshOptions?.fieldOptions?.title ?? {};
+  const named = [...new Set([p1, p2, p3, p4].filter((provider) => provider != null))];
+  const asked: string[] = named.length > 0 ? named : ['Google'];
+  if (asArray(status.data).some((provider) => provider.enabled && provider.name && asked.includes(provider.name))) return undefined;
+  return (
+    `the ${asked.length > 1 ? 'providers' : 'only provider'} that Grimmory asks for an ISBN (${andList(asked)}) ` +
+    `${asked.length > 1 ? 'are' : 'is'} turned off. An admin can turn one on in Grimmory's metadata provider settings, ` +
+    'or name another for the title in the default fetch settings.'
+  );
 }
 
 /**
@@ -264,8 +287,13 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
         { signal: ctx.mcpReq.signal, timeoutMs: client.config.longTimeoutMs },
       );
       if (!result.success) {
-        if (result.status === 404) return formatter.formatError(`No provider found metadata for ISBN ${args.isbn}.`);
-        return failure(formatter, result);
+        if (result.status !== 404) return failure(formatter, result);
+        const off = await isbnProvidersOff(client, ctx.mcpReq.signal);
+        return formatter.formatError(
+          off
+            ? `No provider was asked for ISBN ${args.isbn}, so this says nothing about the book: ${off}`
+            : `No provider found metadata for ISBN ${args.isbn}.`,
+        );
       }
       return formatter.formatMetadata(result.data, args.response_format, `ISBN ${args.isbn}`, 'No metadata found.');
     },
@@ -302,13 +330,18 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
         progress.step(`Looked up ${isbn}`);
       }
       const skipped = args.isbns.slice(results.length);
+      const notes = skipped.length > 0 ? [`Not looked up: ${skipped.join(', ')}.`] : [];
+      if (results.some((r) => !r.found && !r.error)) {
+        const off = await isbnProvidersOff(client, ctx.mcpReq.signal);
+        if (off) notes.push(`No provider was asked, so this says nothing about the books: ${off}`);
+      }
       return formatter.list(results, args.response_format, {
         title: 'ISBN lookups',
         markdown: (r) =>
           r.metadata
             ? `- **${r.isbn}**: ${r.metadata.title ?? 'untitled'}${r.metadata.authors?.length ? ` by ${r.metadata.authors.join(', ')}` : ''}`
             : `- **${r.isbn}**: ${r.error ? `failed (${r.error})` : 'not found'}`,
-        ...(skipped.length ? { note: `Not looked up: ${skipped.join(', ')}.` } : {}),
+        ...(notes.length > 0 ? { note: notes.join(' ') } : {}),
       });
     },
   );

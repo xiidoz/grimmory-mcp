@@ -104,17 +104,19 @@ describe("grimmory_get_lock_fields", () => {
 describe("grimmory_lookup_isbn and grimmory_batch_isbn_lookup", () => {
   const { isbn13 } = manifestBook("Reading/Narrative of the Life of Frederick Douglass.epub").metadata;
 
-  it("find nothing while every provider is switched off", async () => {
+  it("say that no provider was asked while every provider is switched off", async () => {
     const one = await as.call("librarian", "grimmory_lookup_isbn", { isbn: isbn13 });
     expect(one.isError).toBe(true);
-    expect(one.text).toBe(`Error: No provider found metadata for ISBN ${isbn13}.`);
+    expect(one.text).toMatch(new RegExp(`^Error: No provider was asked for ISBN ${isbn13}, .* that Grimmory asks for an ISBN \\(\\w.*\\) (are|is) turned off\\.`));
 
     const batch = await as.call("librarian", "grimmory_batch_isbn_lookup", { isbns: [isbn13, "9780141439518"] });
     expect(batch.isError, batch.text).toBe(false);
-    expect(batch.json<{ content: unknown[] }>().content).toEqual([
+    const { content, note } = batch.json<{ content: unknown[]; note?: string }>();
+    expect(content).toEqual([
       { isbn: isbn13, found: false },
       { isbn: "9780141439518", found: false },
     ]);
+    expect(note).toMatch(/^No provider was asked, /);
   });
 
   it("batch_isbn_lookup reports each ISBN as progress", async () => {

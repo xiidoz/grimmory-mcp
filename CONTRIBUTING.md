@@ -129,7 +129,7 @@ The package is `grimmory-mcp-server`, unscoped. `repository`, `bugs` and `homepa
 
 ## The original project
 
-This project started as a fork of [bannert1337/grimmory-mcp](https://github.com/bannert1337/grimmory-mcp) and goes its own way: no change here waits for one there. It stays a fork on GitHub, because [detaching it](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/working-with-forks/detaching-a-fork) would delete its issues and pull requests. To look at changes in the original, add it as a remote:
+This project started as a fork of [bannert1337/grimmory-mcp](https://github.com/bannert1337/grimmory-mcp) and goes its own way: no change here waits for one there. To look at changes in the original, add it as a remote:
 
 ```sh
 git remote add upstream https://github.com/bannert1337/grimmory-mcp.git

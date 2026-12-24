@@ -1,8 +1,8 @@
-// Compare the README and the skills with the tools the server registers.
+// Compare the README, the skills and their evaluation cases with the tools the server registers.
 // Run after `npm run build`: it loads the built modules from dist/ and sends no requests.
 
 import { readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -212,12 +212,30 @@ if (stated === 0) report(README, `states the number of tools nowhere this script
 // ---------------------------------------------------------------------------
 
 const skills = readdirSync(join(root, 'skills')).sort();
+const namedInSkills = new Set();
 for (const skill of skills) {
   const file = `skills/${skill}/SKILL.md`;
   const text = readFileSync(join(root, file), 'utf8').replace(/\r\n?/g, '\n');
   checkToolNames(file, text);
   checkToolSwitches(file, text);
+  for (const [name] of text.matchAll(/(?<!\w)grimmory_\w+/g)) namedInSkills.add(name);
 }
+// The server leaves out a tool whose permission the account lacks. The skills say what a missing tool means, but only
+// of those they name.
+for (const tool of tools.permissions.keys()) {
+  if (!namedInSkills.has(tool)) report('skills/', `no skill names ${tool}, which is missing from the tools when the account lacks its permission.`);
+}
+
+// The evaluation cases: evals/<skill>/<case>/ with the question in prompt.md and the checks in graders/.
+const caseFiles = readdirSync(join(root, 'evals'), { recursive: true, withFileTypes: true })
+  .filter((entry) => entry.isFile() && entry.name.endsWith('.md'))
+  .map((entry) => relative(root, join(entry.parentPath, entry.name)).split(sep).join('/'));
+for (const file of caseFiles) {
+  const text = readFileSync(join(root, file), 'utf8').replace(/\r\n?/g, '\n');
+  checkToolNames(file, text);
+  if (!skills.includes(file.split('/')[1])) report(file, 'belongs to no skill in skills/, so npm run evals leaves it out.');
+}
+const cases = caseFiles.filter((file) => file.endsWith('/prompt.md')).length;
 
 // The README's table of the skills: one row per skill, and none for others.
 const skillRows = (section('Skills', true) ?? []).flatMap(({ text }) => text.match(/^\| `(grimmory-[a-z-]+)` \|/)?.[1] ?? []);
@@ -230,6 +248,6 @@ if (problems.length > 0) {
   process.exitCode = 1;
 } else {
   console.log(
-    `check-docs: ${README} and ${skills.length} skills match the ${expected} registered tools.`,
+    `check-docs: ${README}, ${skills.length} skills and ${cases} evaluation case(s) match the ${expected} registered tools.`,
   );
 }

@@ -5,7 +5,7 @@
  *   node integration/seed.ts <grimmory-url> <seed-file>
  *
  * integration/run.mjs calls it once Grimmory answers. Passwords are made new on every run. The tests import what
- * the seed creates from here; only running this file seeds anything.
+ * the seed creates from here, and the evaluations how to add an account; only running this file seeds anything.
  */
 
 import { randomBytes } from "node:crypto";
@@ -21,14 +21,17 @@ type LibraryName = (typeof LIBRARIES)[number];
 /** Grimmory imports in the background; a few minutes is plenty for the test set. */
 const IMPORT_TIMEOUT_MS = 5 * 60_000;
 
-/** Grimmory's address, from the command line. */
+/** Grimmory's address, from the command line or from an importer of request(). */
 let url = "";
+export function useGrimmory(address: string) {
+  url = address;
+}
 
 // ---------------------------------------------------------------------------
 // HTTP
 
 /** A path below /api/v1/, or a whole path such as /api/magic-shelves for Grimmory's routes outside it. */
-async function request<T>(method: string, path: string, token: string | undefined, body?: unknown): Promise<T> {
+export async function request<T>(method: string, path: string, token: string | undefined, body?: unknown): Promise<T> {
   const route = path.startsWith("/") ? path : `/api/v1/${path}`;
   const response = await fetch(`${url}${route}`, {
     method,
@@ -53,7 +56,7 @@ function step(message: string) {
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function signIn(username: string, secret: string): Promise<string> {
+export async function signIn(username: string, secret: string): Promise<string> {
   const { accessToken } = await request<{ accessToken: string }>("POST", "auth/login", undefined, { username, password: secret });
   return accessToken;
 }
@@ -206,13 +209,18 @@ const ROLES: Record<Role, { permissions: string[]; libraries: LibraryName[] }> =
   outsider: { permissions: ["permissionEditMetadata"], libraries: ["Workbench"] },
 };
 
-async function createAccount(token: string, role: Role, libraries: Record<LibraryName, { id: number }>) {
-  const account = { username: role, password: password() };
+export async function createAccount(
+  token: string,
+  role: Role,
+  libraries: Record<LibraryName, { id: number }>,
+  username: string = role,
+) {
+  const account = { username, password: password() };
   const { permissions, libraries: names } = ROLES[role];
   await request("POST", "auth/register", token, {
     ...account,
     name: role[0]!.toUpperCase() + role.slice(1),
-    email: `${role}@example.com`,
+    email: `${username}@example.com`,
     ...Object.fromEntries(permissions.map((permission) => [permission, true])),
     selectedLibraries: names.map((name) => libraries[name].id),
   });
@@ -222,7 +230,7 @@ async function createAccount(token: string, role: Role, libraries: Record<Librar
 }
 
 /** The books of a library, found by file name: Grimmory gives IDs in the order it walks the folders. */
-async function bookIds(token: string, library: LibraryName): Promise<Map<string, { id: number; fileId: number }>> {
+export async function bookIds(token: string, library: LibraryName): Promise<Map<string, { id: number; fileId: number }>> {
   const books = await request<{ id: number; libraryName: string; primaryFile: { id: number; fileName: string } }[]>(
     "GET",
     "books",
@@ -383,7 +391,7 @@ export const RATED_OUTSIDE = { file: "The Sign of the Four.epub", goodreadsRatin
 /** A book whose similar books the seed waits for, as Grimmory computes them in the background. */
 export const SIMILAR_TO = "The Sign of the Four.epub";
 
-async function applyReading(token: string, books: Map<string, { id: number; fileId: number }>, reading: Reading) {
+export async function applyReading(token: string, books: Map<string, { id: number; fileId: number }>, reading: Reading) {
   // Progress first: Grimmory sets a book with progress to READING, which would undo a status set before it.
   for (const [file, percent] of reading.progress ?? []) {
     const book = find(books, file);

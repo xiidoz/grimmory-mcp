@@ -121,10 +121,10 @@ GitHub starts no workflows for what a workflow does with its own token, so the c
 
 The workflow has a job that publishes each release to npm, with provenance and without a stored token ([trusted publishing](https://docs.npmjs.com/trusted-publishers)). It stays off until the repository variable `NPM_PUBLISH` is `true`.
 
-The package is `grimmory-mcp-server`, unscoped. `repository`, `bugs` and `homepage` in `package.json` point at this repository: npm rejects a trusted publish whose repository differs from the one that runs the workflow. Should the package move to another repository, these fields and the trusted publisher on npmjs.com move with it. Before switching the job on:
+The package is `grimmory-mcp`, unscoped. `repository`, `bugs` and `homepage` in `package.json` point at this repository: npm rejects a trusted publish whose repository differs from the one that runs the workflow. Should the package move to another repository, these fields and the trusted publisher on npmjs.com move with it. Before switching the job on:
 
-1. Publish the first version by hand: npm adds a trusted publisher only to a package that exists.
-2. On npmjs.com, add the trusted publisher: this repository, the workflow `release.yml`, the environment `release`, with `npm publish` among the allowed actions. Create the environment `release` under Settings, Environments.
+1. Publish the first version by hand, with `npm publish` in a clean checkout of `main`: npm adds a trusted publisher only to a package that exists.
+2. On npmjs.com, add the trusted publisher: this repository, the workflow `release.yml`, the environment `release`, with `npm publish` among the allowed actions. Do this shortly before a release: npm drops a trusted publisher that has published nothing within 2 days. Create the environment `release` under Settings, Environments.
 3. Set the variable `NPM_PUBLISH` to `true` under Settings, Secrets and variables, Actions, Variables.
 
 ## The original project

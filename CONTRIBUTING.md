@@ -77,7 +77,7 @@ The convention is checked twice. `npm ci` installs a git hook that rejects a mal
 - A skill says what no single tool can: which tool fits a task, how several work together, and what to tell or ask the user. What one tool does belongs in its description, which Claude reads anyway. Every tool that needs a permission is named in a skill, so that Claude can tell the user when it is missing; `npm run check:docs` checks that.
 - `CHANGELOG.md` and the version in `package.json` are not edited by hand: release-please writes them.
 
-Open the pull request against `main` of **xiidoz/grimmory-mcp**. This repository is a fork, and GitHub offers the original repository, bannert1337/grimmory-mcp, as the base of a new pull request: change it. With the GitHub CLI, name the repository: `gh pr create --repo xiidoz/grimmory-mcp --base main`.
+Open the pull request against `main` of **xiidoz/grimmory-mcp**. GitHub still lists this repository as a fork, and offers the original one, bannert1337/grimmory-mcp, as the base of a new pull request: change it. With the GitHub CLI, name the repository: `gh pr create --repo xiidoz/grimmory-mcp --base main`.
 
 `main` only takes pull requests, and only those that contain its latest commit and have passed the checks "CI passed" and "Conventional Commits". A pull request that was opened before another one was merged has to be brought up to date first, with "Update branch" or by rebasing it; its checks then run again.
 
@@ -127,16 +127,16 @@ The package is `grimmory-mcp-server`, unscoped. `repository`, `bugs` and `homepa
 2. On npmjs.com, add the trusted publisher: this repository, the workflow `release.yml`, the environment `release`, with `npm publish` among the allowed actions. Create the environment `release` under Settings, Environments.
 3. Set the variable `NPM_PUBLISH` to `true` under Settings, Secrets and variables, Actions, Variables.
 
-## Upstream
+## The original project
 
-This repository is a fork of [bannert1337/grimmory-mcp](https://github.com/bannert1337/grimmory-mcp). Its `main` goes its own way, and upstream is followed as a remote:
+This project started as a fork of [bannert1337/grimmory-mcp](https://github.com/bannert1337/grimmory-mcp) and goes its own way: no change here waits for one there. To look at changes in the original, add it as a remote:
 
 ```sh
 git remote add upstream https://github.com/bannert1337/grimmory-mcp.git
 git fetch upstream
 ```
 
-Changes from upstream come in through a pull request from a branch that merges `upstream/main`. That pull request is merged with a merge commit, not squashed, so that git and GitHub know what has been taken over.
+Changes from there come in through a pull request from a branch that merges `upstream/main`. That pull request is merged with a merge commit, not squashed, so that git and GitHub know what has been taken over.
 
 ## For maintainers
 

@@ -2,7 +2,7 @@
 
 A [Model Context Protocol (MCP)](https://modelcontextprotocol.io) server for [Grimmory](https://github.com/grimmory-tools/grimmory), the self-hosted book library. It lets AI assistants such as Claude read and manage a Grimmory library through 70 tools.
 
-This is a fork of [bannert1337/grimmory-mcp](https://github.com/bannert1337/grimmory-mcp), the original server by bannert1337, repaired and checked against a real Grimmory. Install it from this fork until the changes are available upstream.
+This project started as a fork of [bannert1337/grimmory-mcp](https://github.com/bannert1337/grimmory-mcp), the original server by bannert1337, and is developed here as a project of its own.
 
 Tested with **Grimmory v3.6.0 and v3.7.0**.
 
@@ -655,6 +655,6 @@ GPL-3.0-only. See [LICENSE](LICENSE).
 
 ## Acknowledgments
 
-- Written by [bannert1337](https://github.com/bannert1337/grimmory-mcp); this fork builds on their work
+- Started by [bannert1337](https://github.com/bannert1337/grimmory-mcp), who wrote the original server; this project builds on their work
 - Built for [Grimmory](https://github.com/grimmory-tools/grimmory), a self-hosted book library
 - Uses the [Model Context Protocol](https://modelcontextprotocol.io)

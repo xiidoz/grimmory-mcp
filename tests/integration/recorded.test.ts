@@ -12,13 +12,15 @@
 // or a list in each of its items, in no fixed order. Each run also writes what it recorded to integration/.run/recorded/.
 //
 // The recordings are answers of the Grimmory version integration/compose.yaml pins. Against an older version that the
-// server is still tested with, Grimmory answers what it answered then, so the comparison is left out.
+// server is still tested with, Grimmory answers what it answered then, so the comparison is left out. Against a newer
+// one, such as a nightly image, fields that Grimmory added to an answer are named, and written to the file that
+// GRIMMORY_IT_NEW_FIELDS names, but do not fail the run: a tool that they break fails its own test.
 
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { RECORDINGS, type Recording } from "../helpers/recorded.js";
-import { olderTestedGrimmory, readSeed, type AccountName } from "./helpers.js";
+import { RECORDINGS, withoutNewFields, type Recording } from "../helpers/recorded.js";
+import { newerGrimmory, olderTestedGrimmory, readSeed, type AccountName } from "./helpers.js";
 import type { Exchange } from "./record.js";
 
 const ID_FIELD = /^(id|ids)$|Ids?$/;
@@ -164,6 +166,15 @@ describe.skipIf(olderTestedGrimmory())("the recordings", () => {
     const json = `${JSON.stringify(recorded, null, 2)}\n`;
     mkdirSync(join(run, "recorded"), { recursive: true });
     writeFileSync(join(run, "recorded", file), json);
-    await expect(json).toMatchFileSnapshot(join(RECORDINGS, file));
+    if (!newerGrimmory()) return expect(json).toMatchFileSnapshot(join(RECORDINGS, file));
+
+    const known = withoutNewFields(recorded.answer, stored.answer);
+    if (known.fields.length > 0) {
+      const added = `${method} ${stored.path}: ${known.fields.join(", ")}`;
+      console.log(`New in Grimmory's answer to ${added}`);
+      if (process.env.GRIMMORY_IT_NEW_FIELDS) appendFileSync(process.env.GRIMMORY_IT_NEW_FIELDS, `${added}\n`);
+    }
+    const compared = { ...recorded, ...(recorded.answer === undefined ? {} : { answer: known.answer }) };
+    await expect(`${JSON.stringify(compared, null, 2)}\n`).toMatchFileSnapshot(join(RECORDINGS, file));
   });
 });

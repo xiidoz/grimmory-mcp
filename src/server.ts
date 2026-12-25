@@ -28,7 +28,7 @@ import { registerStatsTools } from './tools/stats.js';
  * that they match package.json. release-please sets the version here and in package.json alike, by the marker.
  */
 export const SERVER_NAME = 'grimmory-mcp';
-export const SERVER_VERSION = '0.1.0'; // x-release-please-version
+export const SERVER_VERSION = '1.0.0'; // x-release-please-version
 
 export interface GrimmoryServerOptions extends ToolSelection {
   formatter?: ResponseFormatter;

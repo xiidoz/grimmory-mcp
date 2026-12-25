@@ -48,13 +48,13 @@ This creates `dist/index.js`: the server, and its commands, which `node dist/ind
 
 ### Docker image
 
-Instead of Node.js, you can run the server in a container. The image `ghcr.io/xiidoz/grimmory-mcp` is built for amd64 and arm64. Its tag `edge` follows `main`, and `latest` will follow a release. It takes the same commands, such as `docker run --rm ghcr.io/xiidoz/grimmory-mcp:edge help`, and runs them as user 1000. Docker pulls the image the first time it runs.
+Instead of Node.js, you can run the server in a container. The image `ghcr.io/xiidoz/grimmory-mcp` is built for amd64 and arm64. Its tag `latest` is the newest release, a tag such as `1.0.0` stays with one release, and `edge` follows `main`. The image takes the same commands, such as `docker run --rm ghcr.io/xiidoz/grimmory-mcp:latest help`, and runs them as user 1000. Docker pulls the image the first time it runs.
 
 The container keeps the session that `login` stores, and the grants of OAuth clients, in `/config`. Mount a volume there, such as the named volume `grimmory-mcp` in the examples, so that they outlast the container. A named volume works as it is; a folder of the host has to be writable by user 1000.
 
 Inside the container, `localhost` is the container itself. If Grimmory runs on the same computer, use `http://host.docker.internal:<port>` with Docker Desktop. On Linux, add `--network host` to the `docker run` options, before the image name (in a client's JSON: `"--network", "host"` after `"run"`).
 
-To build the image yourself, clone the repository as above, skip the npm steps, build it in the clone, and use `grimmory-mcp` in place of `ghcr.io/xiidoz/grimmory-mcp:edge`:
+To build the image yourself, clone the repository as above, skip the npm steps, build it in the clone, and use `grimmory-mcp` in place of `ghcr.io/xiidoz/grimmory-mcp:latest`:
 
 ```bash
 docker build -t grimmory-mcp .
@@ -94,7 +94,7 @@ In PowerShell, set the address first with `$env:GRIMMORY_URL = 'https://books.ex
 In Docker, run `login` with `-it`, since it asks questions, and keep the session in the volume at `/config`:
 
 ```bash
-docker run -it --rm -v grimmory-mcp:/config -e GRIMMORY_URL=https://books.example.org ghcr.io/xiidoz/grimmory-mcp:edge login
+docker run -it --rm -v grimmory-mcp:/config -e GRIMMORY_URL=https://books.example.org ghcr.io/xiidoz/grimmory-mcp:latest login
 ```
 
 `logout` and `status` run the same way. With several accounts on one Grimmory, set `GRIMMORY_USERNAME` for `logout` and for the server, to choose the account. `help` lists the commands. Each exits with 0 on success and 1 on failure.
@@ -110,7 +110,7 @@ Two settings, made once by whoever runs them:
 
 `--port` sets another port, for example if 53640 is in use; the provider has to allow the address with that port, and `ALLOWED_ORIGINS` to list its origin. `--no-browser` only prints the address.
 
-In Docker, publish the port that the provider sends the browser back to, on `127.0.0.1` only, and open the address that `login` prints, since no browser runs in the container: `docker run -it --rm -p 127.0.0.1:53640:53640 -v grimmory-mcp:/config -e GRIMMORY_URL=https://books.example.org ghcr.io/xiidoz/grimmory-mcp:edge login --sso`.
+In Docker, publish the port that the provider sends the browser back to, on `127.0.0.1` only, and open the address that `login` prints, since no browser runs in the container: `docker run -it --rm -p 127.0.0.1:53640:53640 -v grimmory-mcp:/config -e GRIMMORY_URL=https://books.example.org ghcr.io/xiidoz/grimmory-mcp:latest login --sso`.
 
 Grimmory v3.6.0 and v3.7.0 accept a sign-in that comes back to a program on the user's computer, but do not document it, so a later version may refuse it. Without the redirect address at the provider, or if Grimmory refuses, `login --refresh-token` signs in with the web app's session instead:
 
@@ -178,7 +178,7 @@ The client starts the container itself, with `-i` so that it can talk to the ser
   "mcpServers": {
     "grimmory": {
       "command": "docker",
-      "args": ["run", "-i", "--rm", "-v", "grimmory-mcp:/config", "-e", "GRIMMORY_URL", "ghcr.io/xiidoz/grimmory-mcp:edge"],
+      "args": ["run", "-i", "--rm", "-v", "grimmory-mcp:/config", "-e", "GRIMMORY_URL", "ghcr.io/xiidoz/grimmory-mcp:latest"],
       "env": {
         "GRIMMORY_URL": "https://books.example.org"
       }
@@ -189,7 +189,7 @@ The client starts the container itself, with `-i` so that it can talk to the ser
 
 `-e NAME` without a value hands the container the variable from the client's `env`. So with a password, add `"-e", "GRIMMORY_USERNAME", "-e", "GRIMMORY_PASSWORD"` to the arguments and the two values to `env`: the password then does not appear in the command line. Further variables, such as `GRIMMORY_MCP_READ_ONLY`, need both too.
 
-With Claude Code, replace `-- node ...` at the end of the `claude mcp add` command above with `-- docker run -i --rm -v grimmory-mcp:/config -e GRIMMORY_URL ghcr.io/xiidoz/grimmory-mcp:edge`.
+With Claude Code, replace `-- node ...` at the end of the `claude mcp add` command above with `-- docker run -i --rm -v grimmory-mcp:/config -e GRIMMORY_URL ghcr.io/xiidoz/grimmory-mcp:latest`.
 
 A file named in `GRIMMORY_PASSWORD_FILE` or `GRIMMORY_HEADERS_FILE` has to be inside the container: mount it, for example with `-v /path/to/password:/run/secrets/grimmory-password:ro`, and set `GRIMMORY_PASSWORD_FILE` to `/run/secrets/grimmory-password`. The server runs as user 1000, which must be able to read the file.
 
@@ -227,7 +227,7 @@ Other clients that take a URL and headers, such as VS Code and Cursor, take the 
 ```bash
 docker run -d --name grimmory-mcp -p 127.0.0.1:6061:6061 -v grimmory-mcp:/config \
   -e GRIMMORY_URL=https://books.example.org -e GRIMMORY_MCP_HTTP_TOKEN \
-  ghcr.io/xiidoz/grimmory-mcp:edge http
+  ghcr.io/xiidoz/grimmory-mcp:latest http
 ```
 
 With Docker Compose, next to Grimmory's service `grimmory`, the server reaches Grimmory by that name, and the password and the token are Docker secrets, which user 1000 must be able to read:
@@ -235,7 +235,7 @@ With Docker Compose, next to Grimmory's service `grimmory`, the server reaches G
 ```yaml
 services:
   grimmory-mcp:
-    image: ghcr.io/xiidoz/grimmory-mcp:edge
+    image: ghcr.io/xiidoz/grimmory-mcp:latest
     command: http
     environment:
       GRIMMORY_URL: http://grimmory:6060

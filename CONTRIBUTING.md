@@ -61,7 +61,7 @@ The type says what kind of change it is, and with that what it does to the versi
 
 - **Summary:** imperative ("add", not "added"), lower case, no full stop, the whole first line at most 100 characters. Write it for someone reading the changelog: say what changes for them, not which file was touched. The title of a pull request gets ` (#123)` behind it on `main`, so it has 93 characters at most.
 - **Scope:** optional. Add one where it helps the reader, such as `docker`, `deps` or a tool group (`books`, `authors`, `metadata`).
-- **Breaking changes** get a `!` before the colon and a `BREAKING CHANGE:` footer that says what to do. While the server is at 0.x they lead to a new minor version (0.3.2 to 0.4.0), from 1.0.0 on to a new major version. A change is breaking when users have to act: a tool is removed or renamed, or is off by default; an argument or an environment variable is removed, renamed or changes its meaning; the minimum Node.js version is raised. New tools, arguments and settings are not breaking.
+- **Breaking changes** get a `!` before the colon and a `BREAKING CHANGE:` footer that says what to do. They lead to a new major version (1.4.2 to 2.0.0). A change is breaking when users have to act: a tool is removed or renamed, or is off by default; an argument or an environment variable is removed, renamed or changes its meaning; the minimum Node.js version is raised. New tools, arguments and settings are not breaking.
 
 The convention is checked twice. `npm ci` installs a git hook that rejects a malformed message right away, and CI checks every commit of a pull request and its title, as it will stand on `main` (`.github/workflows/commits.yml`). To correct a message, use `git commit --amend` for the last commit and an interactive rebase for earlier ones.
 
@@ -109,9 +109,9 @@ It needs Docker and a signed-in [Claude Code](https://code.claude.com/docs), who
 Releases are made by [release-please](https://github.com/googleapis/release-please) (`.github/workflows/release.yml`); nobody sets a version or writes the changelog by hand.
 
 1. After every push to `main`, release-please updates a pull request named `chore(main): release X.Y.Z`. It contains the next version in `package.json` and `src/server.ts` and the new section of `CHANGELOG.md`, all worked out from the commit messages since the last release. As long as there are only commits that lead to no release (see the table above), there is no such pull request.
-2. Merging that pull request is the release. The commit is tagged `vX.Y.Z`, a GitHub release with the same notes is published, and the Docker image is pushed as `latest`, `X.Y.Z` and `X.Y`. Every commit on `main` is pushed as `edge`, released or not.
+2. Merging that pull request is the release. The commit is tagged `vX.Y.Z`, a GitHub release with the same notes is published, and the Docker image is pushed as `latest`, `X.Y.Z`, `X.Y` and `X`. Every commit on `main` is pushed as `edge`, released or not.
 
-The server stays at 0.x while much is still changing: features and breaking changes raise the minor version, fixes the patch version (`bump-minor-pre-major` in `release-please-config.json`). Nothing moves it to 1.0.0 by itself. That step is a decision, taken by adding the footer `Release-As: 1.0.0` to a commit message; the release pull request then proposes that version.
+The first release is 1.0.0 (`initial-version` in `release-please-config.json`). After it, breaking changes raise the major version, features the minor version and fixes the patch version. To release another version than the one release-please works out, add a footer such as `Release-As: 1.5.0` to a commit message; the release pull request then proposes that version.
 
 The rule for `main` holds for the release pull request too: it cannot be merged while `main` has a commit that it does not contain. The workflow moves it on top of `main` after every push. Should it be behind all the same, start the workflow "Release" by hand for `main` (Actions, Release, Run workflow) and wait for it; if the pull request is still behind after that, use "Update branch".
 

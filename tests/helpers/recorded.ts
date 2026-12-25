@@ -47,3 +47,29 @@ export function recording(name: string): Recording {
 export function recordedAnswer<T>(name: string): T {
   return recording(name).answer as T;
 }
+
+/**
+ * An answer without the fields that its recording lacks, and the paths of those fields, such as
+ * userSettings.sidebarLayout. Every other difference stays: a field that is gone, or that holds something else.
+ */
+export function withoutNewFields(answer: unknown, recorded: unknown): { answer: unknown; fields: string[] } {
+  const fields = new Set<string>();
+  const walk = (value: unknown, before: unknown, path: string): unknown => {
+    if (Array.isArray(value) && Array.isArray(before)) {
+      return (value as unknown[]).map((item, index) => (index < before.length ? walk(item, before[index], `${path}[]`) : item));
+    }
+    if (!isRecord(value) || !isRecord(before)) return value;
+    const kept: Record<string, unknown> = {};
+    for (const [key, item] of Object.entries(value)) {
+      const field = path ? `${path}.${key}` : key;
+      if (Object.hasOwn(before, key)) kept[key] = walk(item, before[key], field);
+      else fields.add(field);
+    }
+    return kept;
+  };
+  return { answer: walk(answer, recorded, ""), fields: [...fields] };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}

@@ -10,11 +10,12 @@
  * The newest release is tested unless it is the pinned version or was tested before; the newest nightly image
  * (nightly-<date>-<commit>) when its commit was not tested before. What was tested, passed or not, is listed in
  * .grimmory-versions/tested.txt, which the workflow keeps in its cache. The results, and Grimmory's log of each
- * failed run, are written to .grimmory-versions/ as well; dist/ has to be built first.
+ * failed run, are written to .grimmory-versions/ as well; dist/ has to be built first. Fields that a new version adds
+ * to Grimmory's answers do not fail its run; the results name them (see tests/integration/recorded.test.ts).
  */
 
 import { spawnSync } from 'node:child_process';
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -23,6 +24,7 @@ const ROOT = join(HERE, '..');
 const STATE = join(ROOT, '.grimmory-versions');
 const TESTED = join(STATE, 'tested.txt');
 const RESULTS = join(STATE, 'results.json');
+const NEW_FIELDS = join(STATE, 'new-fields.txt');
 const REPOSITORY = 'grimmory-tools/grimmory';
 const IMAGE = `ghcr.io/${REPOSITORY}`;
 const NIGHTLY = /^nightly-(\d{8})-([0-9a-f]+)$/;
@@ -118,10 +120,11 @@ async function candidates() {
 
 function test(candidate) {
   console.log(`\n=== ${candidate.image}\n`);
+  rmSync(NEW_FIELDS, { force: true });
   const run = spawnSync(process.execPath, [join(HERE, 'run.mjs')], {
     cwd: ROOT,
     stdio: 'inherit',
-    env: { ...process.env, GRIMMORY_IT_IMAGE: candidate.image },
+    env: { ...process.env, GRIMMORY_IT_IMAGE: candidate.image, GRIMMORY_IT_NEW_FIELDS: NEW_FIELDS },
   });
   const passed = run.status === 0;
   const log = join(HERE, '.run', 'grimmory.log');
@@ -130,11 +133,18 @@ function test(candidate) {
     copyFileSync(log, join(STATE, 'logs', `${candidate.tag}.log`));
   }
   appendFileSync(TESTED, `${candidate.key}\n`);
-  return { tag: candidate.tag, image: candidate.image, passed };
+  // Two accounts can get the same answer, so the same line can stand there twice.
+  const newFields = existsSync(NEW_FIELDS) ? [...new Set(readFileSync(NEW_FIELDS, 'utf8').split('\n').filter(Boolean))] : [];
+  return { tag: candidate.tag, image: candidate.image, passed, newFields };
+}
+
+/** The new fields of a result as list items below its line. */
+function newFieldLines({ newFields }) {
+  return newFields.map((added) => `\n  - New in Grimmory's answer to \`${added}\``).join('');
 }
 
 function summarise(results) {
-  const lines = results.map(({ image, passed }) => `- ${passed ? 'passed' : '**failed**'}: \`${image}\``);
+  const lines = results.map((result) => `- ${result.passed ? 'passed' : '**failed**'}: \`${result.image}\`${newFieldLines(result)}`);
   const text = results.length > 0 ? `Integration tests against new Grimmory versions:\n\n${lines.join('\n')}\n` : 'No new Grimmory version to test.\n';
   console.log(`\n${text}`);
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, text);
@@ -168,7 +178,9 @@ async function report() {
     (issue) => !issue.pull_request && issue.title === ISSUE_TITLE,
   );
   const run = `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`;
-  const lines = results.map(({ image, passed }) => `- ${passed ? 'Passed' : 'Failed'}: \`${image}\``).join('\n');
+  const lines = results
+    .map((result) => `- ${result.passed ? 'Passed' : 'Failed'}: \`${result.image}\`${newFieldLines(result)}`)
+    .join('\n');
   const failed = results.some((result) => !result.passed);
 
   if (failed && open) {

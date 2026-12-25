@@ -1,5 +1,5 @@
 {
-  "name": "grimmory-mcp-server",
+  "name": "grimmory-mcp",
   "version": "0.1.0",
   "description": "MCP server for Grimmory book management",
   "type": "module",

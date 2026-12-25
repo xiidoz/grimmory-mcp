@@ -35,16 +35,15 @@ Where your MCP client runs decides how it reaches the server:
 
 ## Installation
 
-### From source
+### From npm
+
+There is nothing to install first: `npx`, which comes with Node.js, downloads the server from npm and starts it. This lists its commands:
 
 ```bash
-git clone https://github.com/xiidoz/grimmory-mcp.git
-cd grimmory-mcp
-npm ci
-npm run build
+npx -y grimmory-mcp help
 ```
 
-This creates `dist/index.js`: the server, and its commands, which `node dist/index.js help` lists. MCP clients start it by its absolute path.
+`npx` asks npm for the newest version at every start. When it cannot reach npm, it tries for more than a minute before it starts the version it has, and an MCP client may give up before that. To start the server without asking npm, install it with `npm install -g grimmory-mcp`, and use `grimmory-mcp` wherever this README says `npx -y grimmory-mcp`. The same command updates it.
 
 ### Docker image
 
@@ -54,13 +53,26 @@ The container keeps the session that `login` stores, and the grants of OAuth cli
 
 Inside the container, `localhost` is the container itself. If Grimmory runs on the same computer, use `http://host.docker.internal:<port>` with Docker Desktop. On Linux, add `--network host` to the `docker run` options, before the image name (in a client's JSON: `"--network", "host"` after `"run"`).
 
-To build the image yourself, clone the repository as above, skip the npm steps, build it in the clone, and use `grimmory-mcp` in place of `ghcr.io/xiidoz/grimmory-mcp:edge`:
+To build the image yourself, clone the repository, build the image in the clone, and use `grimmory-mcp` in place of `ghcr.io/xiidoz/grimmory-mcp:edge`:
 
 ```bash
 docker build -t grimmory-mcp .
 ```
 
 The build needs BuildKit, Docker's default builder since Docker Engine 23 (with the buildx plugin, which Docker Desktop and Docker's own packages include). If the build stops with "failed to parse platform", BuildKit is off.
+
+### From source
+
+To run the server as it is on `main`, or to change it, build it in a clone:
+
+```bash
+git clone https://github.com/xiidoz/grimmory-mcp.git
+cd grimmory-mcp
+npm ci
+npm run build
+```
+
+Then use `node /absolute/path/to/grimmory-mcp/dist/index.js` wherever this README says `npx -y grimmory-mcp`. In a client's JSON, that is `"command": "node"` with the path in `args`; on Windows, write the path with forward slashes or doubled backslashes, for example `C:/tools/grimmory-mcp/dist/index.js`.
 
 ## Signing in to Grimmory
 
@@ -79,7 +91,7 @@ The server signs in to Grimmory when it starts. If a setting is wrong or the sig
 The server's `login` command signs in to Grimmory in a terminal and stores the session. The server then signs in with it, so the client's configuration needs only `GRIMMORY_URL`. Run it where the server runs, with the same `GRIMMORY_URL`:
 
 ```bash
-GRIMMORY_URL=https://books.example.org node /absolute/path/to/grimmory-mcp/dist/index.js login
+GRIMMORY_URL=https://books.example.org npx -y grimmory-mcp login
 ```
 
 In PowerShell, set the address first with `$env:GRIMMORY_URL = 'https://books.example.org'`. Without `GRIMMORY_URL`, `login` asks for it. It asks for the username and the password, which it does not show, and keeps no password.
@@ -142,7 +154,7 @@ The client starts the server and hands it the settings, which [Settings](#settin
 ```bash
 claude mcp add grimmory --scope user \
   --env GRIMMORY_URL=https://books.example.org \
-  -- node /absolute/path/to/grimmory-mcp/dist/index.js
+  -- npx -y grimmory-mcp
 ```
 
 With a password, add `--env GRIMMORY_USERNAME=reader --env GRIMMORY_PASSWORD='your password'` before the `--`. The name `grimmory` comes first, because `--env` takes every value up to the `--`. In PowerShell, put the command on one line, or end each line with a backtick (`` ` ``) instead of a backslash. If you installed Claude Code with npm, also write the double dash as `'--'`: PowerShell drops a bare `--` when it runs npm's wrapper script.
@@ -157,8 +169,8 @@ Clients that read a JSON configuration take an entry like this one. For Claude D
 {
   "mcpServers": {
     "grimmory": {
-      "command": "node",
-      "args": ["/absolute/path/to/grimmory-mcp/dist/index.js"],
+      "command": "npx",
+      "args": ["-y", "grimmory-mcp"],
       "env": {
         "GRIMMORY_URL": "https://books.example.org"
       }
@@ -167,7 +179,7 @@ Clients that read a JSON configuration take an entry like this one. For Claude D
 }
 ```
 
-With a password, add `"GRIMMORY_USERNAME": "reader"` and `"GRIMMORY_PASSWORD": "your password"` to `env`. On Windows, write the path with forward slashes or doubled backslashes, for example `C:/tools/grimmory-mcp/dist/index.js`.
+With a password, add `"GRIMMORY_USERNAME": "reader"` and `"GRIMMORY_PASSWORD": "your password"` to `env`.
 
 ### With Docker
 
@@ -189,7 +201,7 @@ The client starts the container itself, with `-i` so that it can talk to the ser
 
 `-e NAME` without a value hands the container the variable from the client's `env`. So with a password, add `"-e", "GRIMMORY_USERNAME", "-e", "GRIMMORY_PASSWORD"` to the arguments and the two values to `env`: the password then does not appear in the command line. Further variables, such as `GRIMMORY_MCP_READ_ONLY`, need both too.
 
-With Claude Code, replace `-- node ...` at the end of the `claude mcp add` command above with `-- docker run -i --rm -v grimmory-mcp:/config -e GRIMMORY_URL ghcr.io/xiidoz/grimmory-mcp:edge`.
+With Claude Code, replace `-- npx -y grimmory-mcp` at the end of the `claude mcp add` command above with `-- docker run -i --rm -v grimmory-mcp:/config -e GRIMMORY_URL ghcr.io/xiidoz/grimmory-mcp:edge`.
 
 A file named in `GRIMMORY_PASSWORD_FILE` or `GRIMMORY_HEADERS_FILE` has to be inside the container: mount it, for example with `-v /path/to/password:/run/secrets/grimmory-password:ro`, and set `GRIMMORY_PASSWORD_FILE` to `/run/secrets/grimmory-password`. The server runs as user 1000, which must be able to read the file.
 
@@ -200,8 +212,8 @@ A file named in `GRIMMORY_PASSWORD_FILE` or `GRIMMORY_HEADERS_FILE` has to be in
 Make a token, and start the server with it:
 
 ```bash
-node dist/index.js token
-GRIMMORY_URL=https://books.example.org GRIMMORY_MCP_HTTP_TOKEN=<token> node dist/index.js http
+npx -y grimmory-mcp token
+GRIMMORY_URL=https://books.example.org GRIMMORY_MCP_HTTP_TOKEN=<token> npx -y grimmory-mcp http
 ```
 
 | Variable | Meaning |
@@ -271,7 +283,7 @@ Streamed answers carry `X-Accel-Buffering: no` and a keep-alive comment every 15
 With `GRIMMORY_MCP_PUBLIC_URL`, `http` also signs clients in with OAuth, as claude.ai, the connectors of Claude Desktop and other clients that send no header of their own expect. When you add the server to such a client, your browser opens the server's sign-in page. There you sign in with your Grimmory username and password, or with Grimmory's single sign-on, and choose whether the client may only read or also make changes. The client then acts as your account, with its permissions and libraries, not as the account the server signs in with. Each client's sign-in is a grant, which lasts until it lapses, the client revokes it, or you end it.
 
 ```bash
-GRIMMORY_URL=https://books.example.org GRIMMORY_MCP_PUBLIC_URL=https://grimmory.example.com node dist/index.js http
+GRIMMORY_URL=https://books.example.org GRIMMORY_MCP_PUBLIC_URL=https://grimmory.example.com npx -y grimmory-mcp http
 ```
 
 | Variable | Meaning |
@@ -585,7 +597,7 @@ The server offers all five skills even when some tools are turned off or the acc
 
 ### Other
 
-- **No answers to requests piped in by hand.** The server stops as soon as its input closes, as MCP clients expect, and drops the requests it has not answered yet. With `echo ... | node dist/index.js`, the input closes at once. Keep it open until the answers arrive, or try the server with an MCP client such as the MCP Inspector.
+- **No answers to requests piped in by hand.** The server stops as soon as its input closes, as MCP clients expect, and drops the requests it has not answered yet. With `echo ... | npx -y grimmory-mcp`, the input closes at once. Keep it open until the answers arrive, or try the server with an MCP client such as the MCP Inspector.
 
 ## Development
 

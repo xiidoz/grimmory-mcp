@@ -18,6 +18,7 @@ body:
     attributes:
       label: How do you run the server?
       options:
+        - Node.js, from npm (npx or npm install)
         - Node.js, from a clone (npm ci, node dist/index.js)
         - Docker, published image (ghcr.io/xiidoz/grimmory-mcp)
         - Docker, image built from a clone

@@ -61,7 +61,7 @@ The type says what kind of change it is, and with that what it does to the versi
 
 - **Summary:** imperative ("add", not "added"), lower case, no full stop, the whole first line at most 100 characters. Write it for someone reading the changelog: say what changes for them, not which file was touched. The title of a pull request gets ` (#123)` behind it on `main`, so it has 93 characters at most.
 - **Scope:** optional. Add one where it helps the reader, such as `docker`, `deps` or a tool group (`books`, `authors`, `metadata`).
-- **Breaking changes** get a `!` before the colon and a `BREAKING CHANGE:` footer that says what to do. While the server is at 0.x they lead to a new minor version (0.3.2 to 0.4.0), from 1.0.0 on to a new major version. A change is breaking when users have to act: a tool is removed or renamed, or is off by default; an argument or an environment variable is removed, renamed or changes its meaning; the minimum Node.js version is raised. New tools, arguments and settings are not breaking.
+- **Breaking changes** get a `!` before the colon and a `BREAKING CHANGE:` footer that says what to do. They lead to a new major version (1.4.2 to 2.0.0). A change is breaking when users have to act: a tool is removed or renamed, or is off by default; an argument or an environment variable is removed, renamed or changes its meaning; the minimum Node.js version is raised. New tools, arguments and settings are not breaking.
 
 The convention is checked twice. `npm ci` installs a git hook that rejects a malformed message right away, and CI checks every commit of a pull request and its title, as it will stand on `main` (`.github/workflows/commits.yml`). To correct a message, use `git commit --amend` for the last commit and an interactive rebase for earlier ones.
 
@@ -77,7 +77,7 @@ The convention is checked twice. `npm ci` installs a git hook that rejects a mal
 - A skill says what no single tool can: which tool fits a task, how several work together, and what to tell or ask the user. What one tool does belongs in its description, which Claude reads anyway. Every tool that needs a permission is named in a skill, so that Claude can tell the user when it is missing; `npm run check:docs` checks that.
 - `CHANGELOG.md` and the version in `package.json` are not edited by hand: release-please writes them.
 
-Open the pull request against `main` of **xiidoz/grimmory-mcp**. This repository is a fork, and GitHub offers the original repository, bannert1337/grimmory-mcp, as the base of a new pull request: change it. With the GitHub CLI, name the repository: `gh pr create --repo xiidoz/grimmory-mcp --base main`.
+Open the pull request against `main` of **xiidoz/grimmory-mcp**. GitHub still lists this repository as a fork, and offers the original one, bannert1337/grimmory-mcp, as the base of a new pull request: change it. With the GitHub CLI, name the repository: `gh pr create --repo xiidoz/grimmory-mcp --base main`.
 
 `main` only takes pull requests, and only those that contain its latest commit and have passed the checks "CI passed" and "Conventional Commits". A pull request that was opened before another one was merged has to be brought up to date first, with "Update branch" or by rebasing it; its checks then run again.
 
@@ -109,9 +109,9 @@ It needs Docker and a signed-in [Claude Code](https://code.claude.com/docs), who
 Releases are made by [release-please](https://github.com/googleapis/release-please) (`.github/workflows/release.yml`); nobody sets a version or writes the changelog by hand.
 
 1. After every push to `main`, release-please updates a pull request named `chore(main): release X.Y.Z`. It contains the next version in `package.json` and `src/server.ts` and the new section of `CHANGELOG.md`, all worked out from the commit messages since the last release. As long as there are only commits that lead to no release (see the table above), there is no such pull request.
-2. Merging that pull request is the release. The commit is tagged `vX.Y.Z`, a GitHub release with the same notes is published, and the Docker image is pushed as `latest`, `X.Y.Z` and `X.Y`. Every commit on `main` is pushed as `edge`, released or not.
+2. Merging that pull request is the release. The commit is tagged `vX.Y.Z`, a GitHub release with the same notes is published, and the Docker image is pushed as `latest`, `X.Y.Z`, `X.Y` and `X`. Every commit on `main` is pushed as `edge`, released or not.
 
-The server stays at 0.x while much is still changing: features and breaking changes raise the minor version, fixes the patch version (`bump-minor-pre-major` in `release-please-config.json`). Nothing moves it to 1.0.0 by itself. That step is a decision, taken by adding the footer `Release-As: 1.0.0` to a commit message; the release pull request then proposes that version.
+The first release is 1.0.0 (`initial-version` in `release-please-config.json`). After it, breaking changes raise the major version, features the minor version and fixes the patch version. To release another version than the one release-please works out, add a footer such as `Release-As: 1.5.0` to a commit message; the release pull request then proposes that version.
 
 The rule for `main` holds for the release pull request too: it cannot be merged while `main` has a commit that it does not contain. The workflow moves it on top of `main` after every push. Should it be behind all the same, start the workflow "Release" by hand for `main` (Actions, Release, Run workflow) and wait for it; if the pull request is still behind after that, use "Update branch".
 
@@ -127,16 +127,16 @@ The package is `grimmory-mcp`, unscoped. `repository`, `bugs` and `homepage` in 
 2. On npmjs.com, add the trusted publisher: this repository, the workflow `release.yml`, the environment `release`, with `npm publish` among the allowed actions. Do this shortly before a release: npm drops a trusted publisher that has published nothing within 2 days. Create the environment `release` under Settings, Environments.
 3. Set the variable `NPM_PUBLISH` to `true` under Settings, Secrets and variables, Actions, Variables.
 
-## Upstream
+## The original project
 
-This repository is a fork of [bannert1337/grimmory-mcp](https://github.com/bannert1337/grimmory-mcp). Its `main` goes its own way, and upstream is followed as a remote:
+This project started as a fork of [bannert1337/grimmory-mcp](https://github.com/bannert1337/grimmory-mcp) and goes its own way: no change here waits for one there. To look at changes in the original, add it as a remote:
 
 ```sh
 git remote add upstream https://github.com/bannert1337/grimmory-mcp.git
 git fetch upstream
 ```
 
-Changes from upstream come in through a pull request from a branch that merges `upstream/main`. That pull request is merged with a merge commit, not squashed, so that git and GitHub know what has been taken over.
+Changes from there come in through a pull request from a branch that merges `upstream/main`. That pull request is merged with a merge commit, not squashed, so that git and GitHub know what has been taken over.
 
 ## For maintainers
 

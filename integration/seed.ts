@@ -321,8 +321,9 @@ export const PUBLIC_SHELF = {
   books: ["The Sign of the Four.epub", "The Hound of the Baskervilles.epub", "The Valley of Fear.epub"],
 };
 /**
- * Magic shelves, whose books are those that match their rules: one of the reader's own, one that the librarian makes
- * public, and one that the admin keeps. `books` are the files of the Reading library that match.
+ * Magic shelves, whose books are those that match their rules: one of the reader's own, and two of the admin's, one of
+ * them public. Only admins may make one public in Grimmory versions after v3.7.0. `books` are the files of the Reading
+ * library that match.
  */
 export const MAGIC_SHELVES = [
   {
@@ -333,7 +334,7 @@ export const MAGIC_SHELVES = [
     books: ["The Art of War.pdf", "Little Nemo in Slumberland 001.cbz"],
   },
   {
-    account: "librarian",
+    account: "admin",
     name: "Detective stories",
     isPublic: true,
     rules: {

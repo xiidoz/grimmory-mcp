@@ -153,7 +153,7 @@ export function createShelf(overrides: Partial<Shelf> = {}): Shelf {
   return { ...pick(recordedAnswer<Shelf[]>("shelves"), "name", "Favorites"), ...overrides };
 }
 
-/** The magic shelves the reader sees: "Short reads" of its own and the librarian's public "Detective stories". */
+/** The magic shelves the reader sees: "Short reads" of its own and the admin's public "Detective stories". */
 export function createMagicShelves(): MagicShelf[] {
   return recordedAnswer<MagicShelf[]>("magic-shelves");
 }

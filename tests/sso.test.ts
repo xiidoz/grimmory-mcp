@@ -6,6 +6,7 @@
 
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { request } from "node:http";
+import { Server, createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -202,6 +203,33 @@ describe("login --sso", () => {
 
     expect(result.code).toBe(1);
     expect(result.errors).toContain(`Single sign-on (OIDC) is not on in the Grimmory at ${BASE_URL}.`);
+  });
+
+  it("suggests --port when another program uses the port", async () => {
+    const other = createServer();
+    await new Promise<void>((resolve) => other.listen(0, "127.0.0.1", resolve));
+    const port = String((other.address() as AddressInfo).port);
+
+    const result = await login(["--port", port]).done;
+    await new Promise((resolve) => other.close(resolve));
+
+    expect(result.code).toBe(1);
+    expect(result.errors).toContain(`Port ${port} is in use. Free it, or pass --port with another port that Dex allows for Grimmory's client.`);
+  });
+
+  it("suggests --port when the system has reserved the port", async () => {
+    // Which ports are reserved differs from computer to computer, so the answer of the system is a made-up one.
+    const listen = vi.spyOn(Server.prototype, "listen").mockImplementationOnce(function (this: Server) {
+      const refused = Object.assign(new Error("listen EACCES: permission denied 127.0.0.1:53640"), { code: "EACCES" });
+      process.nextTick(() => this.emit("error", refused));
+      return this;
+    });
+
+    const result = await login(["--port", "53640"]).done;
+    listen.mockRestore();
+
+    expect(result.code).toBe(1);
+    expect(result.errors).toContain("The system has reserved port 53640. Pass --port with another port that Dex allows for Grimmory's client.");
   });
 
   it("opens no sign-in address but a web page", async () => {

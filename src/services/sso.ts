@@ -238,12 +238,12 @@ export async function signInWithSso(options: SsoOptions): Promise<SsoTokens> {
       server.listen(options.port, options.listenAddress, () => resolve());
     });
   } catch (error) {
-    const taken = (error as NodeJS.ErrnoException).code === 'EADDRINUSE';
-    throw new SsoError(
-      taken
-        ? `Port ${options.port} is in use. Free it, or pass --port with another port that ${provider} allows for Grimmory's client.`
-        : `Could not listen on ${options.listenAddress}:${options.port}: ${(error as Error).message}.`,
-    );
+    const { code, message } = error as NodeJS.ErrnoException;
+    const another = `--port with another port that ${provider} allows for Grimmory's client.`;
+    if (code === 'EADDRINUSE') throw new SsoError(`Port ${options.port} is in use. Free it, or pass ${another}`);
+    // Windows sets ranges of ports aside, for Hyper-V for example; on Linux, the ports below 1024 are for root.
+    if (code === 'EACCES') throw new SsoError(`The system has reserved port ${options.port}. Pass ${another}`);
+    throw new SsoError(`Could not listen on ${options.listenAddress}:${options.port}: ${message}.`);
   }
   const port = (server.address() as AddressInfo).port;
   const origin = `http://127.0.0.1:${port}`;

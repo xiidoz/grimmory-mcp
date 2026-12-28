@@ -120,7 +120,7 @@ Two settings, made once by whoever runs them:
 - **The provider** has to allow `http://127.0.0.1:53640/oauth2-callback` as a redirect address for Grimmory's client, next to Grimmory's own. Until it does, it shows an error about the redirect address instead of its sign-in page.
 - **Grimmory's `ALLOWED_ORIGINS`** has to be `*`, its default, or list `http://127.0.0.1:53640`.
 
-`--port` sets another port, for example if 53640 is in use; the provider has to allow the address with that port, and `ALLOWED_ORIGINS` to list its origin. `--no-browser` only prints the address.
+`--port` sets another port, for example if 53640 is in use or reserved by Windows; the provider has to allow the address with that port, and `ALLOWED_ORIGINS` to list its origin. `--no-browser` only prints the address.
 
 In Docker, publish the port that the provider sends the browser back to, on `127.0.0.1` only, and open the address that `login` prints, since no browser runs in the container: `docker run -it --rm -p 127.0.0.1:53640:53640 -v grimmory-mcp:/config -e GRIMMORY_URL=https://books.example.org ghcr.io/xiidoz/grimmory-mcp:latest login --sso`.
 

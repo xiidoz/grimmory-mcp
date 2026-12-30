@@ -77,7 +77,7 @@ The convention is checked twice. `npm ci` installs a git hook that rejects a mal
 - A skill says what no single tool can: which tool fits a task, how several work together, and what to tell or ask the user. What one tool does belongs in its description, which Claude reads anyway. Every tool that needs a permission is named in a skill, so that Claude can tell the user when it is missing; `npm run check:docs` checks that.
 - `CHANGELOG.md` and the version in `package.json` are not edited by hand: release-please writes them.
 
-Open the pull request against `main` of **xiidoz/grimmory-mcp**. GitHub still lists this repository as a fork, and offers the original one, bannert1337/grimmory-mcp, as the base of a new pull request: change it. With the GitHub CLI, name the repository: `gh pr create --repo xiidoz/grimmory-mcp --base main`.
+Open the pull request against `main`.
 
 `main` only takes pull requests, and only those that contain its latest commit and have passed the checks "CI passed" and "Conventional Commits". A pull request that was opened before another one was merged has to be brought up to date first, with "Update branch" or by rebasing it; its checks then run again.
 
@@ -136,7 +136,9 @@ git remote add upstream https://github.com/bannert1337/grimmory-mcp.git
 git fetch upstream
 ```
 
-Changes from there come in through a pull request from a branch that merges `upstream/main`. That pull request is merged with a merge commit, not squashed, so that git and GitHub know what has been taken over.
+Changes from there come in through a pull request from a branch that merges `upstream/main`. That pull request is merged with a merge commit, not squashed, so that git knows what has been taken over.
+
+Until 1.0.1, this project was developed in a fork on GitHub, which is now [xiidoz/grimmory-mcp-archive](https://github.com/xiidoz/grimmory-mcp-archive). The issues and pull requests from that time are there, and a number such as `(#104)` in a commit message up to 1.0.1 means one of them.
 
 ## For maintainers
 

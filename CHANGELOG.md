@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.0](https://github.com/xiidoz/grimmory-mcp/compare/v1.0.1...v1.1.0) (2026-12-30)
+
+
+### Features
+
+* list the server in the official MCP Registry ([#11](https://github.com/xiidoz/grimmory-mcp/issues/11)) ([f385fbe](https://github.com/xiidoz/grimmory-mcp/commit/f385fbe6ca124b5b4848da08b933e4252d3a0275))
+
 ## [1.0.1](https://github.com/xiidoz/grimmory-mcp/compare/v1.0.0...v1.0.1) (2026-12-28)
 
 

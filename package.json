@@ -1,6 +1,6 @@
 {
   "name": "grimmory-mcp",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "mcpName": "io.github.xiidoz/grimmory-mcp",
   "description": "MCP server for Grimmory, the self-hosted ebook library: search, statistics, reading progress, metadata and files",
   "type": "module",

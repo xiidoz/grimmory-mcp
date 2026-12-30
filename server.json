@@ -8,12 +8,12 @@
     "source": "github",
     "id": "1517427114"
   },
-  "version": "1.1.0",
+  "version": "1.1.1",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "grimmory-mcp",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "transport": {
         "type": "stdio"
       },
@@ -52,7 +52,7 @@
     },
     {
       "registryType": "oci",
-      "identifier": "ghcr.io/xiidoz/grimmory-mcp:1.1.0",
+      "identifier": "ghcr.io/xiidoz/grimmory-mcp:1.1.1",
       "transport": {
         "type": "stdio"
       },

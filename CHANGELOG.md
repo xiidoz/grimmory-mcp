@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.1](https://github.com/xiidoz/grimmory-mcp/compare/v1.1.0...v1.1.1) (2026-12-30)
+
+
+### Bug Fixes
+
+* say in 14 tool descriptions when to use the tool, and mark list_reviews as writing ([#13](https://github.com/xiidoz/grimmory-mcp/issues/13)) ([39c391b](https://github.com/xiidoz/grimmory-mcp/commit/39c391b3d746813efc3b65d322f80458fd140969))
+
 ## [1.1.0](https://github.com/xiidoz/grimmory-mcp/compare/v1.0.1...v1.1.0) (2026-12-30)
 
 

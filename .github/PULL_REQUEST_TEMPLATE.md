@@ -5,9 +5,6 @@ different now and how it was tested. Link the issue if there is one.
 The title becomes the commit message on main when the pull request is squashed, and the line in the changelog.
 It and every commit follow Conventional Commits, for example "fix: refuse a shelf ID that is not a number" or
 "feat: add a tool to list series". See "Commit messages" in CONTRIBUTING.md.
-
-This repository is a fork: the base of this pull request is main of xiidoz/grimmory-mcp, not the original
-repository.
 -->
 
 ## Checklist

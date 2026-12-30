@@ -60,8 +60,10 @@ export function registerReadingTools(server: ToolServer, client: GrimmoryClient,
     'grimmory_update_rating',
     {
       description:
-        "Set this account's personal rating of a book, a whole number from 1 to 10, replacing the rating that is " +
-        `there. ${RETRY_NOTE}`,
+        "Set this account's personal rating of a book, a whole number from 1 to 10, replacing the rating that is there. " +
+        'Use it when the user rates a book; for an opinion in words use grimmory_create_note, and for reading status or ' +
+        'progress grimmory_update_read_status or grimmory_update_progress. It cannot remove a rating. A book that does ' +
+        `not exist, or that this account cannot see, is refused. ${RETRY_NOTE}`,
       inputSchema: UpdateRatingInputSchema,
       outputSchema: UpdateRatingOutputSchema,
       annotations: writeHints({ destructive: true, idempotent: true }),

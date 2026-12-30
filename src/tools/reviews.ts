@@ -13,7 +13,7 @@ import {
 } from '../schemas/index.js';
 import { DeleteAllBookReviewsOutputSchema, DeleteReviewOutputSchema, ListReviewsOutputSchema, RefreshReviewsOutputSchema } from '../schemas/output.js';
 import type { AppSettingsSubset, BookReview } from '../types.js';
-import { asArray, failure, READ_ONLY_EXTERNAL, readBookFirst, RETRY_NOTE, type ToolServer, writeHints } from './common.js';
+import { asArray, failure, readBookFirst, RETRY_NOTE, type ToolServer, writeHints } from './common.js';
 
 const REVIEW_SETTINGS = '"Download Public Reviews" and "Review Sources", under "Public Reviews" in the metadata settings';
 
@@ -27,13 +27,16 @@ export function registerReviewTools(server: ToolServer, client: GrimmoryClient, 
     'grimmory_list_reviews',
     {
       description:
-        'List the reviews Grimmory stored for a book from review sources such as Amazon or Goodreads. When none ' +
-        'are stored, Grimmory may download and store them first, but only for admins and library managers and ' +
-        'only while its "Auto Download on Book Open" setting is on; reviews deleted with ' +
-        'grimmory_delete_all_book_reviews can come back this way.',
+        'List the reviews Grimmory has stored for a book, which readers wrote at sources such as Amazon or Goodreads. For ' +
+        "the user's own opinion, read the rating with grimmory_get_book and the notes with grimmory_list_notes. A book " +
+        'without stored reviews gives an empty list, or makes Grimmory download and store some first: for admins and ' +
+        'accounts with the "Manage Library" permission, while its "Auto Download on Book Open" setting is on and the ' +
+        "book's reviews are not locked. Deleted reviews can come back this way. To replace the stored reviews with new " +
+        'ones, use grimmory_refresh_reviews.',
       inputSchema: ListReviewsInputSchema,
       outputSchema: ListReviewsOutputSchema,
-      annotations: READ_ONLY_EXTERNAL,
+      // Asking for the reviews can make Grimmory download and store some, and no other route reads them.
+      annotations: writeHints({ destructive: false, idempotent: true, external: true }),
     },
     async (args, ctx) => {
       const result = await client.get<BookReview[]>(apiPath`reviews/book/${args.bookId}`, undefined, {

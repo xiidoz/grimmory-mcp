@@ -267,7 +267,7 @@ exports[`annotations > keeps the annotations stable 1`] = `
     false,
   ],
   "grimmory_list_reviews": [
-    true,
+    false,
     false,
     true,
     true,

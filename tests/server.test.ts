@@ -21,7 +21,7 @@ const READ_ONLY = [
   "grimmory_list_books", "grimmory_get_book", "grimmory_list_libraries", "grimmory_get_library",
   "grimmory_list_shelves", "grimmory_get_shelf_books", "grimmory_list_authors", "grimmory_get_author",
   "grimmory_find_author_by_name", "grimmory_get_book_authors", "grimmory_search_author_metadata",
-  "grimmory_search_author_photos", "grimmory_list_notes", "grimmory_list_reviews", "grimmory_lookup_isbn",
+  "grimmory_search_author_photos", "grimmory_list_notes", "grimmory_lookup_isbn",
   "grimmory_batch_isbn_lookup", "grimmory_get_file_metadata", "grimmory_get_comic_info", "grimmory_get_lock_fields",
   "grimmory_prospective_metadata", "grimmory_get_stats", "grimmory_get_similar_books", "grimmory_get_recommendations",
   "grimmory_get_notebook", "grimmory_get_sidecar", "grimmory_get_sidecar_status", "grimmory_get_sign_in_status",

@@ -17,6 +17,13 @@ updates:
       modelcontextprotocol:
         patterns:
           - '@modelcontextprotocol/*'
+      # A new major of Vitest and of its coverage package install only together.
+      vitest:
+        patterns:
+          - vitest
+          - '@vitest/*'
+        update-types:
+          - major
       dev-dependencies:
         dependency-type: development
         update-types:
@@ -26,6 +33,9 @@ updates:
       # Node.js 24 is the oldest supported version, and the types follow it.
       - dependency-name: '@types/node'
         update-types: ['version-update:semver-major']
+      # typescript-eslint supports TypeScript below 6.1. Raise this when its peer dependency does.
+      - dependency-name: typescript
+        versions: ['>=6.1']
 
   # Workflows only: no release.
   - package-ecosystem: github-actions

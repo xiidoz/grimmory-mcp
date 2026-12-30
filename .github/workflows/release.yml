@@ -3,14 +3,15 @@ name: Release
 # On every push to main:
 #
 # 1. release-please keeps a "release pull request" up to date. It works out the next version from the commit
-#    messages since the last release (see CONTRIBUTING.md), sets it in package.json and src/server.ts and writes
-#    CHANGELOG.md. Merging that pull request is the release: release-please then tags the commit vX.Y.Z and
+#    messages since the last release (see CONTRIBUTING.md), sets it in package.json, server.json and src/server.ts
+#    and writes CHANGELOG.md. Merging that pull request is the release: release-please then tags the commit vX.Y.Z and
 #    publishes a GitHub release with the new section of the changelog. Whatever the push was, the pull request
 #    ends up on top of it (see "Keep the release pull request on top of main").
 # 2. The image is built and pushed to ghcr.io/<owner>/grimmory-mcp: always as "edge", and for a release also as
 #    "latest", X.Y.Z, X.Y and, from 1.0.0 on, X. So "latest" is the newest release and "edge" is main.
 # 3. For a release, the package is published to npm, once the repository variable NPM_PUBLISH is "true" (see
 #    "Publishing to npm" in CONTRIBUTING.md).
+# 4. Once the image and the package are out, the release is entered in the MCP Registry, as server.json describes it.
 #
 # It can also be started by hand, for main: should GitHub start no workflow for a push, the release pull request
 # would otherwise stay one merge behind until the next push.
@@ -178,3 +179,25 @@ jobs:
             *-*) npm publish --provenance --access public --tag next ;;
             *) npm publish --provenance --access public ;;
           esac
+
+  registry:
+    name: MCP Registry
+    # Only for a release that is on npm and on ghcr.io: the registry looks there for the name in server.json. Without
+    # the npm package, this job is skipped with the one above.
+    needs: [image, npm]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      # The registry knows the repository's owner by GitHub's token for this run; none is stored.
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/mcp-publisher
+      # npm takes a moment to show a new version.
+      - run: mcp-publisher wait-for-npm --timeout=10m server.json
+      - run: mcp-publisher login github-oidc
+      # A version that is entered cannot be changed, so running the job again leaves it as it is.
+      - run: mcp-publisher publish --skip-existing server.json

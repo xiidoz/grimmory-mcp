@@ -1,0 +1,101 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.xiidoz/grimmory-mcp",
+  "title": "Grimmory MCP Server",
+  "description": "Search and manage your Grimmory ebook library: reading progress, statistics, metadata and files",
+  "repository": {
+    "url": "https://github.com/xiidoz/grimmory-mcp",
+    "source": "github",
+    "id": "1517427114"
+  },
+  "version": "1.0.1",
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "grimmory-mcp",
+      "version": "1.0.1",
+      "transport": {
+        "type": "stdio"
+      },
+      "environmentVariables": [
+        {
+          "name": "GRIMMORY_URL",
+          "description": "Address of your Grimmory",
+          "isRequired": true,
+          "placeholder": "https://grimmory.example.com"
+        },
+        {
+          "name": "GRIMMORY_USERNAME",
+          "description": "Your Grimmory username, not the e-mail address. Needed with a password"
+        },
+        {
+          "name": "GRIMMORY_PASSWORD",
+          "description": "The account's password. Leave it out if you have signed in with the server's login command",
+          "isSecret": true
+        },
+        {
+          "name": "GRIMMORY_HEADERS",
+          "description": "Headers for a proxy in front of Grimmory, one per line as Name: value",
+          "isSecret": true
+        },
+        {
+          "name": "GRIMMORY_MCP_READ_ONLY",
+          "description": "true turns off every tool that changes something",
+          "format": "boolean",
+          "default": "false"
+        },
+        {
+          "name": "GRIMMORY_MCP_DISABLE_TOOLS",
+          "description": "Names of tools to turn off, separated by commas"
+        }
+      ]
+    },
+    {
+      "registryType": "oci",
+      "identifier": "ghcr.io/xiidoz/grimmory-mcp:1.0.1",
+      "transport": {
+        "type": "stdio"
+      },
+      "runtimeHint": "docker",
+      "runtimeArguments": [
+        {
+          "type": "named",
+          "name": "-v",
+          "value": "grimmory-mcp:/config"
+        }
+      ],
+      "environmentVariables": [
+        {
+          "name": "GRIMMORY_URL",
+          "description": "Address of your Grimmory",
+          "isRequired": true,
+          "placeholder": "https://grimmory.example.com"
+        },
+        {
+          "name": "GRIMMORY_USERNAME",
+          "description": "Your Grimmory username, not the e-mail address. Needed with a password"
+        },
+        {
+          "name": "GRIMMORY_PASSWORD",
+          "description": "The account's password. Leave it out if you have signed in with the server's login command",
+          "isSecret": true
+        },
+        {
+          "name": "GRIMMORY_HEADERS",
+          "description": "Headers for a proxy in front of Grimmory, one per line as Name: value",
+          "isSecret": true
+        },
+        {
+          "name": "GRIMMORY_MCP_READ_ONLY",
+          "description": "true turns off every tool that changes something",
+          "format": "boolean",
+          "default": "false"
+        },
+        {
+          "name": "GRIMMORY_MCP_DISABLE_TOOLS",
+          "description": "Names of tools to turn off, separated by commas"
+        }
+      ]
+    }
+  ]
+}

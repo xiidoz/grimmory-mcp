@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.1](https://github.com/xiidoz/grimmory-mcp/compare/v1.0.0...v1.0.1) (2026-12-28)
+
+
+### Bug Fixes
+
+* suggest --port when the system has reserved the port of login --sso ([#105](https://github.com/xiidoz/grimmory-mcp/issues/105)) ([ac0ff96](https://github.com/xiidoz/grimmory-mcp/commit/ac0ff96726b51eeee7f2cd33a2c67b617fe978ec))
+
 ## 1.0.0 (2026-12-25)
 
 

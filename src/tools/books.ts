@@ -150,10 +150,11 @@ export function registerBookTools(server: ToolServer, client: GrimmoryClient, fo
     'grimmory_get_series',
     {
       description:
-        'Get the books of a series in the order of their numbers, with the series total that its first book ' +
-        'gives, the numbers missing up to the total or the highest number, and the numbers that several books ' +
-        'share, such as two formats of one volume. Takes the series name in any case; grimmory_list_facets with ' +
-        'facet "series" names the series with their numbers of books.',
+        'Get the books of one series in the order of their numbers, and see which are missing. The answer has the books, ' +
+        'the series total, the missing numbers, and the numbers that several books share, such as two formats of one ' +
+        "volume. The total is the one the series' first book gives; without it, only gaps below the highest number count " +
+        'as missing. For reading progress in one or all series, use grimmory_list_series. Takes the whole name, in any ' +
+        'case; an unknown name gives an error, and grimmory_list_facets with facet "series" lists the names.',
       inputSchema: GetSeriesInputSchema,
       outputSchema: GetSeriesOutputSchema,
       annotations: READ_ONLY,
@@ -205,8 +206,10 @@ export function registerBookTools(server: ToolServer, client: GrimmoryClient, fo
     'grimmory_get_book',
     {
       description:
-        'Get the full record of one book: metadata with description, files, reading status, progress, ' +
-        'personal rating and shelves.',
+        "Get the full record of one book by its ID: metadata with description, files, and this account's reading status, " +
+        'progress, personal rating and shelves. grimmory_list_books finds the ID by title, author or other values, and ' +
+        'grimmory_get_books gives short summaries of several books in one call. An ID that does not exist, or whose book ' +
+        'this account cannot see, gives an error.',
       inputSchema: GetBookInputSchema,
       outputSchema: GetBookOutputSchema,
       annotations: READ_ONLY,

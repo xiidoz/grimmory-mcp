@@ -107,8 +107,10 @@ export function registerAuthorTools(server: ToolServer, client: GrimmoryClient, 
     'grimmory_list_authors',
     {
       description:
-        'List or search authors, one page at a time, with their IDs and book counts. Lists only authors with at ' +
-        'least one book this account can see, admins included; books in the trash do not count.',
+        'List or search authors, one page at a time, with their IDs and book counts. Use it to browse, or to search by ' +
+        'part of a name; grimmory_find_author_by_name finds one author by the exact name, and grimmory_get_author reads ' +
+        "an author's description and ASIN. Lists only authors with at least one book this account can see, admins " +
+        'included; books in the trash do not count.',
       inputSchema: ListAuthorsInputSchema,
       outputSchema: ListAuthorsOutputSchema,
       annotations: READ_ONLY,
@@ -172,7 +174,10 @@ export function registerAuthorTools(server: ToolServer, client: GrimmoryClient, 
   server.registerTool(
     'grimmory_get_book_authors',
     {
-      description: "List the names of a book's authors.",
+      description:
+        "List the names of a book's authors, and nothing else about them. For an author's ID, which the other author " +
+        'tools take, look the name up with grimmory_find_author_by_name; grimmory_get_book gives the authors with the ' +
+        "rest of the book's record. A book without authors gives an empty list.",
       inputSchema: GetBookAuthorsInputSchema,
       outputSchema: GetBookAuthorsOutputSchema,
       annotations: READ_ONLY,

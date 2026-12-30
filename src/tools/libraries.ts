@@ -48,8 +48,10 @@ export function registerLibraryTools(server: ToolServer, client: GrimmoryClient,
     'grimmory_get_library',
     {
       description:
-        'Get one library by its numeric ID: name, folders, allowed formats, settings and its books per format. ' +
-        'A book with files in several formats counts in each.',
+        'Get one library by its ID: name, folders, allowed formats, settings and its number of books per format, where a ' +
+        'book with files in several formats counts in each. grimmory_list_libraries gives the IDs, ' +
+        'grimmory_get_library_stats counts by language, genre, author and more, and grimmory_list_books lists the books. ' +
+        'A library that does not exist, or is not assigned to this account, gives an error.',
       inputSchema: GetLibraryInputSchema,
       outputSchema: GetLibraryOutputSchema,
       annotations: READ_ONLY,

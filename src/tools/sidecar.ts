@@ -166,7 +166,11 @@ export function registerSidecarTools(server: ToolServer, client: GrimmoryClient,
   server.registerTool(
     'grimmory_get_sidecar',
     {
-      description: "Read a book's sidecar file: the metadata JSON Grimmory keeps next to the book file.",
+      description:
+        "Read a book's sidecar file, the .metadata.json file that Grimmory keeps next to the book file: title, authors, " +
+        'series, identifiers and other metadata, and when it was written. Use it to see what grimmory_import_sidecar would ' +
+        "read into Grimmory. grimmory_get_sidecar_status tells whether the file differs from Grimmory's record, which " +
+        'grimmory_get_book reads. A book without a readable sidecar file gives an error.',
       inputSchema: GetSidecarContentInputSchema,
       outputSchema: GetSidecarOutputSchema,
       annotations: READ_ONLY,
@@ -187,8 +191,12 @@ export function registerSidecarTools(server: ToolServer, client: GrimmoryClient,
     'grimmory_get_sidecar_status',
     {
       description:
-        "Compare a book's sidecar file with its metadata in Grimmory: IN_SYNC, OUTDATED, MISSING, CONFLICT or " +
-        'NOT_APPLICABLE.',
+        "Check whether a book's sidecar file matches its metadata in Grimmory, for example before exporting or importing " +
+        "it. IN_SYNC: they match. OUTDATED: they differ and Grimmory's metadata is newer; grimmory_export_sidecar updates " +
+        'the file. CONFLICT: they differ and the file is newer, or a date is missing; compare grimmory_get_sidecar with ' +
+        'grimmory_get_book before choosing one. MISSING: no readable sidecar file. NOT_APPLICABLE: the book has no file. ' +
+        'Only title, subtitle, publisher, description, ISBNs, language, page count and series are compared, so a book can ' +
+        'be IN_SYNC with other authors or genres in the file.',
       inputSchema: GetSidecarStatusInputSchema,
       outputSchema: GetSidecarStatusOutputSchema,
       annotations: READ_ONLY,

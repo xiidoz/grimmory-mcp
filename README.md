@@ -371,7 +371,7 @@ Every tool is on. Whether you are asked before a call is up to your MCP client: 
 
 To keep tools from the assistant altogether, turn them off in the server. A tool that is off is missing from the tool list and cannot be called.
 
-- `GRIMMORY_MCP_READ_ONLY=true` turns off every tool that changes something in Grimmory or writes files. The assistant can then only read.
+- `GRIMMORY_MCP_READ_ONLY=true` turns off every tool that changes something in Grimmory or writes files. The assistant can then only read. `list_reviews` is off too, because Grimmory may download and store reviews when asked for those of a book that has none.
 - `GRIMMORY_MCP_DISABLE_TOOLS` turns off the tools it names, for example `delete_authors,delete_metadata_values`.
 
 At start, the server logs on stderr how many tools it turned off, and which names in `GRIMMORY_MCP_DISABLE_TOOLS` it did not know. `GRIMMORY_MCP_ENABLE_TOOLS`, which turned on opt-in tools before every tool was on, has no effect any more; the server says so at start.

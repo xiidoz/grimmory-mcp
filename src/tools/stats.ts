@@ -353,13 +353,15 @@ export function registerStatsTools(server: ToolServer, client: GrimmoryClient, f
     return formatter.formatBookList(books, args.response_format, `Books similar to book ${args.bookId}`);
   };
 
-  const similarDescription =
-    "Find books in the library that Grimmory's recommender considers similar to a given book. Returns at most 25.";
-
   server.registerTool(
     'grimmory_get_similar_books',
     {
-      description: similarDescription,
+      description:
+        "Find books in the library that are similar to a given book, as Grimmory's recommender ranks them: the best match " +
+        "first, none of the same series, at most 3 per author and 25 in all. It goes by the book, not by the user's taste, " +
+        'and includes books they have read. For the other books of its series use grimmory_get_series, and for books by ' +
+        'author or genre grimmory_list_books. Grimmory keeps a list until it next works out its recommendations, so new ' +
+        'books can be missing; an empty list means that it found none.',
       inputSchema: GetSimilarBooksInputSchema,
       outputSchema: GetSimilarBooksOutputSchema,
       annotations: READ_ONLY,
@@ -370,7 +372,10 @@ export function registerStatsTools(server: ToolServer, client: GrimmoryClient, f
   server.registerTool(
     'grimmory_get_recommendations',
     {
-      description: `Deprecated name of grimmory_get_similar_books; it will be removed in a later release. ${similarDescription}`,
+      description:
+        'Deprecated: use grimmory_get_similar_books, which takes the same arguments and gives the same answer. Finds books ' +
+        'in the library that are similar to a given book, the best match first, at most 25. This old name will be removed ' +
+        'in a later release.',
       inputSchema: GetSimilarBooksInputSchema,
       outputSchema: GetSimilarBooksOutputSchema,
       annotations: READ_ONLY,

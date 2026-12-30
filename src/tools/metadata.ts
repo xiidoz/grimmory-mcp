@@ -274,7 +274,11 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
     'grimmory_lookup_isbn',
     {
       description:
-        'Look up book metadata by ISBN at the metadata providers configured in Grimmory.',
+        'Look up one ISBN at the metadata providers, for a book that need not be in the library. Grimmory asks the ' +
+        'providers of its default fetch settings one after another and gives the first result; nothing is stored. Use ' +
+        'grimmory_batch_isbn_lookup for several ISBNs, and grimmory_prospective_metadata to see what each provider knows ' +
+        'about a book in the library. When none finds the ISBN, the answer is an error, which says so if all of them are ' +
+        'turned off.',
       inputSchema: LookupIsbnInputSchema,
       outputSchema: LookupIsbnOutputSchema,
       annotations: READ_ONLY_EXTERNAL,
@@ -475,7 +479,11 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
   server.registerTool(
     'grimmory_get_file_metadata',
     {
-      description: "Read the metadata embedded in a book's file (for example the EPUB's own title and authors).",
+      description:
+        "Read the metadata embedded in a book's primary file, such as the EPUB's own title and authors. Use it to compare " +
+        "the file with Grimmory's record, which grimmory_get_book reads, or to find values that record lacks. For the " +
+        'ComicInfo of a comic, use grimmory_get_comic_info. When Grimmory cannot read any metadata, the answer says so; a ' +
+        'book without a file gives an error.',
       inputSchema: GetFileMetadataInputSchema,
       outputSchema: GetFileMetadataOutputSchema,
       annotations: READ_ONLY,
@@ -499,7 +507,11 @@ export function registerMetadataTools(server: ToolServer, client: GrimmoryClient
   server.registerTool(
     'grimmory_get_comic_info',
     {
-      description: "Read the ComicInfo metadata inside a comic book archive (CBZ, CBR, CB7). Other books have none.",
+      description:
+        "Read the ComicInfo metadata inside a comic book archive (CBZ, CBR, CB7), as the book's primary file has it. " +
+        "Grimmory's own record, which grimmory_get_book reads, can differ. For an EPUB, PDF or audiobook, use " +
+        'grimmory_get_file_metadata. A book that is no comic, or an archive without a ComicInfo.xml, gives no error but ' +
+        'an answer that says so.',
       inputSchema: GetComicInfoInputSchema,
       outputSchema: GetComicInfoOutputSchema,
       annotations: READ_ONLY,

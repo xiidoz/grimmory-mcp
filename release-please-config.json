@@ -6,7 +6,12 @@
       "release-type": "node",
       "initial-version": "1.0.0",
       "include-component-in-tag": false,
-      "extra-files": ["src/server.ts"]
+      "extra-files": [
+        "src/server.ts",
+        { "type": "json", "path": "server.json", "jsonpath": "$.version" },
+        { "type": "json", "path": "server.json", "jsonpath": "$.packages[0].version" },
+        { "type": "json", "path": "server.json", "jsonpath": "$.packages[1].identifier" }
+      ]
     }
   }
 }

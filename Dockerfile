@@ -28,9 +28,11 @@ RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund
 
 FROM node:24-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f
 
+# The last label tells the MCP Registry that this image belongs to the entry in server.json.
 LABEL org.opencontainers.image.title="grimmory-mcp" \
       org.opencontainers.image.description="MCP server for Grimmory book management (stdio and Streamable HTTP)" \
-      org.opencontainers.image.licenses="GPL-3.0-only"
+      org.opencontainers.image.licenses="GPL-3.0-only" \
+      io.modelcontextprotocol.server.name="io.github.xiidoz/grimmory-mcp"
 
 # tini runs as PID 1: it passes signals on to node and reaps zombies. Nothing runs a package manager at run
 # time, so npm, npx, corepack and yarn go. That takes them out of the container and out of image scans,

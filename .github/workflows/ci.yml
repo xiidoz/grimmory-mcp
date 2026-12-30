@@ -124,12 +124,23 @@ jobs:
             integration/.run/recorded/
           if-no-files-found: ignore
 
+  # The entry that release.yml publishes to the MCP Registry.
+  registry:
+    name: Entry for the MCP Registry
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/mcp-publisher
+
   # The one check that the rule protecting main asks for, so that it need not name the jobs above, which change
   # with the versions of Node.js. It runs also when one of them failed or was cancelled, and then fails itself: a
   # check that was skipped would count as passed.
   passed:
     name: CI passed
-    needs: [check, docker, integration]
+    needs: [check, docker, integration, registry]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     steps:

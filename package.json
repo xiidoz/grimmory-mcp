@@ -1,7 +1,8 @@
 {
   "name": "grimmory-mcp",
   "version": "1.0.1",
-  "description": "MCP server for Grimmory book management",
+  "mcpName": "io.github.xiidoz/grimmory-mcp",
+  "description": "MCP server for Grimmory, the self-hosted ebook library: search, statistics, reading progress, metadata and files",
   "type": "module",
   "main": "dist/lib.js",
   "types": "dist/lib.d.ts",
@@ -44,9 +45,12 @@
   },
   "keywords": [
     "mcp",
+    "mcp-server",
     "model-context-protocol",
     "grimmory",
     "books",
+    "ebooks",
+    "self-hosted",
     "library",
     "reading",
     "claude",

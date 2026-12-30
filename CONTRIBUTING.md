@@ -75,7 +75,7 @@ The convention is checked twice. `npm ci` installs a git hook that rejects a mal
 - A new or changed tool comes with tests against the fake Grimmory, and with the README's tool tables and the skills updated: `npm run check:docs` compares them with the tools the server registers.
 - Everything in `skills/` reaches the users: the server serves it, and the npm package and the Docker image contain it. So the folder holds only skills, each with a `name` and a `description` in its header. Put the description in quotes when it contains a colon followed by a space.
 - A skill says what no single tool can: which tool fits a task, how several work together, and what to tell or ask the user. What one tool does belongs in its description, which Claude reads anyway. Every tool that needs a permission is named in a skill, so that Claude can tell the user when it is missing; `npm run check:docs` checks that.
-- `CHANGELOG.md` and the version in `package.json` are not edited by hand: release-please writes them.
+- `CHANGELOG.md` and the version in `package.json` and `server.json` are not edited by hand: release-please writes them.
 
 Open the pull request against `main`.
 
@@ -108,7 +108,7 @@ It needs Docker and a signed-in [Claude Code](https://code.claude.com/docs), who
 
 Releases are made by [release-please](https://github.com/googleapis/release-please) (`.github/workflows/release.yml`); nobody sets a version or writes the changelog by hand.
 
-1. After every push to `main`, release-please updates a pull request named `chore(main): release X.Y.Z`. It contains the next version in `package.json` and `src/server.ts` and the new section of `CHANGELOG.md`, all worked out from the commit messages since the last release. As long as there are only commits that lead to no release (see the table above), there is no such pull request.
+1. After every push to `main`, release-please updates a pull request named `chore(main): release X.Y.Z`. It contains the next version in `package.json`, `server.json` and `src/server.ts` and the new section of `CHANGELOG.md`, all worked out from the commit messages since the last release. As long as there are only commits that lead to no release (see the table above), there is no such pull request.
 2. Merging that pull request is the release. The commit is tagged `vX.Y.Z`, a GitHub release with the same notes is published, and the Docker image is pushed as `latest`, `X.Y.Z`, `X.Y` and `X`. Every commit on `main` is pushed as `edge`, released or not.
 
 The first release is 1.0.0 (`initial-version` in `release-please-config.json`). After it, breaking changes raise the major version, features the minor version and fixes the patch version. To release another version than the one release-please works out, add a footer such as `Release-As: 1.5.0` to a commit message; the release pull request then proposes that version.
@@ -126,6 +126,15 @@ The package is `grimmory-mcp`, unscoped. `repository`, `bugs` and `homepage` in 
 1. Publish the first version by hand, with `npm publish` in a clean checkout of `main`: npm adds a trusted publisher only to a package that exists.
 2. On npmjs.com, add the trusted publisher: this repository, the workflow `release.yml`, the environment `release`, with `npm publish` among the allowed actions. Do this shortly before a release: npm drops a trusted publisher that has published nothing within 2 days. Create the environment `release` under Settings, Environments.
 3. Set the variable `NPM_PUBLISH` to `true` under Settings, Secrets and variables, Actions, Variables.
+
+### Publishing to the MCP Registry
+
+`server.json` is the server's entry in the [MCP Registry](https://registry.modelcontextprotocol.io), under the name `io.github.xiidoz/grimmory-mcp`. Once a release is on npm and on ghcr.io, the workflow enters it there. It signs in with GitHub's token for the run, which allows it names under `io.github.xiidoz/`, so there is no account and no secret to set up.
+
+- The registry looks for the name in the package and in the image it is given: as `mcpName` in `package.json` and as a label in the `Dockerfile`. `tests/registry.test.ts` checks that these, the versions and the settings agree, and CI checks `server.json` with the registry's own tool, `mcp-publisher`.
+- A version that is entered cannot be changed. A correction to `server.json` reaches the registry with the next release.
+- `repository.id` is GitHub's number for this repository (`gh api repos/xiidoz/grimmory-mcp --jq .id`). It changes when the project moves to another repository.
+- When the job fails, the release itself is out. Use "Re-run failed jobs" on the run once the cause is gone; a version that was entered after all stays as it is.
 
 ## The original project
 

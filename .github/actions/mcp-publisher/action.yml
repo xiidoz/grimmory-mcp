@@ -1,0 +1,37 @@
+name: Check server.json
+description: Put the MCP Registry's mcp-publisher on the path and check server.json with it
+
+# ci.yml runs this for every change and release.yml before it publishes, so that a mistake in server.json shows
+# before there is a release that the registry refuses.
+runs:
+  using: composite
+  steps:
+    # The registry's own tool, tied to one build by its checksum. To take a newer one, check the signature that is
+    # published next to the archive (the registry's guide to GitHub Actions says how), then change both lines.
+    - name: Download mcp-publisher
+      shell: bash
+      run: |
+        archive="$RUNNER_TEMP/mcp-publisher.tar.gz"
+        curl --fail --location --silent --show-error --retry 3 --output "$archive" \
+          "https://github.com/modelcontextprotocol/registry/releases/download/$VERSION/mcp-publisher_linux_amd64.tar.gz"
+        echo "$SHA256  $archive" | sha256sum --check
+        mkdir -p "$RUNNER_TEMP/mcp-publisher"
+        tar xzf "$archive" -C "$RUNNER_TEMP/mcp-publisher" mcp-publisher
+        echo "$RUNNER_TEMP/mcp-publisher" >> "$GITHUB_PATH"
+      env:
+        VERSION: v1.8.59
+        SHA256: e0ba114f5b674f9284de511a88103fbd9a3ec0020c036638ac755adca86e9808
+    - name: Check server.json
+      shell: bash
+      run: mcp-publisher validate --offline server.json
+    # The registry takes the ID as it is. By it, others can tell this repository from a later one of the same name.
+    # A fork has an ID of its own.
+    - name: Check the repository's ID
+      if: github.repository == 'xiidoz/grimmory-mcp'
+      shell: bash
+      run: |
+        id="$(jq -r .repository.id server.json)"
+        if [ "$id" != "$GITHUB_REPOSITORY_ID" ]; then
+          echo "::error file=server.json::repository.id is $id, but this repository's ID is $GITHUB_REPOSITORY_ID."
+          exit 1
+        fi
